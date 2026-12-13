@@ -412,7 +412,7 @@ _DASHBOARD_HTML = """<!doctype html>
 
     <!-- Live car -->
     <section class="card span-4">
-      <div class="card-head"><h2>Live car</h2><span class="sub" id="carCaption">Top view</span></div>
+      <div class="card-head"><h2>1:18 Audi RS7</h2><span class="sub" id="carCaption">Top view</span></div>
       <div class="carview" id="carView">
         <svg viewBox="0 0 260 300" aria-label="Live top view of the car">
           <defs>
@@ -438,32 +438,77 @@ _DASHBOARD_HTML = """<!doctype html>
           </g>
 
           <g id="carBody">
-            <polygon id="beamL" points="104,52 80,0 120,0" fill="url(#beamGrad)" opacity="0"/>
-            <polygon id="beamR" points="156,52 140,0 180,0" fill="url(#beamGrad)" opacity="0"/>
-            <polygon id="tofBeam" points="130,46 108,6 152,6" fill="#22c55e" opacity="0.18"/>
+            <polygon id="beamL" points="98,52 72,0 116,0" fill="url(#beamGrad)" opacity="0"/>
+            <polygon id="beamR" points="162,52 144,0 188,0" fill="url(#beamGrad)" opacity="0"/>
+            <polygon id="tofBeam" points="130,44 106,6 154,6" fill="#22c55e" opacity="0.18"/>
             <text id="tofLabel" x="130" y="14" text-anchor="middle" class="svgtxt">--</text>
 
-            <g class="wheel front" id="wFL" style="transform-origin:72px 96px"><rect x="62" y="76" width="20" height="40" rx="5"/><line x1="64" y1="88" x2="80" y2="88"/><line x1="64" y1="96" x2="80" y2="96"/><line x1="64" y1="104" x2="80" y2="104"/></g>
-            <g class="wheel front" id="wFR" style="transform-origin:188px 96px"><rect x="178" y="76" width="20" height="40" rx="5"/><line x1="180" y1="88" x2="196" y2="88"/><line x1="180" y1="96" x2="196" y2="96"/><line x1="180" y1="104" x2="196" y2="104"/></g>
-            <g class="wheel"><rect x="62" y="198" width="20" height="40" rx="5"/></g>
-            <g class="wheel"><rect x="178" y="198" width="20" height="40" rx="5"/></g>
+            <!-- RS7 Wide Stance Wheels -->
+            <g class="wheel front" id="wFL" style="transform-origin:73px 95px"><rect x="64" y="75" width="18" height="40" rx="5"/><line x1="66" y1="86" x2="80" y2="86"/><line x1="66" y1="95" x2="80" y2="95"/><line x1="66" y1="104" x2="80" y2="104"/></g>
+            <g class="wheel front" id="wFR" style="transform-origin:187px 95px"><rect x="178" y="75" width="18" height="40" rx="5"/><line x1="180" y1="86" x2="194" y2="86"/><line x1="180" y1="95" x2="194" y2="95"/><line x1="180" y1="104" x2="194" y2="104"/></g>
+            <g class="wheel"><rect x="64" y="199" width="18" height="40" rx="5"/></g>
+            <g class="wheel"><rect x="178" y="199" width="18" height="40" rx="5"/></g>
 
-            <rect id="bodyShell" x="82" y="48" width="96" height="214" rx="36" fill="url(#bodyGrad)" stroke="#4c8dff" stroke-width="1.5"/>
-            <path d="M96 70 Q130 58 164 70" stroke="#6ba1ff" stroke-opacity="0.35" fill="none"/>
-            <path d="M98 112 L162 112 L154 140 L106 140 Z" fill="url(#glassGrad)"/>
-            <rect x="104" y="142" width="52" height="58" rx="8" fill="#16213a" stroke="#2e4a7a"/>
-            <path d="M106 202 L154 202 L160 224 L100 224 Z" fill="url(#glassGrad)" opacity="0.8"/>
-            <ellipse cx="80" cy="124" rx="5" ry="3" fill="#2f4a7a"/><ellipse cx="180" cy="124" rx="5" ry="3" fill="#2f4a7a"/>
+            <!-- Twin RS Oval Exhausts & Rear Carbon Diffuser -->
+            <ellipse cx="101" cy="266" rx="9" ry="4" fill="#181c24" stroke="#64748b" stroke-width="1.2"/>
+            <ellipse cx="159" cy="266" rx="9" ry="4" fill="#181c24" stroke="#64748b" stroke-width="1.2"/>
+            <path d="M96 263 L164 263 L158 267 L102 267 Z" fill="#0b0e14" stroke="#334155" stroke-width="0.8"/>
 
-            <rect x="104" y="51" width="52" height="5" rx="2.5" fill="#05070a"/>
-            <rect id="scanner" class="scanner" x="104" y="51" width="12" height="5" rx="2.5" fill="#ff2a2a"/>
-            <ellipse id="hlL" cx="98" cy="60" rx="7" ry="4" fill="#3a4252"/>
-            <ellipse id="hlR" cx="162" cy="60" rx="7" ry="4" fill="#3a4252"/>
-            <circle id="indFL" cx="88" cy="70" r="3" fill="#3a2a10"/><circle id="indFR" cx="172" cy="70" r="3" fill="#3a2a10"/>
-            <circle id="indRL" cx="88" cy="248" r="3" fill="#3a2a10"/><circle id="indRR" cx="172" cy="248" r="3" fill="#3a2a10"/>
-            <rect id="tlL" x="92" y="254" width="20" height="5" rx="2" fill="#5a1414"/>
-            <rect id="tlR" x="148" y="254" width="20" height="5" rx="2" fill="#5a1414"/>
-            <g id="door" style="transform-origin:178px 150px"><rect x="176" y="150" width="4" height="42" rx="2" fill="#6ba1ff"/></g>
+            <!-- Audi RS7 Sportback Widebody Shell -->
+            <path id="bodyShell"
+              d="M 102 45 C 118 41, 142 41, 158 45
+                 C 171 48, 179 58, 181 74
+                 L 183 84 C 185 95, 185 106, 181 114
+                 L 180 182 C 185 194, 185 210, 181 224
+                 C 179 246, 172 259, 158 263
+                 C 142 266, 118 266, 102 263
+                 C 88 259, 81 246, 79 224
+                 C 75 210, 75 194, 80 182
+                 L 79 114 C 75 106, 75 95, 77 84
+                 L 79 74 C 81 58, 89 48, 102 45 Z"
+              fill="url(#bodyGrad)" stroke="#5b9bff" stroke-width="1.6"/>
+
+            <!-- RS7 Singleframe Honeycomb Nose & Front Splitter -->
+            <path d="M 105 46 L 155 46 L 148 56 L 112 56 Z" fill="#070a10" stroke="#3b4a66" stroke-width="0.9"/>
+            <path d="M 88 53 L 103 52 L 101 60 L 85 59 Z" fill="#090d14"/>
+            <path d="M 172 53 L 157 52 L 159 60 L 175 59 Z" fill="#090d14"/>
+
+            <!-- Hood Power Domes & Character Creases -->
+            <path d="M 103 62 L 113 108 M 157 62 L 147 108" stroke="#7eb3ff" stroke-opacity="0.32" stroke-width="1.1" fill="none"/>
+            <path d="M 122 60 L 124 106 M 138 60 L 136 106" stroke="#8ec2ff" stroke-opacity="0.22" stroke-width="0.9" fill="none"/>
+
+            <!-- Audi Four Rings Badge (Nose) -->
+            <g stroke="#cbd5e1" stroke-width="0.9" fill="none" opacity="0.85">
+              <circle cx="122.5" cy="59" r="2.2"/><circle cx="127.5" cy="59" r="2.2"/>
+              <circle cx="132.5" cy="59" r="2.2"/><circle cx="137.5" cy="59" r="2.2"/>
+            </g>
+
+            <!-- Sportback Windshield, Panoramic Roof & Sweeping Fastback Hatch -->
+            <path d="M 94 110 C 118 103, 142 103, 166 110 L 157 142 C 138 139, 122 139, 103 142 Z" fill="url(#glassGrad)" stroke="#4f74a8" stroke-width="0.8"/>
+            <path d="M 103 144 C 122 141, 138 141, 157 144 L 153 198 C 138 201, 122 201, 107 198 Z" fill="#101828" stroke="#2d4774" stroke-width="1"/>
+            <path d="M 107 200 C 122 203, 138 203, 153 200 L 161 236 C 141 243, 119 243, 99 236 Z" fill="url(#glassGrad)" opacity="0.85"/>
+
+            <!-- Carbon RS Side Mirrors -->
+            <path d="M 80 116 L 70 120 L 72 126 L 81 124 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.8"/>
+            <path d="M 180 116 L 190 120 L 188 126 L 179 124 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.8"/>
+
+            <!-- KITT Scanner Bar Inside RS7 Singleframe Grille -->
+            <rect x="108" y="48" width="44" height="4.5" rx="2.2" fill="#05070a"/>
+            <rect id="scanner" class="scanner" x="108" y="48" width="12" height="4.5" rx="2.2" fill="#ff2a2a"/>
+
+            <!-- Matrix LED Headlights & Turn Indicators -->
+            <path id="hlL" d="M 86 64 L 106 58 L 104 65 L 87 69 Z" fill="#3a4252"/>
+            <path id="hlR" d="M 174 64 L 154 58 L 156 65 L 173 69 Z" fill="#3a4252"/>
+            <circle id="indFL" cx="84" cy="70" r="2.8" fill="#3a2a10"/><circle id="indFR" cx="176" cy="70" r="2.8" fill="#3a2a10"/>
+            <circle id="indRL" cx="86" cy="249" r="2.8" fill="#3a2a10"/><circle id="indRR" cx="174" cy="249" r="2.8" fill="#3a2a10"/>
+
+            <!-- Signature RS7 Full-Width Rear Light Bar + Taillights -->
+            <rect id="tlBar" x="110" y="255" width="40" height="3" rx="1.5" fill="#7f1d1d"/>
+            <path id="tlL" d="M 88 253 L 112 255 L 110 259 L 89 258 Z" fill="#5a1414"/>
+            <path id="tlR" d="M 172 253 L 148 255 L 150 259 L 171 258 Z" fill="#5a1414"/>
+
+            <!-- Animated Right-Side Sportback Door -->
+            <g id="door" style="transform-origin:180px 144px"><rect x="178" y="144" width="4" height="42" rx="2" fill="#6ba1ff"/></g>
           </g>
           <text id="cliffLabel" x="130" y="292" text-anchor="middle" class="svgtxt">--</text>
         </svg>
@@ -775,6 +820,7 @@ _DASHBOARD_HTML = """<!doctype html>
       beamR.setAttribute('opacity', active && thr >= 0 ? 0.55 : 0);
       const braking = active && !moving;
       tlL.style.fill = tlR.style.fill = thr < -0.03 ? '#f4f6fb' : (braking ? '#ff3b3b' : '#5a1414');
+      tlBar.style.fill = braking ? '#ff3b3b' : (active ? '#dc2626' : '#5a1414');
       indFL.classList.toggle('blink', steer < -0.25); indRL.classList.toggle('blink', steer < -0.25);
       indFR.classList.toggle('blink', steer > 0.25); indRR.classList.toggle('blink', steer > 0.25);
       [indFL, indRL].forEach(el => el.style.fill = steer < -0.25 ? '#f5a524' : '#3a2a10');
