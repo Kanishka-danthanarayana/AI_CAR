@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import shutil
@@ -144,7 +145,7 @@ class VoskListener:
         self._running = True
         if WhisperModel is not None and self._whisper_dir is not None and (self._whisper_dir / "model.bin").exists():
             try:
-                self._whisper = WhisperModel(str(self._whisper_dir), device="cpu", compute_type="int8", cpu_threads=4)
+                self._whisper = WhisperModel(str(self._whisper_dir), device="cpu", compute_type="int8", cpu_threads=2)
                 self._whisper_thread = threading.Thread(target=self._whisper_loop, name="whisper", daemon=True)
                 self._whisper_thread.start()
             except Exception as exc:
@@ -167,6 +168,13 @@ class VoskListener:
             pass
 
     def _whisper_loop(self) -> None:
+        try:
+            avail = os.sched_getaffinity(0)
+            big = {c for c in (6, 7) if c in avail}
+            if big:
+                os.sched_setaffinity(0, big)
+        except OSError:
+            pass
         while self._running:
             try:
                 audio, vosk_text, on_transcript = self._whisper_jobs.get(timeout=0.5)

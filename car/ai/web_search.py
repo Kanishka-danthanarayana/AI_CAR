@@ -103,4 +103,4 @@ def search_web_text(query: str) -> Optional[str]:
     if not parts:
         return None
     joined = " | ".join(parts)
-    return joined[:900]
+    return joined[:600]

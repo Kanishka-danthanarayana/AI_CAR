@@ -990,9 +990,10 @@ class AutonomousCar:
                     },
                 }
 
+            target_period = 0.10 if mode == "idle" else period
             elapsed = time.monotonic() - t0
-            if elapsed < period:
-                time.sleep(period - elapsed)
+            if elapsed < target_period:
+                time.sleep(target_period - elapsed)
 
     def run_face_demo(self) -> None:
         moods = ["happy", "curious", "listening", "speaking", "alert", "cliff_panic", "sleeping"]

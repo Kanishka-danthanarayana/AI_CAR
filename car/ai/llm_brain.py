@@ -124,7 +124,7 @@ class LocalLLMBrain:
     def __init__(
         self,
         model_path: str | Path,
-        n_ctx: int = 1024,
+        n_ctx: int = 768,
         n_threads: int = 2,
         n_threads_batch: int = 2,
         cache_bytes: int = 32 << 20,
