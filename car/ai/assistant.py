@@ -19,8 +19,29 @@ _DEFAULT_SONGS = (
 )
 
 _MUSIC_STOP_RE = re.compile(
-    r"(?:stop|pause|turn\s+off|shut\s+off|end)\s+(?:the\s+)?(?:music|song|track|playing)\b"
+    r"(?:stop|halt|turn\s+off|shut\s+off|end)\s+(?:the\s+)?(?:music|song|track|playing)\b"
 )
+_MUSIC_PAUSE_RE = re.compile(
+    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:pause|hold)(?:\s+(?:the\s+)?(?:music|song|track|playing))?$"
+)
+_MUSIC_RESUME_RE = re.compile(
+    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:resume|unpause|continue|keep\s+playing)(?:\s+(?:the\s+)?(?:music|song|track))?$"
+)
+_MUSIC_NEXT_RE = re.compile(
+    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?$"
+    r"|^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different)\s+(?:song|music|track)$"
+)
+_MUSIC_VOL_SET_RE = re.compile(
+    r"(?:set\s+)?(?:the\s+)?(?:music\s+|song\s+)?volume(?:\s+(?:to|at))?\s+(\d{1,3})\s*%?"
+)
+_MUSIC_VOL_UP_RE = re.compile(
+    r"(?:volume\s+up|turn\s+(?:up|it\s+up)(?:\s+the)?(?:\s+(?:music|song|volume))?|increase\s+(?:the\s+)?volume|louder)\b"
+)
+_MUSIC_VOL_DOWN_RE = re.compile(
+    r"(?:volume\s+down|turn\s+(?:down|it\s+down)(?:\s+the)?(?:\s+(?:music|song|volume))?|decrease\s+(?:the\s+)?volume|lower\s+(?:the\s+)?volume|quieter|softer)\b"
+)
+_MUSIC_MUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:mute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
+_MUSIC_UNMUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:unmute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_PLAY_RE = re.compile(
     r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
     r"play(?:\s+me)?(?:\s+(?:a|some|the|any|good))?\s*(.*)$"
@@ -53,12 +74,31 @@ class AssistantRouter:
         self._song_idx: int = 0
 
     def _parse_music_command(self, low: str) -> Optional[tuple[str, str]]:
-        """Return `('stop', '')` or `('play', query)` when text asks for web music."""
+        """Return `(action, arg)` when text asks to play or control web music."""
         norm = re.sub(r"[.!?,\"']+$", "", low).strip()
         if not norm:
             return None
         if _MUSIC_STOP_RE.search(norm) or norm in ("music off", "stop music", "stop the music"):
             return "stop", ""
+        if _MUSIC_PAUSE_RE.match(norm):
+            return "pause", ""
+        if _MUSIC_RESUME_RE.match(norm):
+            return "resume", ""
+        m_vol = _MUSIC_VOL_SET_RE.search(norm)
+        if m_vol:
+            return "volume", m_vol.group(1)
+        if _MUSIC_VOL_UP_RE.search(norm):
+            return "vol_up", ""
+        if _MUSIC_VOL_DOWN_RE.search(norm):
+            return "vol_down", ""
+        if _MUSIC_MUTE_RE.match(norm):
+            return "volume", "0"
+        if _MUSIC_UNMUTE_RE.match(norm):
+            return "volume", "80"
+        if _MUSIC_NEXT_RE.match(norm):
+            query = _DEFAULT_SONGS[self._song_idx % len(_DEFAULT_SONGS)]
+            self._song_idx += 1
+            return "play", query
 
         m = _MUSIC_PLAY_RE.match(norm)
         if not m:
@@ -77,18 +117,44 @@ class AssistantRouter:
             return "play", query
         return "play", rest
 
+    def try_fast_music_control(self, text: str) -> Optional[AIResponse]:
+        """Execute instant playback/volume controls (`stop`, `pause`, `resume`, `volume`) without queuing."""
+        music_cmd = self._parse_music_command(text.strip().lower())
+        if music_cmd is None or music_cmd[0] == "play":
+            return None
+        act, arg = music_cmd
+        if act == "stop":
+            self.music.stop()
+            return AIResponse("Stopped the music.", action="none", mood="happy", source="music")
+        if act == "pause":
+            ok, msg = self.music.pause()
+            return AIResponse(msg, action="none", mood="happy" if ok else "curious", source="music")
+        if act == "resume":
+            ok, msg = self.music.resume()
+            return AIResponse(msg, action="none", mood="happy" if ok else "curious", source="music")
+        if act == "volume":
+            vol = self.music.set_volume(int(arg))
+            return AIResponse(f"Music volume set to {vol}%.", action="none", mood="happy", source="music")
+        if act == "vol_up":
+            vol = self.music.adjust_volume(15)
+            return AIResponse(f"Turned music volume up to {vol}%.", action="none", mood="happy", source="music")
+        if act == "vol_down":
+            vol = self.music.adjust_volume(-15)
+            return AIResponse(f"Turned music volume down to {vol}%.", action="none", mood="happy", source="music")
+        return None
+
     def handle(self, text: str, perception_summary: str) -> AIResponse:
         clean = text.strip()
         low = clean.lower()
 
-        # 1. Music playback controls (handles Whisper punctuation and conversational phrasing)
+        # 1. Music playback controls (handles Whisper punctuation, pause/resume/volume & conversational phrasing)
+        fast_mus = self.try_fast_music_control(clean)
+        if fast_mus is not None:
+            return fast_mus
         music_cmd = self._parse_music_command(low)
         if music_cmd is not None:
-            act, query = music_cmd
-            if act == "stop":
-                self.music.stop()
-                return AIResponse("Stopped the music.", action="none", mood="happy", source="music")
-            ok, msg = self.music.play(query)
+            _, arg = music_cmd
+            ok, msg = self.music.play(arg)
             reply = f"Playing {msg}." if ok else msg
             return AIResponse(reply, action="none", mood="happy" if ok else "alert", source="music")
 

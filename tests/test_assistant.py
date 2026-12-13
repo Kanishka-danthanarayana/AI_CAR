@@ -27,6 +27,12 @@ def main() -> None:
     assert router._parse_music_command("hey bumble, play me a song from the web!") == ("play", "acoustic chill instrumental")
     assert router._parse_music_command("can you play believer on youtube?") == ("play", "believer")
     assert router._parse_music_command("play a game") is None
+    assert router._parse_music_command("pause the song.") == ("pause", "")
+    assert router._parse_music_command("resume music!") == ("resume", "")
+    assert router._parse_music_command("turn down the music") == ("vol_down", "")
+    assert router._parse_music_command("volume up") == ("vol_up", "")
+    assert router._parse_music_command("set volume to 45%") == ("volume", "45")
+    assert router._parse_music_command("next song") == ("play", "upbeat synthwave driving music")
     assert router._parse_music_command("stop the music.") == ("stop", "")
 
     r_stop = router.handle("stop", "mode=idle")
@@ -36,9 +42,13 @@ def main() -> None:
     r_gps = router.handle("go to my gps", "mode=idle")
     assert r_gps.action == "gps_follow"
 
-    # Verify MusicPlayer web stream metadata & generation API
+    # Verify MusicPlayer web stream metadata, volume & pause/resume API
     assert music.status()["generation"] == 0
+    assert music.status()["paused"] is False
     assert music.get_stream_info() is None
+    assert music.set_volume(65) == 65
+    assert music.adjust_volume(-20) == 45
+    assert music.adjust_volume(100) == 100
 
     web_res = search_web_text("Orange Pi Zero 3W")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")

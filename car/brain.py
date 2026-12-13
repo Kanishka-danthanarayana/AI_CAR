@@ -152,6 +152,8 @@ class AutonomousCar:
     def _on_tts_speaking(self, speaking: bool) -> None:
         if self.stt is not None:
             self.stt.set_muted(speaking)
+        if hasattr(self, "music") and self.music is not None:
+            self.music.duck_for_tts(speaking)
 
     def _on_laptop_mic(self, pcm16: bytes) -> None:
         if self.stt is not None:
@@ -428,6 +430,15 @@ class AutonomousCar:
         if not clean:
             return
         self.power.note_activity()
+        fast_mus = self.assistant.try_fast_music_control(clean)
+        if fast_mus is not None and (who not in self._VOICE_SOURCES or self._ai_busy or self.llm is None):
+            with self._state_lock:
+                self._chat_log.append({"role": "user", "who": who, "text": clean})
+                self._chat_log.append({"role": "assistant", "who": "Car (music)", "text": _chat_text(fast_mus)})
+            self._log_conversation(who, clean, "music", fast_mus.reply, fast_mus.action)
+            if not self._ai_busy and self.voice.available:
+                threading.Thread(target=self.voice.speak, args=(fast_mus.reply,), daemon=True).start()
+            return
         if who in self._VOICE_SOURCES:
             fast = fast_reply(clean, self.settings.voice_style)
             if fast is not None and (self._ai_busy or self.llm is None):
@@ -680,8 +691,24 @@ class AutonomousCar:
                 query = str(data.get("query", "lo-fi beats"))
                 threading.Thread(target=self.music.play, args=(query,), daemon=True).start()
                 return {"ok": True, "status": "starting"}
+            if act == "pause":
+                ok, msg = self.music.pause()
+                return {"ok": ok, "status": "paused", "message": msg, "music": self.music.status()}
+            if act == "resume":
+                ok, msg = self.music.resume()
+                return {"ok": ok, "status": "playing", "message": msg, "music": self.music.status()}
+            if act == "toggle_pause":
+                st = self.music.status()
+                ok, msg = self.music.resume() if st.get("paused") else self.music.pause()
+                return {"ok": ok, "message": msg, "music": self.music.status()}
+            if act == "volume":
+                if "delta" in data:
+                    vol = self.music.adjust_volume(int(data["delta"]))
+                else:
+                    vol = self.music.set_volume(int(data.get("level", 80)))
+                return {"ok": True, "volume": vol, "music": self.music.status()}
             self.music.stop()
-            return {"ok": True, "status": "stopped"}
+            return {"ok": True, "status": "stopped", "music": self.music.status()}
 
         if action == "smarthome":
             if self.smarthome is None:

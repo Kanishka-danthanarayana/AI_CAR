@@ -398,7 +398,13 @@ _DASHBOARD_HTML = """<!doctype html>
           <div class="row">
             <input id="songText" type="text" class="grow" placeholder="Song name..." onkeydown="if(event.key==='Enter')playSong()" />
             <button class="btn" onclick="playSong()">Play</button>
+            <button class="btn ghost" id="musicPauseBtn" onclick="postApi('/api/music', {action:'toggle_pause'})" disabled>Pause</button>
             <button class="btn ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
+          </div>
+          <div class="row" style="margin-top:8px;gap:8px;">
+            <span class="sub" style="min-width:44px;">Vol</span>
+            <input id="musicVolSlider" type="range" min="0" max="100" value="80" class="grow" oninput="setMusicVolume(this.value, false)" onchange="setMusicVolume(this.value, true)" />
+            <span class="sub" id="musicVolTxt" style="min-width:36px;text-align:right;">80%</span>
           </div>
           <div id="musicBarWrap" style="display:none;margin-top:8px;">
             <div class="row" style="gap:8px;align-items:center;">
@@ -777,8 +783,10 @@ _DASHBOARD_HTML = """<!doctype html>
         ).join(''))) chatBox.scrollTop = chatBox.scrollHeight;
 
         const mus = d.music || {};
-        musicStatus.textContent = mus.playing ? `Playing: ${(mus.title || '').slice(0, 26)}` : 'Idle';
-        musicStatus.dataset.tone = mus.playing ? 'ok' : '';
+        musicStatus.textContent = mus.playing
+          ? `${mus.paused ? 'Paused' : 'Playing'}: ${(mus.title || '').slice(0, 24)}`
+          : 'Idle';
+        musicStatus.dataset.tone = mus.playing ? (mus.paused ? '' : 'ok') : '';
         syncWebMusic(mus);
         camRotPill.textContent = `${d.camera_rotation ?? 0}°${d.camera_flip_h ? ' · mirrored' : ''}`;
         const tut = d.tutor || {};
@@ -863,11 +871,28 @@ _DASHBOARD_HTML = """<!doctype html>
     let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') === '1';
     let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
     let webMusicGen = 0, webMusicAutoTriedGen = 0, webMusicUnlocked = false, webMusicBlocked = false;
+    let ttsDuckCount = 0, targetMusicVol = 0.8, lastServerPaused = false;
     const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
     const musicBarWrap = document.getElementById('musicBarWrap');
     const webMusicEl = document.getElementById('webMusicAudio');
     const playPcBtn = document.getElementById('playPcBtn');
     const musicHintEl = document.getElementById('musicHint');
+    const musicPauseBtn = document.getElementById('musicPauseBtn');
+    const musicVolSlider = document.getElementById('musicVolSlider');
+    const musicVolTxt = document.getElementById('musicVolTxt');
+
+    function applyMusicVolume() {
+      if (!webMusicEl) return;
+      webMusicEl.volume = Math.max(0, Math.min(1, ttsDuckCount > 0 ? targetMusicVol * 0.2 : targetMusicVol));
+    }
+
+    function setMusicVolume(val, commit) {
+      const v = Math.max(0, Math.min(100, Number(val)));
+      targetMusicVol = v / 100;
+      if (musicVolTxt) musicVolTxt.textContent = `${Math.round(v)}%`;
+      applyMusicVolume();
+      if (commit) postApi('/api/music', {action:'volume', level: Math.round(v)});
+    }
 
     function forcePlayPcMusic() {
       if (!webMusicEl) return;
@@ -918,36 +943,59 @@ _DASHBOARD_HTML = """<!doctype html>
     }
 
     function syncWebMusic(mus) {
+      if (musicPauseBtn) {
+        musicPauseBtn.disabled = !mus.playing;
+        musicPauseBtn.textContent = mus.paused ? 'Resume' : 'Pause';
+      }
+      const volPct = Math.max(0, Math.min(100, Number(mus.volume ?? 80)));
+      if (musicVolSlider && document.activeElement !== musicVolSlider) {
+        musicVolSlider.value = String(volPct);
+        if (musicVolTxt) musicVolTxt.textContent = `${volPct}%`;
+        targetMusicVol = volPct / 100;
+        applyMusicVolume();
+      }
       if (!webMusicEl) return;
       const gen = Number(mus.generation || 0);
+      const isPaused = Boolean(mus.paused);
       if (mus.playing && gen > 0) {
         if (musicBarWrap) musicBarWrap.style.display = 'block';
         if (webMusicGen !== gen) {
           webMusicGen = gen;
+          webMusicAutoTriedGen = 0;
           webMusicBlocked = false;
+          lastServerPaused = false;
           webMusicEl.muted = false;
           webMusicEl.src = '/music/stream?gen=' + gen;
-          webMusicEl.volume = Math.max(0, Math.min(1, Number(mus.volume ?? 80) / 100));
+          applyMusicVolume();
         }
-        if (laptopSpeakerOn && webMusicAutoTriedGen !== gen) {
-          webMusicAutoTriedGen = gen;
-          webMusicEl.play().then(() => {
-            webMusicBlocked = false;
-            if (playPcBtn) playPcBtn.style.display = 'none';
-            if (musicHintEl) musicHintEl.style.display = 'none';
-          }).catch(() => {
-            webMusicBlocked = true;
+        if (isPaused) {
+          lastServerPaused = true;
+          if (!webMusicEl.paused) webMusicEl.pause();
+          if (playPcBtn) playPcBtn.style.display = 'none';
+          if (musicHintEl) musicHintEl.style.display = 'none';
+        } else {
+          const justResumed = lastServerPaused;
+          lastServerPaused = false;
+          if (laptopSpeakerOn && (webMusicAutoTriedGen !== gen || justResumed)) {
+            webMusicAutoTriedGen = gen;
+            webMusicEl.play().then(() => {
+              webMusicBlocked = false;
+              if (playPcBtn) playPcBtn.style.display = 'none';
+              if (musicHintEl) musicHintEl.style.display = 'none';
+            }).catch(() => {
+              webMusicBlocked = true;
+              if (playPcBtn) playPcBtn.style.display = 'inline-flex';
+              if (musicHintEl) {
+                musicHintEl.textContent = 'Browser paused autoplay — click "Play on PC" (or tap anywhere).';
+                musicHintEl.style.display = 'block';
+              }
+            });
+          } else if (!laptopSpeakerOn && webMusicEl.paused) {
             if (playPcBtn) playPcBtn.style.display = 'inline-flex';
             if (musicHintEl) {
-              musicHintEl.textContent = 'Browser paused autoplay — click "Play on PC" (or tap anywhere).';
+              musicHintEl.textContent = 'Click "Play on PC" (or enable "Laptop speaker" top-right) to hear here.';
               musicHintEl.style.display = 'block';
             }
-          });
-        } else if (!laptopSpeakerOn && webMusicEl.paused) {
-          if (playPcBtn) playPcBtn.style.display = 'inline-flex';
-          if (musicHintEl) {
-            musicHintEl.textContent = 'Click "Play on PC" (or enable "Laptop speaker" top-right) to hear here.';
-            musicHintEl.style.display = 'block';
           }
         }
       } else {
@@ -955,6 +1003,7 @@ _DASHBOARD_HTML = """<!doctype html>
           webMusicGen = 0;
           webMusicAutoTriedGen = 0;
           webMusicBlocked = false;
+          lastServerPaused = false;
           webMusicEl.pause();
           webMusicEl.removeAttribute('src');
           webMusicEl.load();
@@ -1022,6 +1071,12 @@ _DASHBOARD_HTML = """<!doctype html>
             const src = ctx.createBufferSource();
             src.buffer = clip;
             src.connect(ctx.destination);
+            ttsDuckCount++;
+            applyMusicVolume();
+            src.onended = () => {
+              ttsDuckCount = Math.max(0, ttsDuckCount - 1);
+              applyMusicVolume();
+            };
             src.start();
           } else if (r.status !== 200 && r.status !== 204) {
             await new Promise(res => setTimeout(res, 1000));
