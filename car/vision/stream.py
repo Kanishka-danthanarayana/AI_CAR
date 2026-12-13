@@ -400,7 +400,8 @@ _DASHBOARD_HTML = """<!doctype html>
             <button class="btn" onclick="playSong()">Play</button>
             <button class="btn ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
           </div>
-          <audio id="webMusicAudio" preload="none" style="display:none"></audio>
+          <audio id="webMusicAudio" controls preload="auto" style="width:100%;height:34px;margin-top:8px;display:none;"></audio>
+          <div id="musicHint" class="hint" style="display:none;margin-top:6px;text-align:left;color:#fbbf24;"></div>
         </div>
         <div class="tool">
           <div class="tool-head"><span class="label">Teacher</span><span class="pill" id="tutorStatus">Off</span></div>
@@ -568,6 +569,7 @@ _DASHBOARD_HTML = """<!doctype html>
       el.value = '';
     }
     function playSong() {
+      unlockWebAudio();
       const el = document.getElementById('songText');
       const query = el.value.trim() || 'relaxing lofi chill beats';
       postApi('/api/music', {action:'play', query});
@@ -857,41 +859,104 @@ _DASHBOARD_HTML = """<!doctype html>
 
     // Laptop speaker: play every clip + web music stream when Laptop speaker is On
     let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') === '1';
-    let audioCtx = null, audioSeq = -1, audioLoopRunning = false, webMusicGen = 0;
+    let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
+    let webMusicGen = 0, webMusicAutoTriedGen = 0, webMusicUnlocked = false, webMusicBlocked = false;
+    const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
     const webMusicEl = document.getElementById('webMusicAudio');
-    function syncWebMusic(mus) {
-      if (!webMusicEl) return;
-      const gen = Number(mus.generation || 0);
-      if (laptopSpeakerOn && mus.playing && gen > 0) {
-        if (webMusicGen !== gen) {
-          webMusicGen = gen;
-          webMusicEl.src = '/music/stream?gen=' + gen;
-          webMusicEl.volume = Math.max(0, Math.min(1, Number(mus.volume ?? 80) / 100));
-          webMusicEl.play().catch(() => {});
-        }
-      } else if (webMusicGen !== 0 || !webMusicEl.paused) {
-        webMusicGen = 0;
-        webMusicEl.pause();
-        webMusicEl.removeAttribute('src');
-        webMusicEl.load();
-      }
-    }
-    if (webMusicEl) {
-      webMusicEl.onended = () => {
-        if (webMusicGen > 0) {
-          webMusicGen = 0;
-        }
-      };
-    }
+    const musicHintEl = document.getElementById('musicHint');
+
     function ensureAudioCtx() {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') audioCtx.resume();
       return audioCtx;
     }
-    // Browsers keep audio paused until the user interacts with the page once
-    ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => {
+
+    function unlockWebAudio() {
       if (laptopSpeakerOn) ensureAudioCtx();
-    }));
+      if (!webMusicEl) return;
+      if (webMusicBlocked && webMusicEl.getAttribute('src') && webMusicEl.paused) {
+        webMusicEl.play().then(() => {
+          webMusicBlocked = false;
+          if (musicHintEl) musicHintEl.style.display = 'none';
+        }).catch(() => {});
+        return;
+      }
+      if (!webMusicUnlocked && !webMusicEl.getAttribute('src')) {
+        webMusicUnlocked = true;
+        webMusicEl.src = SILENT_WAV;
+        webMusicEl.muted = true;
+        webMusicEl.play().then(() => {
+          webMusicEl.pause();
+          webMusicEl.muted = false;
+          webMusicEl.removeAttribute('src');
+        }).catch(() => {
+          webMusicUnlocked = false;
+          webMusicEl.muted = false;
+          webMusicEl.removeAttribute('src');
+        });
+      }
+    }
+
+    function syncWebMusic(mus) {
+      if (!webMusicEl) return;
+      const gen = Number(mus.generation || 0);
+      if (mus.playing && gen > 0) {
+        webMusicEl.style.display = 'block';
+        if (webMusicGen !== gen) {
+          webMusicGen = gen;
+          webMusicBlocked = false;
+          webMusicEl.muted = false;
+          webMusicEl.src = '/music/stream?gen=' + gen;
+          webMusicEl.volume = Math.max(0, Math.min(1, Number(mus.volume ?? 80) / 100));
+        }
+        if (laptopSpeakerOn && webMusicAutoTriedGen !== gen) {
+          webMusicAutoTriedGen = gen;
+          webMusicEl.play().then(() => {
+            webMusicBlocked = false;
+            if (musicHintEl) musicHintEl.style.display = 'none';
+          }).catch(() => {
+            webMusicBlocked = true;
+            if (musicHintEl) {
+              musicHintEl.textContent = 'Browser paused autoplay — press ▶ below (or click anywhere) to hear on PC.';
+              musicHintEl.style.display = 'block';
+            }
+          });
+        } else if (!laptopSpeakerOn && webMusicEl.paused && musicHintEl) {
+          musicHintEl.textContent = 'Press ▶ below (or enable "Laptop speaker" top-right) to play on PC.';
+          musicHintEl.style.display = 'block';
+        }
+      } else {
+        if (webMusicGen !== 0 || !webMusicEl.paused || webMusicEl.style.display !== 'none') {
+          webMusicGen = 0;
+          webMusicAutoTriedGen = 0;
+          webMusicBlocked = false;
+          webMusicEl.pause();
+          webMusicEl.removeAttribute('src');
+          webMusicEl.load();
+          webMusicEl.style.display = 'none';
+          if (musicHintEl) musicHintEl.style.display = 'none';
+        }
+      }
+    }
+    if (webMusicEl) {
+      webMusicEl.onplay = () => {
+        webMusicUnlocked = true;
+        webMusicBlocked = false;
+        if (musicHintEl) musicHintEl.style.display = 'none';
+      };
+      webMusicEl.onerror = () => {
+        if (webMusicGen > 0 && musicHintEl) {
+          musicHintEl.textContent = 'Audio stream error in browser — try clicking Play again.';
+          musicHintEl.style.display = 'block';
+        }
+      };
+      webMusicEl.onended = () => {
+        if (webMusicGen > 0) webMusicGen = 0;
+      };
+    }
+
+    // Browsers keep audio paused until the user interacts with the page once
+    ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, unlockWebAudio));
     function paintAudioButtons() {
       spkBtn.textContent = `Laptop speaker: ${laptopSpeakerOn ? 'On' : 'Off'}`;
       spkBtn.classList.toggle('primary', laptopSpeakerOn);
@@ -901,7 +966,18 @@ _DASHBOARD_HTML = """<!doctype html>
     function toggleLaptopSpeaker() {
       laptopSpeakerOn = !laptopSpeakerOn;
       localStorage.setItem('laptopSpeaker', laptopSpeakerOn ? '1' : '0');
-      if (laptopSpeakerOn) { ensureAudioCtx(); audioLoop(); }
+      unlockWebAudio();
+      if (laptopSpeakerOn) {
+        ensureAudioCtx();
+        audioLoop();
+        webMusicAutoTriedGen = 0;
+        if (webMusicEl && webMusicGen > 0 && webMusicEl.paused) {
+          webMusicAutoTriedGen = webMusicGen;
+          webMusicEl.play().catch(() => {});
+        }
+      } else if (webMusicEl && !webMusicEl.paused) {
+        webMusicEl.pause();
+      }
       paintAudioButtons();
     }
     async function audioLoop() {
