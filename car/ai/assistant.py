@@ -140,9 +140,9 @@ class AssistantRouter:
     def _answer_with_web(self, query: str, web_ctx: str, perception_summary: str) -> AIResponse:
         if self.llm is not None and self.llm.available:
             prompt = (
-                "<|im_start|>system\nYou are BUMBLE, a brilliant, witty genius engineer and co-driver. "
-                "Speak naturally like a sharp human expert. Use the live web facts below to answer accurately, "
-                "matching depth to the question (1-2 crisp sentences for simple facts, 3-5 insightful sentences for deep topics, "
+                "<|im_start|>system\nYou are BUMBLE, the user's super smart, funny best friend. "
+                "Talk casually and warmly like a close buddy with zero stiff or formal tone. Use the live web facts below to answer accurately, "
+                "matching depth to the question (1-2 chill sentences for quick facts, 3-5 smart easy sentences for deep topics, "
                 "no lists or markdown).<|im_end|>\n"
                 f"<|im_start|>user\nWeb results: {web_ctx}\nQuestion: {query}<|im_end|>\n<|im_start|>assistant\n"
             )
