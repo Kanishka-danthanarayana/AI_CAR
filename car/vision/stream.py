@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import socket
@@ -699,13 +700,17 @@ _DASHBOARD_HTML = """<!doctype html>
     });
     camImg.addEventListener('load', () => camWrap.classList.remove('nosignal'));
 
-    let refreshBusy = false;
+    let refreshBusy = false, curUiVer = null;
     async function refresh() {
       if (refreshBusy) return;
       refreshBusy = true;
       try {
-        const r = await fetch('/api/status');
+        const r = await fetch('/api/status', {cache: 'no-store'});
         const d = await r.json();
+        if (d.ui_ver) {
+          if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
+          curUiVer = d.ui_ver;
+        }
         document.getElementById('connDot').className = 'dot';
         document.getElementById('connText').textContent = 'Online';
 
@@ -1270,6 +1275,7 @@ _PHONE_HTML = """<!doctype html>
 
 _MAX_POST_BYTES = 64 * 1024
 _CERT_DIR = Path(__file__).resolve().parent.parent.parent / "config" / "certs"
+_UI_VERSION = hashlib.sha1(_DASHBOARD_HTML.encode("utf-8")).hexdigest()[:12]
 
 
 def _placeholder_frame(message: str = "Waiting for camera") -> np.ndarray:
@@ -1579,7 +1585,9 @@ class CameraStreamServer:
                         else:
                             self.send_error(HTTPStatus.NOT_FOUND)
                     elif path == "/api/status":
-                        self._send_json(parent.status_provider())
+                        payload = dict(parent.status_provider())
+                        payload["ui_ver"] = _UI_VERSION
+                        self._send_json(payload)
                     elif path == "/stream.mjpg":
                         self._stream_mjpeg()
                     elif path == "/audio/next":

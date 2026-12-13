@@ -28,12 +28,16 @@ def main() -> None:
     assert router._parse_music_command("can you play believer on youtube?") == ("play", "believer")
     assert router._parse_music_command("play a game") is None
     assert router._parse_music_command("pause the song.") == ("pause", "")
+    assert router._parse_music_command("pause this song please") == ("pause", "")
+    assert router._parse_music_command("pause it") == ("pause", "")
     assert router._parse_music_command("resume music!") == ("resume", "")
     assert router._parse_music_command("turn down the music") == ("vol_down", "")
     assert router._parse_music_command("volume up") == ("vol_up", "")
     assert router._parse_music_command("set volume to 45%") == ("volume", "45")
     assert router._parse_music_command("next song") == ("play", "upbeat synthwave driving music")
     assert router._parse_music_command("stop the music.") == ("stop", "")
+    assert router._parse_music_command("Stop this song, Bill") == ("stop", "")
+    assert router._parse_music_command("Close the song") == ("stop", "")
 
     r_stop = router.handle("stop", "mode=idle")
     assert r_stop.action == "idle"

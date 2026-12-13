@@ -19,13 +19,19 @@ _DEFAULT_SONGS = (
 )
 
 _MUSIC_STOP_RE = re.compile(
-    r"(?:stop|halt|turn\s+off|shut\s+off|end)\s+(?:the\s+)?(?:music|song|track|playing)\b"
+    r"(?:stop|halt|close|turn\s+off|shut\s+off|end)\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing)\b"
+    r"|^(?:stop|close)\s+it\b"
 )
 _MUSIC_PAUSE_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:pause|hold)(?:\s+(?:the\s+)?(?:music|song|track|playing))?$"
+    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you)\s*,?\s+)*"
+    r"(?:pause|hold)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing|it))?"
+    r"(?:\s*,?\s+(?:please|bumble|car))?$"
 )
+_MUSIC_PAUSE_MISHEAR_RE = re.compile(r"^(?:ours|paws|pass)\s+(?:the|this|that)\s+(?:song|music|track)$")
 _MUSIC_RESUME_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:resume|unpause|continue|keep\s+playing)(?:\s+(?:the\s+)?(?:music|song|track))?$"
+    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*"
+    r"(?:resume|unpause|continue|keep\s+playing)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|it))?"
+    r"(?:\s*,?\s+(?:please|bumble|car))?$"
 )
 _MUSIC_NEXT_RE = re.compile(
     r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?$"
@@ -73,14 +79,14 @@ class AssistantRouter:
         self._tutor_history: deque[tuple[str, str]] = deque(maxlen=4)
         self._song_idx: int = 0
 
-    def _parse_music_command(self, low: str) -> Optional[tuple[str, str]]:
+    def _parse_music_command(self, text: str) -> Optional[tuple[str, str]]:
         """Return `(action, arg)` when text asks to play or control web music."""
-        norm = re.sub(r"[.!?,\"']+$", "", low).strip()
+        norm = re.sub(r"[.!?,\"']+$", "", text.strip().lower()).strip()
         if not norm:
             return None
         if _MUSIC_STOP_RE.search(norm) or norm in ("music off", "stop music", "stop the music"):
             return "stop", ""
-        if _MUSIC_PAUSE_RE.match(norm):
+        if _MUSIC_PAUSE_RE.match(norm) or (self.music.is_playing and _MUSIC_PAUSE_MISHEAR_RE.match(norm)):
             return "pause", ""
         if _MUSIC_RESUME_RE.match(norm):
             return "resume", ""
