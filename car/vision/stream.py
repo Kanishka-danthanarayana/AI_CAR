@@ -1110,28 +1110,46 @@ _DASHBOARD_HTML = """<!doctype html>
         alert('Could not use the microphone: ' + e.message);
         return;
       }
-      micCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      try { micCtx = new AudioCtx({sampleRate: 16000}); }
+      catch (e) { micCtx = new AudioCtx(); }
       if (micCtx.state === 'suspended') await micCtx.resume();
       const src = micCtx.createMediaStreamSource(micStream);
-      const node = micCtx.createScriptProcessor(4096, 1, 1);
+      const bufSize = micCtx.sampleRate <= 24000 ? 2048 : 4096;
+      const node = micCtx.createScriptProcessor(bufSize, 1, 1);
       const ratio = micCtx.sampleRate / 16000;
+      let micPhase = 0, prevSample = 0;
       node.onaudioprocess = ev => {
         const inp = ev.inputBuffer.getChannelData(0);
-        const n = Math.floor(inp.length / ratio);
-        const out = new Int16Array(n);
         let peak = 0;
         for (let i = 0; i < inp.length; i += 8) peak = Math.max(peak, Math.abs(inp[i]));
         const failing = Date.now() - micErrAt < 3000;
         micBtn.style.boxShadow = failing ? '0 0 0 3px rgba(239,68,68,.7)'
           : (peak > 0.05 ? '0 0 0 3px rgba(34,197,94,.55)' : '');
         micBtn.title = failing ? 'Mic audio is not reaching the car (slow Wi-Fi or car app restarting)' : '';
-        for (let i = 0; i < n; i++) {
-          const a = Math.floor(i * ratio), b = Math.min(inp.length, Math.floor((i + 1) * ratio));
-          let sum = 0;
-          for (let j = a; j < b; j++) sum += inp[j];
-          out[i] = Math.max(-32768, Math.min(32767, Math.round(sum / Math.max(1, b - a) * 32767)));
+        let out;
+        if (Math.abs(ratio - 1.0) < 0.01) {
+          out = new Int16Array(inp.length);
+          for (let i = 0; i < inp.length; i++) {
+            out[i] = Math.max(-32768, Math.min(32767, Math.round(inp[i] * 32767)));
+          }
+        } else {
+          // Fractional phase linear interpolation avoids sample drops and jitter on 44.1/48 kHz devices
+          const samples = [];
+          let pos = micPhase;
+          while (pos < inp.length) {
+            const i0 = Math.floor(pos), frac = pos - i0;
+            const s0 = i0 < 0 ? prevSample : inp[i0];
+            const s1 = (i0 + 1 < inp.length) ? inp[i0 + 1] : inp[inp.length - 1];
+            const val = s0 + (s1 - s0) * frac;
+            samples.push(Math.max(-32768, Math.min(32767, Math.round(val * 32767))));
+            pos += ratio;
+          }
+          micPhase = pos - inp.length;
+          prevSample = inp[inp.length - 1];
+          out = Int16Array.from(samples);
         }
-        micQueue.push(out);
+        if (out.length) micQueue.push(out);
         if (micQueue.length > 20) micQueue.shift();
         pumpMic();
       };

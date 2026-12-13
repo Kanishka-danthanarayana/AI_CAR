@@ -46,11 +46,11 @@ _WHISPER_HALLUCINATIONS = frozenset({
     "please subscribe", "thank you very much", "okay", "so",
 })
 _WHISPER_PROMPT = (
-    "Conversation with BUMBLE, an Orange Pi Zero 3W and ESP32-D AI robot car: "
-    "Orange Pi, ESP32, BUMBLE, VL53L0X, ST7789, YOLO, Qwen, Whisper, Vosk, Piper, GPS, battery, "
-    "hardware, architecture, system, autonomous mode, self-driving, manual mode, follow me, "
-    "idle mode, eco mode, performance mode, stop, forward, back, turn left, turn right, "
-    "open the door, close the door, play music, what can you see."
+    "Spoken English command or question for Bumble assistant: "
+    "Play a song, play another song, pause the song, resume the music, "
+    "stop the music, stop the song, next song, volume up, volume down, "
+    "open the door, close the door, follow me, turn on the light, "
+    "turn off the fan, what can you see, practice English."
 )
 
 
@@ -58,6 +58,7 @@ class _PhraseStream:
     """One audio source (car mic or laptop mic): Vosk endpointing plus the raw audio of the current phrase."""
 
     _MAX_PHRASE_S = 15.0
+    _LEADIN_S = 0.8
 
     def __init__(self, listener: "VoskListener", on_transcript: Transcript) -> None:
         self._listener = listener
@@ -66,6 +67,7 @@ class _PhraseStream:
         self._chunks: list[bytes] = []
         self._bytes = 0
         self._max_bytes = int(listener.sample_rate * 2 * self._MAX_PHRASE_S)
+        self._leadin_bytes = int(listener.sample_rate * 2 * self._LEADIN_S)
 
     def reset(self) -> None:
         self._rec.Reset()
@@ -75,8 +77,6 @@ class _PhraseStream:
     def accept(self, pcm16: bytes) -> None:
         self._chunks.append(pcm16)
         self._bytes += len(pcm16)
-        while self._bytes > self._max_bytes and len(self._chunks) > 1:
-            self._bytes -= len(self._chunks.pop(0))
         if self._rec.AcceptWaveform(pcm16):
             text = str(json.loads(self._rec.Result()).get("text", "")).strip()
             audio = b"".join(self._chunks)
@@ -84,6 +84,12 @@ class _PhraseStream:
             self._bytes = 0
             if text:
                 self._listener._phrase_done(text, audio, self._on_transcript)
+            return
+        # Before speech starts (Vosk partial is empty), keep only a short roll-in window
+        partial = str(json.loads(self._rec.PartialResult()).get("partial", "")).strip()
+        cap = self._max_bytes if partial else self._leadin_bytes
+        while self._bytes > cap and len(self._chunks) > 1:
+            self._bytes -= len(self._chunks.pop(0))
 
 
 class VoskListener:
@@ -186,22 +192,45 @@ class VoskListener:
             if self._is_meaningful(text):
                 on_transcript(text)
 
-    def _transcribe(self, pcm16: bytes) -> Optional[str]:
+    @staticmethod
+    def _normalize_audio(pcm16: bytes, sample_rate: int = 16000) -> Optional[np.ndarray]:
+        """Convert S16_LE PCM bytes to DC-free float32 audio with peak-safe RMS gain."""
         x = np.frombuffer(pcm16[: len(pcm16) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
-        if x.size < self.sample_rate // 4:
-            return ""
+        if x.size < sample_rate // 4:
+            return None
         x = x - float(np.mean(x))  # remove DC offset
         rms = float(np.sqrt(np.mean(x * x)))
-        if rms > 1e-4:
-            x = np.clip(x * min(25.0, 0.14 / rms), -0.98, 0.98)
+        peak = float(np.max(np.abs(x)))
+        if rms > 1e-4 and peak > 1e-4:
+            # Peak-safe RMS gain preserves consonant dynamics while lifting quiet laptop/far mics
+            gain = min(15.0, 0.14 / rms, 0.92 / peak)
+            x = x * gain
+        return x
+
+    def _transcribe(self, pcm16: bytes) -> Optional[str]:
+        x = self._normalize_audio(pcm16, self.sample_rate)
+        if x is None:
+            return ""
         try:
             segments, _ = self._whisper.transcribe(  # type: ignore[union-attr]
-                x, language="en", beam_size=1, without_timestamps=True, condition_on_previous_text=False,
+                x,
+                language="en",
+                beam_size=2,
+                temperature=0.0,
+                vad_filter=True,
+                vad_parameters={
+                    "threshold": 0.35,
+                    "min_speech_duration_ms": 100,
+                    "min_silence_duration_ms": 350,
+                    "speech_pad_ms": 250,
+                },
+                without_timestamps=True,
+                condition_on_previous_text=False,
                 initial_prompt=_WHISPER_PROMPT,
             )
-            # Drop text Whisper invents for noise: likely non-speech or very low word confidence
+            # Keep genuine accented words while still dropping non-speech hallucinations
             text = " ".join(
-                seg.text for seg in segments if seg.no_speech_prob < 0.45 and seg.avg_logprob > -0.80
+                seg.text for seg in segments if seg.no_speech_prob < 0.60 and seg.avg_logprob > -1.25
             ).strip()
         except Exception as exc:
             print(f"[WARN] Whisper transcription failed: {exc}")

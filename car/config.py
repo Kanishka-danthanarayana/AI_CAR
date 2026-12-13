@@ -156,7 +156,7 @@ class CarSettings:
     # Offline AI Models + Optional LAN PC AI Offload
     models_dir: Path = Path(__file__).resolve().parent.parent / "models"
     smarthome_enabled: bool = False  # Wi-Fi lights/fans from config/smarthome.json (voice + dashboard)
-    whisper_model: str = "base.en"   # "tiny.en" (fast) or "base.en" (more accurate, ~2x slower); "" = Vosk only
+    whisper_model: str = "base.en"  # "tiny.en" (fast), "base.en" (balanced), or "small.en" (if downloaded); "" = Vosk only
     llm_size: str = "smart"           # "fast" = Qwen2.5-0.5B (about 3x quicker), "smart" = Qwen2.5-1.5B
     lan_llm_url: Optional[str] = None   # Optional OpenAI-compatible LAN URL (e.g. Ollama on PC)
     lan_llm_model: str = "qwen2.5:7b"
@@ -173,7 +173,16 @@ class CarSettings:
 
     @property
     def whisper_model_dir(self) -> Optional[Path]:
-        return self.models_dir / f"whisper-{self.whisper_model}" if self.whisper_model else None
+        if not self.whisper_model:
+            return None
+        preferred = self.models_dir / f"whisper-{self.whisper_model}"
+        if (preferred / "model.bin").exists():
+            return preferred
+        for fallback in ("small.en", "base.en", "tiny.en"):
+            cand = self.models_dir / f"whisper-{fallback}"
+            if (cand / "model.bin").exists():
+                return cand
+        return preferred
 
     @property
     def piper_bin(self) -> Path:

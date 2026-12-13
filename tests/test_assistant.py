@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from car.ai.assistant import AssistantRouter
 from car.ai.web_search import search_web_text
 from car.audio.music import MusicPlayer
+from car.audio.stt import VoskListener, _collapse_repeat
 from car.smarthome.devices import SmartHomeController
 
 
@@ -57,6 +58,17 @@ def main() -> None:
     assert music.set_volume(65) == 65
     assert music.adjust_volume(-20) == 45
     assert music.adjust_volume(100) == 100
+
+    # Verify STT audio normalization avoids square-wave clipping on quiet speech + long silence
+    import numpy as np
+    silence = np.zeros(16000 * 5, dtype="<i2")
+    t = np.linspace(0, 1.0, 16000, endpoint=False)
+    tone = (np.sin(2 * np.pi * 440 * t) * 4000).astype("<i2")
+    norm = VoskListener._normalize_audio(np.concatenate([silence, tone]).tobytes(), 16000)
+    assert norm is not None and float(np.max(np.abs(norm))) <= 0.921
+    assert _collapse_repeat("stop moving, stop moving") == "stop moving"
+    assert VoskListener._is_meaningful("Pause")
+    assert not VoskListener._is_meaningful("uh")
 
     web_res = search_web_text("Orange Pi Zero 3W")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")

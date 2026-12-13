@@ -294,7 +294,9 @@ class AutonomousCar:
             if stt.start():
                 self.stt = stt
                 mics = "car mic + laptop mic" if stt.local_mic else "laptop mic only (car mic not found)"
-                engine = f"Whisper {self.settings.whisper_model}" if stt.whisper_active else "Vosk"
+                wdir = self.settings.whisper_model_dir
+                wname = wdir.name.removeprefix("whisper-") if wdir else self.settings.whisper_model
+                engine = f"Whisper {wname}" if stt.whisper_active else "Vosk"
                 print(f"Offline speech recognition active: {engine} ({mics}).")
         except Exception as exc:
             print(f"[WARN] Vosk STT unavailable: {exc}")
