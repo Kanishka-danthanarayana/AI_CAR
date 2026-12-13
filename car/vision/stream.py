@@ -400,8 +400,13 @@ _DASHBOARD_HTML = """<!doctype html>
             <button class="btn" onclick="playSong()">Play</button>
             <button class="btn ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
           </div>
-          <audio id="webMusicAudio" controls preload="auto" style="width:100%;height:34px;margin-top:8px;display:none;"></audio>
-          <div id="musicHint" class="hint" style="display:none;margin-top:6px;text-align:left;color:#fbbf24;"></div>
+          <div id="musicBarWrap" style="display:none;margin-top:8px;">
+            <div class="row" style="gap:8px;align-items:center;">
+              <audio id="webMusicAudio" controls preload="auto" style="flex:1;min-width:140px;height:34px;"></audio>
+              <button id="playPcBtn" class="btn sm primary" style="display:none;white-space:nowrap;" onclick="forcePlayPcMusic()">&#9654; Play on PC</button>
+            </div>
+            <div id="musicHint" class="hint" style="display:none;margin-top:4px;text-align:left;color:#fbbf24;"></div>
+          </div>
         </div>
         <div class="tool">
           <div class="tool-head"><span class="label">Teacher</span><span class="pill" id="tutorStatus">Off</span></div>
@@ -854,16 +859,31 @@ _DASHBOARD_HTML = """<!doctype html>
       carCaption.textContent = `${modeNames[d.mode] || d.mode || '--'}${d.door_open ? ' · door open' : ''}`;
     }
 
-    setInterval(refresh, 250);
-    refresh();
-
     // Laptop speaker: play every clip + web music stream when Laptop speaker is On
     let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') === '1';
     let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
     let webMusicGen = 0, webMusicAutoTriedGen = 0, webMusicUnlocked = false, webMusicBlocked = false;
     const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+    const musicBarWrap = document.getElementById('musicBarWrap');
     const webMusicEl = document.getElementById('webMusicAudio');
+    const playPcBtn = document.getElementById('playPcBtn');
     const musicHintEl = document.getElementById('musicHint');
+
+    function forcePlayPcMusic() {
+      if (!webMusicEl) return;
+      webMusicUnlocked = true;
+      webMusicEl.muted = false;
+      webMusicEl.play().then(() => {
+        webMusicBlocked = false;
+        if (playPcBtn) playPcBtn.style.display = 'none';
+        if (musicHintEl) musicHintEl.style.display = 'none';
+      }).catch(err => {
+        if (musicHintEl) {
+          musicHintEl.textContent = 'Browser audio error: ' + (err && err.message ? err.message : 'blocked');
+          musicHintEl.style.display = 'block';
+        }
+      });
+    }
 
     function ensureAudioCtx() {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -901,7 +921,7 @@ _DASHBOARD_HTML = """<!doctype html>
       if (!webMusicEl) return;
       const gen = Number(mus.generation || 0);
       if (mus.playing && gen > 0) {
-        webMusicEl.style.display = 'block';
+        if (musicBarWrap) musicBarWrap.style.display = 'block';
         if (webMusicGen !== gen) {
           webMusicGen = gen;
           webMusicBlocked = false;
@@ -913,27 +933,33 @@ _DASHBOARD_HTML = """<!doctype html>
           webMusicAutoTriedGen = gen;
           webMusicEl.play().then(() => {
             webMusicBlocked = false;
+            if (playPcBtn) playPcBtn.style.display = 'none';
             if (musicHintEl) musicHintEl.style.display = 'none';
           }).catch(() => {
             webMusicBlocked = true;
+            if (playPcBtn) playPcBtn.style.display = 'inline-flex';
             if (musicHintEl) {
-              musicHintEl.textContent = 'Browser paused autoplay — press ▶ below (or click anywhere) to hear on PC.';
+              musicHintEl.textContent = 'Browser paused autoplay — click "Play on PC" (or tap anywhere).';
               musicHintEl.style.display = 'block';
             }
           });
-        } else if (!laptopSpeakerOn && webMusicEl.paused && musicHintEl) {
-          musicHintEl.textContent = 'Press ▶ below (or enable "Laptop speaker" top-right) to play on PC.';
-          musicHintEl.style.display = 'block';
+        } else if (!laptopSpeakerOn && webMusicEl.paused) {
+          if (playPcBtn) playPcBtn.style.display = 'inline-flex';
+          if (musicHintEl) {
+            musicHintEl.textContent = 'Click "Play on PC" (or enable "Laptop speaker" top-right) to hear here.';
+            musicHintEl.style.display = 'block';
+          }
         }
       } else {
-        if (webMusicGen !== 0 || !webMusicEl.paused || webMusicEl.style.display !== 'none') {
+        if (webMusicGen !== 0 || !webMusicEl.paused || (musicBarWrap && musicBarWrap.style.display !== 'none')) {
           webMusicGen = 0;
           webMusicAutoTriedGen = 0;
           webMusicBlocked = false;
           webMusicEl.pause();
           webMusicEl.removeAttribute('src');
           webMusicEl.load();
-          webMusicEl.style.display = 'none';
+          if (musicBarWrap) musicBarWrap.style.display = 'none';
+          if (playPcBtn) playPcBtn.style.display = 'none';
           if (musicHintEl) musicHintEl.style.display = 'none';
         }
       }
@@ -942,6 +968,7 @@ _DASHBOARD_HTML = """<!doctype html>
       webMusicEl.onplay = () => {
         webMusicUnlocked = true;
         webMusicBlocked = false;
+        if (playPcBtn) playPcBtn.style.display = 'none';
         if (musicHintEl) musicHintEl.style.display = 'none';
       };
       webMusicEl.onerror = () => {
@@ -1085,6 +1112,8 @@ _DASHBOARD_HTML = """<!doctype html>
 
     paintAudioButtons();
     if (laptopSpeakerOn) audioLoop();
+    setInterval(refresh, 250);
+    refresh();
   </script>
 </body>
 </html>
@@ -1354,6 +1383,7 @@ class CameraStreamServer:
             def _send_html(self, body: bytes) -> None:
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
