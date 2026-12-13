@@ -331,6 +331,7 @@ class AutonomousCar:
                 command_handler=self._handle_api_command,
                 audio_relay=self.audio_relay,
                 mic_sink=self._on_laptop_mic,
+                music_stream_provider=self.music.get_stream_info,
             )
             self.stream_server.start()
             print(f"PC Control App ready: http://192.168.137.17:{self._stream_port}/")

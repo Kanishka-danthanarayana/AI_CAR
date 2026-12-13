@@ -23,12 +23,22 @@ def main() -> None:
     assert music.available
 
     router = AssistantRouter(llm=None, music=music, smarthome=sh)
+    assert router._parse_music_command("play a song.") == ("play", "relaxing lo-fi chill beats")
+    assert router._parse_music_command("hey bumble, play me a song from the web!") == ("play", "acoustic chill instrumental")
+    assert router._parse_music_command("can you play believer on youtube?") == ("play", "believer")
+    assert router._parse_music_command("play a game") is None
+    assert router._parse_music_command("stop the music.") == ("stop", "")
+
     r_stop = router.handle("stop", "mode=idle")
     assert r_stop.action == "idle"
     r_follow = router.handle("follow me", "mode=idle")
     assert r_follow.action == "follow"
     r_gps = router.handle("go to my gps", "mode=idle")
     assert r_gps.action == "gps_follow"
+
+    # Verify MusicPlayer web stream metadata & generation API
+    assert music.status()["generation"] == 0
+    assert music.get_stream_info() is None
 
     web_res = search_web_text("Orange Pi Zero 3W")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")

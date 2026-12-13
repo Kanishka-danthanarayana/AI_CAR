@@ -9,6 +9,8 @@ import ssl
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -398,6 +400,7 @@ _DASHBOARD_HTML = """<!doctype html>
             <button class="btn" onclick="playSong()">Play</button>
             <button class="btn ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
           </div>
+          <audio id="webMusicAudio" preload="none" style="display:none"></audio>
         </div>
         <div class="tool">
           <div class="tool-head"><span class="label">Teacher</span><span class="pill" id="tutorStatus">Off</span></div>
@@ -566,8 +569,8 @@ _DASHBOARD_HTML = """<!doctype html>
     }
     function playSong() {
       const el = document.getElementById('songText');
-      if (!el.value.trim()) return;
-      postApi('/api/music', {action:'play', query: el.value.trim()});
+      const query = el.value.trim() || 'relaxing lofi chill beats';
+      postApi('/api/music', {action:'play', query});
     }
     function startTutor() {
       const el = document.getElementById('tutorText');
@@ -769,6 +772,7 @@ _DASHBOARD_HTML = """<!doctype html>
         const mus = d.music || {};
         musicStatus.textContent = mus.playing ? `Playing: ${(mus.title || '').slice(0, 26)}` : 'Idle';
         musicStatus.dataset.tone = mus.playing ? 'ok' : '';
+        syncWebMusic(mus);
         camRotPill.textContent = `${d.camera_rotation ?? 0}°${d.camera_flip_h ? ' · mirrored' : ''}`;
         const tut = d.tutor || {};
         tutorStatus.textContent = tut.active ? tut.topic : 'Off';
@@ -851,9 +855,34 @@ _DASHBOARD_HTML = """<!doctype html>
     setInterval(refresh, 250);
     refresh();
 
-    // Laptop speaker: play every clip the car speaker plays, at the same moment
+    // Laptop speaker: play every clip + web music stream when Laptop speaker is On
     let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') === '1';
-    let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
+    let audioCtx = null, audioSeq = -1, audioLoopRunning = false, webMusicGen = 0;
+    const webMusicEl = document.getElementById('webMusicAudio');
+    function syncWebMusic(mus) {
+      if (!webMusicEl) return;
+      const gen = Number(mus.generation || 0);
+      if (laptopSpeakerOn && mus.playing && gen > 0) {
+        if (webMusicGen !== gen) {
+          webMusicGen = gen;
+          webMusicEl.src = '/music/stream?gen=' + gen;
+          webMusicEl.volume = Math.max(0, Math.min(1, Number(mus.volume ?? 80) / 100));
+          webMusicEl.play().catch(() => {});
+        }
+      } else if (webMusicGen !== 0 || !webMusicEl.paused) {
+        webMusicGen = 0;
+        webMusicEl.pause();
+        webMusicEl.removeAttribute('src');
+        webMusicEl.load();
+      }
+    }
+    if (webMusicEl) {
+      webMusicEl.onended = () => {
+        if (webMusicGen > 0) {
+          webMusicGen = 0;
+        }
+      };
+    }
     function ensureAudioCtx() {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -1208,10 +1237,12 @@ class CameraStreamServer:
         command_handler: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
         audio_relay: Optional[AudioRelay] = None,
         mic_sink: Optional[Callable[[bytes], None]] = None,
+        music_stream_provider: Optional[Callable[[Optional[int]], Optional[tuple[str, dict[str, str], str, int]]]] = None,
     ) -> None:
         self.camera = camera
         self.audio_relay = audio_relay
         self.mic_sink = mic_sink
+        self.music_stream_provider = music_stream_provider
         self.host = host
         self.port = int(port)
         self.https_port = int(port) + 363  # 8080 -> 8443
@@ -1306,6 +1337,56 @@ class CameraStreamServer:
                 if wav:
                     self.wfile.write(wav)
 
+            def _stream_music(self, query: str) -> None:
+                provider = parent.music_stream_provider
+                if provider is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+                try:
+                    gen = int(params["gen"]) if "gen" in params else None
+                except ValueError:
+                    gen = None
+                info = provider(gen)
+                if info is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                url, headers, content_type, active_gen = info
+                req_hdrs = dict(headers)
+                range_hdr = self.headers.get("Range")
+                if range_hdr:
+                    req_hdrs["Range"] = range_hdr
+                req = urllib.request.Request(url, headers=req_hdrs)
+                try:
+                    resp = urllib.request.urlopen(req, timeout=15)
+                except urllib.error.HTTPError as err:
+                    self.send_error(err.code)
+                    return
+                except Exception:
+                    self.send_error(HTTPStatus.BAD_GATEWAY)
+                    return
+                try:
+                    self.send_response(resp.status)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Accept-Ranges", resp.headers.get("Accept-Ranges", "bytes"))
+                    for h in ("Content-Length", "Content-Range"):
+                        val = resp.headers.get(h)
+                        if val:
+                            self.send_header(h, val)
+                    self.end_headers()
+                    while True:
+                        if provider(active_gen) is None:
+                            break
+                        chunk = resp.read(32 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                    pass
+                finally:
+                    resp.close()
+
             def _receive_mic(self) -> None:
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
@@ -1342,6 +1423,8 @@ class CameraStreamServer:
                         self._stream_mjpeg()
                     elif path == "/audio/next":
                         self._send_audio(query)
+                    elif path == "/music/stream":
+                        self._stream_music(query)
                     else:
                         self.send_error(HTTPStatus.NOT_FOUND)
                 except (BrokenPipeError, ConnectionResetError, ssl.SSLError):

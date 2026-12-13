@@ -12,6 +12,25 @@ from car.audio.music import MusicPlayer
 from car.smarthome.devices import SmartHomeController
 
 
+_DEFAULT_SONGS = (
+    "relaxing lo-fi chill beats",
+    "acoustic chill instrumental",
+    "upbeat synthwave driving music",
+)
+
+_MUSIC_STOP_RE = re.compile(
+    r"(?:stop|pause|turn\s+off|shut\s+off|end)\s+(?:the\s+)?(?:music|song|track|playing)\b"
+)
+_MUSIC_PLAY_RE = re.compile(
+    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
+    r"play(?:\s+me)?(?:\s+(?:a|some|the|any|good))?\s*(.*)$"
+)
+_WEB_FILLER_RE = re.compile(
+    r"\s*(?:from\s+(?:the\s+)?(?:web|internet|youtube|online)|on\s+(?:the\s+)?(?:web|youtube)|online|for\s+me)\s*$"
+)
+_NON_MUSIC_PLAY_RE = re.compile(r"^(?:a\s+)?(?:game|chess|quiz|trivia|tic\s+tac\s+toe)\b")
+
+
 class AssistantRouter:
     """Coordinates natural requests across music, tutor mode, web search, smart home, and car actions."""
 
@@ -31,19 +50,44 @@ class AssistantRouter:
         self.tutor_active: bool = False
         self.tutor_topic: str = ""
         self._tutor_history: deque[tuple[str, str]] = deque(maxlen=4)
+        self._song_idx: int = 0
+
+    def _parse_music_command(self, low: str) -> Optional[tuple[str, str]]:
+        """Return `('stop', '')` or `('play', query)` when text asks for web music."""
+        norm = re.sub(r"[.!?,\"']+$", "", low).strip()
+        if not norm:
+            return None
+        if _MUSIC_STOP_RE.search(norm) or norm in ("music off", "stop music", "stop the music"):
+            return "stop", ""
+
+        m = _MUSIC_PLAY_RE.match(norm)
+        if not m:
+            return None
+        rest = m.group(1).strip()
+        if _NON_MUSIC_PLAY_RE.match(rest):
+            return None
+
+        # Strip optional song/music/track lead-in and trailing "from web/youtube/online" fillers
+        rest = _WEB_FILLER_RE.sub("", rest).strip()
+        rest = re.sub(r"^(?:song|music|track|tune)(?:\s+(?:called|named|titled|by))?\s*", "", rest).strip()
+        rest = _WEB_FILLER_RE.sub("", rest).strip()
+        if rest in ("", "something", "anything", "random", "random song", "good song"):
+            query = _DEFAULT_SONGS[self._song_idx % len(_DEFAULT_SONGS)]
+            self._song_idx += 1
+            return "play", query
+        return "play", rest
 
     def handle(self, text: str, perception_summary: str) -> AIResponse:
         clean = text.strip()
         low = clean.lower()
 
-        # 1. Music playback controls
-        if any(p in low for p in ("stop music", "stop song", "stop the song", "stop playing", "pause music")):
-            self.music.stop()
-            return AIResponse("Stopped the music.", action="none", mood="happy", source="music")
-
-        m_play = re.match(r"^(?:please\s+)?play(?:\s+a)?(?:\s+song|\s+music)?\s+(.+)$", low)
-        if m_play or low in ("play a song", "play song", "play music"):
-            query = m_play.group(1).strip() if m_play else "relaxing lo-fi instrumental"
+        # 1. Music playback controls (handles Whisper punctuation and conversational phrasing)
+        music_cmd = self._parse_music_command(low)
+        if music_cmd is not None:
+            act, query = music_cmd
+            if act == "stop":
+                self.music.stop()
+                return AIResponse("Stopped the music.", action="none", mood="happy", source="music")
             ok, msg = self.music.play(query)
             reply = f"Playing {msg}." if ok else msg
             return AIResponse(reply, action="none", mood="happy" if ok else "alert", source="music")
