@@ -430,8 +430,10 @@ class AutonomousCar:
         if not clean:
             return
         self.power.note_activity()
-        fast_mus = self.assistant.try_fast_music_control(clean)
-        if fast_mus is not None and (who not in self._VOICE_SOURCES or self._ai_busy or self.llm is None):
+        with self._state_lock:
+            cur_mode = self._mode
+        fast_mus = self.assistant.try_fast_music_control(clean, car_mode=cur_mode)
+        if fast_mus is not None:
             with self._state_lock:
                 self._chat_log.append({"role": "user", "who": who, "text": clean})
                 self._chat_log.append({"role": "assistant", "who": "Car (music)", "text": _chat_text(fast_mus)})
@@ -451,8 +453,9 @@ class AutonomousCar:
                 if not self._ai_busy and self.voice.available:
                     threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
                 return
+            is_music_play = self.assistant._parse_music_command(clean, advance=False) is not None
             # Speech heard while starting up or while busy is not queued: it would be answered late, out of context
-            if self.llm is None or self._ai_busy or not self._ai_queue.empty():
+            if (self.llm is None and not is_music_play) or self._ai_busy or not self._ai_queue.empty():
                 why = "still starting up" if self.llm is None else "busy answering, say it again after"
                 with self._state_lock:
                     self._chat_log.append({"role": "user", "who": who, "text": f"{clean}  (ignored: {why})"})

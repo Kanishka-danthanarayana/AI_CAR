@@ -213,9 +213,14 @@ class MusicPlayer:
             if generation != self._generation:
                 return False, "Superseded by a newer request."
             try:
-                info_raw = subprocess.check_output(
+                proc_out = subprocess.run(
                     [
                         yt_bin,
+                        "--force-ipv4",
+                        "--extractor-retries",
+                        "2",
+                        "--socket-timeout",
+                        "10",
                         "--no-playlist",
                         "--no-warnings",
                         "-f",
@@ -223,11 +228,15 @@ class MusicPlayer:
                         "-j",
                         target,
                     ],
+                    capture_output=True,
                     text=True,
-                    timeout=20,
-                    stderr=subprocess.DEVNULL,
-                ).splitlines()[0]
-                info = json.loads(info_raw)
+                    timeout=30,
+                    check=True,
+                )
+                lines = proc_out.stdout.splitlines()
+                if not lines:
+                    return False, f"Could not find {clean} right now."
+                info = json.loads(lines[0])
                 title = str(info.get("title") or clean)
                 stream_url = str(info.get("url") or "")
                 ext = str(info.get("ext") or "m4a").lower()
@@ -236,8 +245,16 @@ class MusicPlayer:
                 content_type = _CONTENT_TYPES.get(ext, "audio/mp4")
                 if not stream_url:
                     return False, f"Could not find audio stream for {clean}."
+            except subprocess.TimeoutExpired:
+                print(f"[WARN] yt-dlp timed out for {clean!r}")
+                return False, f"Sorry, {clean} took too long to look up. Please try again."
+            except subprocess.CalledProcessError as exc:
+                err_line = (exc.stderr or "").strip().splitlines()[-1:] or [f"exit {exc.returncode}"]
+                print(f"[WARN] yt-dlp failed for {clean!r}: {err_line[0]}")
+                return False, f"Sorry, I could not find {clean} right now."
             except Exception as exc:
-                return False, f"Failed to find '{clean}': {exc}"
+                print(f"[WARN] Music lookup failed for {clean!r}: {exc}")
+                return False, f"Sorry, I could not play {clean} right now."
 
             with self._lock:
                 if generation != self._generation:

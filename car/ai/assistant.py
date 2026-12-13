@@ -13,21 +13,23 @@ from car.smarthome.devices import SmartHomeController
 
 
 _DEFAULT_SONGS = (
-    "relaxing lo-fi chill beats",
-    "acoustic chill instrumental",
-    "upbeat synthwave driving music",
+    "Coldplay Viva La Vida",
+    "Alan Walker Faded",
+    "The Weeknd Blinding Lights",
+    "Ed Sheeran Shape of You",
 )
 
 _MUSIC_STOP_RE = re.compile(
     r"(?:stop|halt|close|turn\s+off|shut\s+off|end)\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing)\b"
     r"|^(?:stop|close)\s+it\b"
 )
+_MUSIC_STOP_MISHEAR_RE = re.compile(r"^stop\s+(?:this|the|that)\s+(?:all|home|on|one)(?:\s*,?\s+\w+)?$")
 _MUSIC_PAUSE_RE = re.compile(
     r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you)\s*,?\s+)*"
-    r"(?:pause|hold)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing|it))?"
+    r"(?:pause|hold)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing|it|on|this\s+on))?"
     r"(?:\s*,?\s+(?:please|bumble|car))?$"
 )
-_MUSIC_PAUSE_MISHEAR_RE = re.compile(r"^(?:ours|paws|pass)\s+(?:the|this|that)\s+(?:song|music|track)$")
+_MUSIC_PAUSE_MISHEAR_RE = re.compile(r"^(?:ours|paws|pass|boss)\s+(?:the|this|that)\s+(?:song|music|track|on)$")
 _MUSIC_RESUME_RE = re.compile(
     r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*"
     r"(?:resume|unpause|continue|keep\s+playing)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|it))?"
@@ -35,7 +37,7 @@ _MUSIC_RESUME_RE = re.compile(
 )
 _MUSIC_NEXT_RE = re.compile(
     r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?$"
-    r"|^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different)\s+(?:song|music|track)$"
+    r"|^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different|different|new)\s+(?:song|music|track)$"
 )
 _MUSIC_VOL_SET_RE = re.compile(
     r"(?:set\s+)?(?:the\s+)?(?:music\s+|song\s+)?volume(?:\s+(?:to|at))?\s+(\d{1,3})\s*%?"
@@ -50,10 +52,11 @@ _MUSIC_MUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:mute)(?:\s+(?:the\
 _MUSIC_UNMUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:unmute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_PLAY_RE = re.compile(
     r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
-    r"play(?:\s+me)?(?:\s+(?:a|some|the|any|good))?\s*(.*)$"
+    r"(?:play(?:\s+me)?|switch\s+(?:to|song\s+to)|change\s+(?:song|music)?\s*to|put\s+on)"
+    r"(?:\s+(?:another|different|some|good|next|new|the|any|a)\b)*\s*(.*)$"
 )
 _WEB_FILLER_RE = re.compile(
-    r"\s*(?:from\s+(?:the\s+)?(?:web|internet|youtube|online)|on\s+(?:the\s+)?(?:web|youtube)|online|for\s+me)\s*$"
+    r"\s*(?:from\s+(?:the\s+)?(?:web|internet|youtube|online)|on\s+(?:the\s+)?(?:web|youtube)|online|for\s+me|instead)\s*$"
 )
 _NON_MUSIC_PLAY_RE = re.compile(r"^(?:a\s+)?(?:game|chess|quiz|trivia|tic\s+tac\s+toe)\b")
 
@@ -79,12 +82,19 @@ class AssistantRouter:
         self._tutor_history: deque[tuple[str, str]] = deque(maxlen=4)
         self._song_idx: int = 0
 
-    def _parse_music_command(self, text: str) -> Optional[tuple[str, str]]:
+    def _parse_music_command(
+        self,
+        text: str,
+        allow_idle_stop_mishear: bool = False,
+        advance: bool = True,
+    ) -> Optional[tuple[str, str]]:
         """Return `(action, arg)` when text asks to play or control web music."""
         norm = re.sub(r"[.!?,\"']+$", "", text.strip().lower()).strip()
         if not norm:
             return None
         if _MUSIC_STOP_RE.search(norm) or norm in ("music off", "stop music", "stop the music"):
+            return "stop", ""
+        if allow_idle_stop_mishear and self.music.is_playing and _MUSIC_STOP_MISHEAR_RE.match(norm):
             return "stop", ""
         if _MUSIC_PAUSE_RE.match(norm) or (self.music.is_playing and _MUSIC_PAUSE_MISHEAR_RE.match(norm)):
             return "pause", ""
@@ -103,7 +113,8 @@ class AssistantRouter:
             return "volume", "80"
         if _MUSIC_NEXT_RE.match(norm):
             query = _DEFAULT_SONGS[self._song_idx % len(_DEFAULT_SONGS)]
-            self._song_idx += 1
+            if advance:
+                self._song_idx += 1
             return "play", query
 
         m = _MUSIC_PLAY_RE.match(norm)
@@ -119,13 +130,14 @@ class AssistantRouter:
         rest = _WEB_FILLER_RE.sub("", rest).strip()
         if rest in ("", "something", "anything", "random", "random song", "good song"):
             query = _DEFAULT_SONGS[self._song_idx % len(_DEFAULT_SONGS)]
-            self._song_idx += 1
+            if advance:
+                self._song_idx += 1
             return "play", query
         return "play", rest
 
-    def try_fast_music_control(self, text: str) -> Optional[AIResponse]:
+    def try_fast_music_control(self, text: str, car_mode: str = "idle") -> Optional[AIResponse]:
         """Execute instant playback/volume controls (`stop`, `pause`, `resume`, `volume`) without queuing."""
-        music_cmd = self._parse_music_command(text.strip().lower())
+        music_cmd = self._parse_music_command(text, allow_idle_stop_mishear=(car_mode == "idle"), advance=False)
         if music_cmd is None or music_cmd[0] == "play":
             return None
         act, arg = music_cmd
