@@ -1,0 +1,46 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "allwinner,sun60i-a733";
+
+	fragment@0 {
+		target = <&i2s0_plat>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@1 {
+		target = <&i2s0_mach>;
+		__overlay__ {
+			status = "disabled";
+		};
+	};
+
+	fragment@2 {
+		target-path = "/soc@3000000";
+		__overlay__ {
+			i2s0_generic_mach {
+				compatible = "allwinner,sunxi-snd-mach";
+				soundcard-mach,name = "sndi2s0";
+				soundcard-mach,format = "i2s";
+				soundcard-mach,slot-num = <2>;
+				soundcard-mach,slot-width = <32>;
+				status = "okay";
+				soundcard-mach,frame-master = <&i2s0_generic_cpu>;
+				soundcard-mach,bitclock-master = <&i2s0_generic_cpu>;
+
+				i2s0_generic_cpu: soundcard-mach,cpu {
+					sound-dai = <&i2s0_plat>;
+					soundcard-mach,pll-fs = <1>;
+					soundcard-mach,mclk-fs = <1>;
+					soundcard-mach,mclk-fp = <0xac4400 0xbb8000>;
+				};
+
+				soundcard-mach,codec {
+				};
+			};
+		};
+	};
+};

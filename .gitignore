@@ -1,0 +1,23 @@
+# Virtual environments & Python caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Large downloaded AI model weights (re-download via setup/download_models.sh)
+models/
+
+# Runtime logs, audio samples, and conversation history
+logs/
+
+# Device-local secrets & TLS certificates
+config/agent_token
+config/certs/
+
+# PlatformIO / IDE build artifacts
+esp32_firmware/.pio/
+esp32_firmware/.vscode/
+.vscode/
+.DS_Store
+Thumbs.db

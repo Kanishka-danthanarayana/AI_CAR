@@ -1,0 +1,10 @@
+smbus2>=0.4.3
+adafruit-circuitpython-vl53l0x>=3.6.13
+adafruit-circuitpython-busdevice>=5.2.9
+pyserial>=3.5
+requests>=2.31.0
+yt-dlp>=2024.0.0
+onnxruntime>=1.18.0
+vosk>=0.3.45
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+llama-cpp-python>=0.3.0

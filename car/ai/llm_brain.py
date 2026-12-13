@@ -1,0 +1,440 @@
+"""Offline Qwen2.5-1.5B-Instruct brain with sensor grounding and action extraction."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import requests
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+try:
+    from llama_cpp import Llama, LlamaRAMCache
+except ImportError:
+    Llama = None  # type: ignore[assignment]
+    LlamaRAMCache = None  # type: ignore[assignment]
+
+
+_ACTION_TAG = re.compile(r"<\s*action\s*:\s*([a-z_]+)\s*>", re.I)
+_SENTENCE_BREAK = re.compile(r"[.!?](?=\s)|\n")
+
+
+def _clean_spoken(text: str) -> str:
+    text = _ACTION_TAG.sub("", text)
+    text = re.sub(r"<[^>]*$", "", text)  # half-generated tag at the very end
+    text = re.sub(r"[*#`_]+", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class ReplyStream:
+    """Yields spoken sentences while the LLM is still generating; `text` and `action` are final once exhausted."""
+
+    def __init__(self, tokens: Iterator[str], on_done: Optional[Callable[[str], None]] = None) -> None:
+        self._tokens = tokens
+        self._on_done = on_done
+        self.text = ""
+        self.action = "none"
+        self.on_partial: Optional[Callable[[str], None]] = None  # gets the reply so far, token by token
+
+    def __iter__(self) -> Iterator[str]:
+        raw = ""
+        buf = ""
+        try:
+            for tok in self._tokens:
+                raw += tok
+                buf += tok
+                if self.on_partial is not None:
+                    self.on_partial(_clean_spoken(raw))
+                while (m := _SENTENCE_BREAK.search(buf)) is not None:
+                    sentence, buf = buf[: m.end()], buf[m.end() :]
+                    clean = _clean_spoken(sentence)
+                    if clean:
+                        yield clean
+            tail = _clean_spoken(buf)
+            # Only emit/keep a trailing fragment if it ends cleanly or is the only sentence
+            if tail and (tail[-1] in ".!?" or not _SENTENCE_BREAK.search(raw)):
+                yield tail
+            elif tail and not _SENTENCE_BREAK.search(raw):
+                yield tail
+        finally:
+            tag = _ACTION_TAG.search(raw)
+            action = tag.group(1).lower() if tag else "none"
+            self.action = action if action in _ALLOWED_ACTIONS else "none"
+            cleaned = _clean_spoken(raw)
+            if cleaned and cleaned[-1] not in ".!?" and re.search(r"[.!?]", cleaned):
+                last_end = max(cleaned.rfind("."), cleaned.rfind("!"), cleaned.rfind("?"))
+                cleaned = cleaned[: last_end + 1].strip()
+            self.text = cleaned
+            if self._on_done is not None:
+                self._on_done(self.text)
+
+
+@dataclass
+class AIResponse:
+    reply: str
+    action: str = "none"
+    mood: Optional[str] = None
+    source: str = "rule"
+    stream: Optional[ReplyStream] = None  # set when the reply is spoken while it is being generated
+
+
+_SYSTEM_PROMPT = (
+    "You are BUMBLE, a quick-witted, deeply knowledgeable friend riding along in this "
+    "Orange Pi Zero 3W 6GB + ESP32-D car (YOLO11n camera, dual VL53L0X sensors, ST7789 face, DRV8833 motor, "
+    "servos, I2S voice, GPS, Wi-Fi). "
+    "Speak naturally with effortless brilliance, confidence, and playful dry wit—never sound robotic or scripted. "
+    "Match length to the question: 1-2 crisp sentences for greetings or casual chat, 3-5 deep insightful sentences for complex questions. "
+    "No markdown, lists, or emojis. Only quote live numbers when given Sensor readings. "
+    "For move/mode commands end with <action:NAME> from: "
+    "idle, manual, autonomous, follow, gps_follow, open_door, close_door, turn_left, turn_right, forward, backward, beep, eco_mode, perf_mode."
+)
+
+_SENSOR_TOPICS = re.compile(
+    r"\b(see|seeing|look|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
+    r"door|mode|status|surround\w*|road|path|safe|clear|cliff|edge|object|person|people|where|battery|power|temp|temperature|esp32|cpu|ram)\b"
+)
+_HISTORY_TURNS = 3
+_HISTORY_TTL_S = 180.0
+
+_KITT_PERSONA = " Think two steps ahead with effortless charm, sharp logic, and playful dry wit."
+
+_ALLOWED_ACTIONS = frozenset(
+    {"none", "idle", "manual", "autonomous", "follow", "gps_follow", "open_door", "close_door", "turn_left", "turn_right",
+     "forward", "backward", "beep", "eco_mode", "perf_mode"}
+)
+_ALLOWED_MOODS = frozenset({"happy", "curious", "alert", "listening", "speaking", "sleeping"})
+
+
+def _chat_prefix(system: str) -> str:
+    return f"<|im_start|>system\n{system}<|im_end|>\n"
+
+
+_EXAMPLE_TURN = (
+    "<|im_start|>user\nHey, how are you?<|im_end|>\n"
+    "<|im_start|>assistant\nSharp as ever and itching for a good problem to solve. What are we getting into today?<|im_end|>\n"
+)
+
+class LocalLLMBrain:
+    """Runs Qwen2.5-1.5B-Instruct locally via llama-cpp-python with fast command shortcuts."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        n_ctx: int = 1024,
+        n_threads: int = 2,
+        n_threads_batch: int = 2,
+        cache_bytes: int = 32 << 20,
+        style: str = "default",
+    ) -> None:
+        self.model_path = Path(model_path)
+        self.style = style
+        self._system = _SYSTEM_PROMPT + (_KITT_PERSONA if style == "kitt" else "")
+        self._llm: Optional[object] = None
+        self._lock = threading.Lock()
+        self._history: deque[tuple[str, str]] = deque(maxlen=_HISTORY_TURNS)
+        self._history_t = 0.0
+        if Llama is not None and self.model_path.exists():
+            try:
+                llm = Llama(
+                    model_path=str(self.model_path),
+                    n_ctx=n_ctx,
+                    n_threads=n_threads,
+                    n_threads_batch=n_threads_batch,
+                    flash_attn=True,
+                    verbose=False,
+                )
+            except TypeError:
+                llm = Llama(
+                    model_path=str(self.model_path),
+                    n_ctx=n_ctx,
+                    n_threads=n_threads,
+                    n_threads_batch=n_threads_batch,
+                    verbose=False,
+                )
+            if LlamaRAMCache is not None:
+                # Keeps KV state for recent prompt prefixes (car, tutor, web) so switching
+                # between them doesn't re-evaluate the long system prompt each time.
+                llm.set_cache(LlamaRAMCache(capacity_bytes=cache_bytes))
+            self._llm = llm  # Ready in <1s; skip heavy synchronous warmup so AI answers immediately
+
+    def _warm_up(self) -> None:
+        """Pre-evaluate the car system prompt so the first real request answers faster."""
+        try:
+            self.complete((_chat_prefix(self._system) + _EXAMPLE_TURN), max_tokens=1, temperature=0.0)
+        except Exception:
+            pass
+
+    @property
+    def available(self) -> bool:
+        return self._llm is not None
+
+    def close(self) -> None:
+        """Release llama_cpp C++ resources cleanly before interpreter teardown."""
+        with self._lock:
+            llm, self._llm = self._llm, None
+            if llm is not None:
+                close_fn = getattr(llm, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
+
+    def complete(self, prompt: str, max_tokens: int = 96, temperature: float = 0.4) -> str:
+        """Thread-safe raw completion that stops at the ChatML end-of-turn token."""
+        if self._llm is None:
+            raise RuntimeError("LLM not loaded")
+        with self._lock:
+            out = self._llm(  # type: ignore[operator]
+                prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                stop=["<|im_end|>"],
+                echo=False,
+            )
+        return str(out["choices"][0]["text"])
+
+    def complete_stream(self, prompt: str, max_tokens: int = 190, temperature: float = 0.65) -> Iterator[str]:
+        """Yield generated text pieces as they are produced; holds the model lock until finished or closed."""
+        if self._llm is None:
+            raise RuntimeError("LLM not loaded")
+        with self._lock:
+            for chunk in self._llm(  # type: ignore[operator]
+                prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                repeat_penalty=1.1,
+                stop=["<|im_end|>"],
+                echo=False,
+                stream=True,
+            ):
+                yield str(chunk["choices"][0]["text"])
+
+    def stream_reply(self, prompt: str, max_tokens: int = 190, temperature: float = 0.65,
+                     on_done: Optional[Callable[[str], None]] = None) -> ReplyStream:
+        return ReplyStream(self.complete_stream(prompt, max_tokens, temperature), on_done)
+
+    def respond(self, user_text: str, perception_summary: str) -> AIResponse:
+        fast = fast_reply(user_text, self.style)
+        if fast is not None:
+            return fast
+
+        if self._llm is None:
+            return AIResponse(
+                f"I heard '{user_text}'. Local LLM model isn't loaded yet, and my sensors show: {perception_summary}",
+                action="none",
+                mood="curious",
+                source="fallback",
+            )
+
+        if time.monotonic() - self._history_t > _HISTORY_TTL_S:
+            self._history.clear()
+        hist = "".join(
+            f"<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>\n" for u, a in self._history
+        )
+        user_msg = user_text
+        if _SENSOR_TOPICS.search(user_text.lower()):
+            user_msg = f"(Sensor readings: {perception_summary})\n{user_text}"
+        prompt = (
+            (_chat_prefix(self._system) + _EXAMPLE_TURN)
+            + hist
+            + f"<|im_start|>user\n{user_msg}<|im_end|>\n"
+            + "<|im_start|>assistant\n"
+        )
+
+        def remember(reply: str) -> None:
+            if reply:
+                self._history.append((user_text, reply))
+                self._history_t = time.monotonic()
+                note_suggested_action(reply)
+
+        return AIResponse("", action="none", mood="speaking", source="qwen2.5",
+                          stream=self.stream_reply(prompt, on_done=remember))
+
+
+# Whisper's usual mishearings of "autonomous" / "self-driving"
+_AUTONOMOUS_ALIASES = re.compile(
+    r"\b(a continuous|continuous|anonymous|autonomist|autonomic|autonomy|autonomously|automatic|auto|autopilot|"
+    r"self[\s-]?driv\w*|self drive)\b"
+)
+_MODE_OFF = re.compile(r"\b(turn|switch)\s+off\b|\b(exit|end|disable|deactivate|cancel|quit|leave)\b|\bstop\s+\w*\s*mode\b")
+_QUESTION = re.compile(r"^(what|why|how|when|who|where|which|can|could|does|do|is|are|should|tell|explain)\b")
+
+_REPLIES = {
+    "idle": ("Parking now.", "Parking now. Systems on standby."),
+    "manual": ("Manual driving mode on. You're in control!", "Manual mode engaged. You have the wheel."),
+    "autonomous": ("Switching to self-driving mode!", "Engaging autonomous mode. Scanning the area now."),
+    "follow": ("Follow mode on! I'll follow you.", "Follow mode engaged. I'll stay right behind you."),
+    "gps_follow": ("Driving toward your phone GPS coordinates!", "Locking onto your phone's position. I'm on my way."),
+    "open_door": ("Opening the door.", "Of course. Opening the door."),
+    "close_door": ("Closing the door.", "Closing the door. All secure."),
+    "forward": ("Moving forward.", "Moving forward."),
+    "backward": ("Backing up.", "Reversing now."),
+    "turn_left": ("Turning left.", "Turning left."),
+    "turn_right": ("Turning right.", "Turning right."),
+    "beep": ("Beep beep!", "Sounding the horn."),
+    "eco_mode": ("Switching to eco power-saving mode.", "Engaging power-saving mode. Standby draw minimized."),
+    "perf_mode": ("Switching to full performance mode.", "Full power engaged. All systems at peak readiness."),
+}
+_MOODS = {"follow": "curious", "gps_follow": "curious"}
+
+_pending_action: Optional[str] = None
+_pending_t = 0.0
+_PENDING_TTL_S = 30.0
+
+
+def _normalize(text: str) -> str:
+    low = re.sub(r"[^a-z0-9' -]+", " ", text.lower())
+    return re.sub(r"\s+", " ", low).strip()
+
+
+def match_intent(low: str) -> Optional[str]:
+    """Map a normalized sentence to a car action name, or None if it isn't a car command."""
+    low = _AUTONOMOUS_ALIASES.sub("autonomous", low)
+    mode_off = _MODE_OFF.search(low)
+
+    if re.search(r"\b(idle|park\w*|sleep|standby|rest)\s+mode\b|^(park|go to sleep|sleep|standby|rest)\b"
+                 r"|\bpark (the car|yourself|now)\b", low):
+        return "idle"
+    if re.search(r"\bautonomous\b|\bexplor\w*\b|\b(roam|wander)\b|\bdrive (around|by yourself|on your own|yourself)\b"
+                 r"|\b(start|begin|keep|go)\s+(driving|moving|exploring)\b|\bon your own\b", low):
+        return "idle" if mode_off else "autonomous"
+    if re.search(r"\bfollow\w*\s+(me|mode|person|us)\b|\bcome with me\b|\bfollow\b$", low):
+        return "idle" if mode_off else "follow"
+    if re.search(r"\b(come|go|drive) to (my )?(gps|phone|location)\b|\bfind my phone\b|\bdrive to me\b|\bcome to me\b", low):
+        return "gps_follow"
+    if re.search(r"\b(driving|drive|manual|remote)\s+(mode|control)\b|\bmanual\b|\b(let me|i will|i'll|i want to) drive\b"
+                 r"|\btake (the )?control\b|\bi('ll| will)? control\b", low):
+        return "idle" if mode_off else "manual"
+    if re.search(r"\bopen\b.*\bdoor\b", low):
+        return "open_door"
+    if re.search(r"\bclose\b.*\bdoor\b|\bshut\b.*\bdoor\b", low):
+        return "close_door"
+    if re.search(r"\b(turn\w*|go|steer\w*|rotate|spin|move|head)\b(\s+\w+){0,3}\s+left\b|^left\b", low):
+        return "turn_left"
+    if re.search(r"\b(turn\w*|go|steer\w*|rotate|spin|move|head)\b(\s+\w+){0,3}\s+right\b|^right\b", low):
+        return "turn_right"
+    if re.search(r"\b(go|move|drive|come|roll)\s+(forward|forwards|straight)\b|\b(move|drive|roll)\s+ahead\b|^(forward|go|move|drive)$", low):
+        return "forward"
+    if re.search(r"\b(go|move|drive|come|roll|back)\s+(back|backward|backwards|up)\b|\breverse\b|^back$", low):
+        return "backward"
+    if re.search(r"\b(beep|honk|horn)\b", low):
+        return "beep"
+    if re.search(r"\b(eco|power\s*sav\w*|battery\s*sav\w*|low\s*power)\b", low):
+        return "eco_mode"
+    if re.search(r"\b(performance|full\s*power|turbo|auto\s*power)\s*(mode)?\b", low):
+        return "perf_mode"
+    return None
+
+
+class LanLLMClient:
+    """Optional OpenAI-compatible LAN AI offload (e.g., Ollama / LM Studio on the user's PC)."""
+
+    def __init__(self, url: str = "", model: str = "qwen2.5:7b", style: str = "default", timeout_s: float = 2.5) -> None:
+        self.url = url.strip()
+        self.model = model.strip() or "qwen2.5:7b"
+        self.style = style
+        self.timeout_s = timeout_s
+        self._system = _SYSTEM_PROMPT + (_KITT_PERSONA if style == "kitt" else "")
+        self._session = requests.Session()
+        self._history: deque[tuple[str, str]] = deque(maxlen=_HISTORY_TURNS)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url)
+
+    def try_stream_respond(self, user_text: str, perception_summary: str) -> Optional[AIResponse]:
+        if not self.url:
+            return None
+        user_msg = user_text
+        if _SENSOR_TOPICS.search(user_text.lower()):
+            user_msg = f"(Sensor readings: {perception_summary})\n{user_text}"
+        messages = [{"role": "system", "content": self._system}]
+        for u, a in self._history:
+            messages.append({"role": "user", "content": u})
+            messages.append({"role": "assistant", "content": a})
+        messages.append({"role": "user", "content": user_msg})
+        try:
+            resp = self._session.post(
+                self.url,
+                json={"model": self.model, "messages": messages, "stream": True, "temperature": 0.7, "max_tokens": 140},
+                stream=True,
+                timeout=self.timeout_s,
+            )
+            if not resp.ok:
+                resp.close()
+                return None
+        except Exception:
+            return None
+
+        def token_gen() -> Iterator[str]:
+            try:
+                for raw_line in resp.iter_lines(decode_unicode=True):
+                    if not raw_line:
+                        continue
+                    line = raw_line[6:] if raw_line.startswith("data: ") else raw_line
+                    if line.strip() == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(line)
+                    except ValueError:
+                        continue
+                    delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                    if delta:
+                        yield str(delta)
+            finally:
+                resp.close()
+
+        def remember(reply: str) -> None:
+            if reply:
+                self._history.append((user_text, reply))
+                note_suggested_action(reply)
+
+        return AIResponse("", action="none", mood="speaking", source="pc-ai",
+                          stream=ReplyStream(token_gen(), on_done=remember))
+
+
+def note_suggested_action(reply: str) -> None:
+    """Remember an action the LLM offered ("shall I turn right?") so a following "yes, do it" runs it."""
+    global _pending_action, _pending_t
+    action = match_intent(_normalize(reply))
+    if action is not None:
+        _pending_action, _pending_t = action, time.monotonic()
+
+
+def fast_reply(user_text: str, style: str = "default") -> Optional[AIResponse]:
+    """Instant low-latency answers for safety-critical or direct car commands (no LLM needed)."""
+    global _pending_action
+    low = _normalize(user_text)
+
+    def say(plain: str, kitt: str) -> str:
+        return kitt if style == "kitt" else plain
+
+    def reply(action: str) -> AIResponse:
+        return AIResponse(say(*_REPLIES[action]), action=action, mood=_MOODS.get(action, "happy"), source="fast")
+
+    is_question = _QUESTION.match(low)
+    stop_words = re.search(r"\b(stop|halt|freeze|brake|don't move|do not move|stay still)\b", low)
+    not_motion = re.search(r"\b(music|song|playing|lesson|practice|teach\w*|quiz|talking|mode)\b", low)
+    if "emergency stop" in low or (stop_words and not not_motion and not is_question):
+        _pending_action = None
+        return AIResponse(say("Stopping right now.", "Stopping immediately."), action="idle", mood="alert", source="fast")
+
+    if re.match(r"^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|do it|do that|proceed|let's go|affirmative)\b", low) \
+            and _pending_action is not None and time.monotonic() - _pending_t < _PENDING_TTL_S:
+        action, _pending_action = _pending_action, None
+        return reply(action)
+
+    # Questions about a mode ("what is follow mode?") go to the LLM; commands phrased politely
+    # ("can you follow me") are still commands
+    if is_question and not re.match(r"^(can|could|will|would) you\b", low):
+        return None
+    action = match_intent(low)
+    if action is None:
+        return None
+    _pending_action = None
+    return reply(action)

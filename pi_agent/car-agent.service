@@ -1,0 +1,16 @@
+[Unit]
+Description=Car control agent (Wi-Fi switching and car app launcher)
+After=NetworkManager.service network.target
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+Environment=CAR_USER=@CAR_USER@
+ExecStart=/usr/bin/python3 @AGENT_DIR@/car_agent.py
+Restart=always
+RestartSec=3
+# Keep a running car app alive if only the agent restarts; the agent re-adopts it.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

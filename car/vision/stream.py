@@ -1,0 +1,1378 @@
+"""Live Wi-Fi MJPEG video streamer, telemetry dashboard, manual jog & AI chat API."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import socket
+import ssl
+import subprocess
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import cv2
+import numpy as np
+
+from car.audio.relay import AudioRelay
+from car.vision.camera import CameraStream
+
+
+_DASHBOARD_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Car · Mission Control</title>
+  <style>
+    :root {
+      --bg: #0b0d11; --bg2: #0e1014; --card: #151920; --card2: #1a1f28; --field: #0b0d11;
+      --border: #242a35; --border2: #2e3542; --text: #eef1f6; --muted: #8a93a6; --faint: #5c6476;
+      --accent: #4c8dff; --accent2: #6ba1ff; --accent-soft: rgba(76,141,255,0.14);
+      --ok: #22c55e; --ok-soft: rgba(34,197,94,0.13); --warn: #f5a524; --warn-soft: rgba(245,165,36,0.13);
+      --danger: #ef4444; --danger-soft: rgba(239,68,68,0.14);
+      --radius: 14px; --radius-sm: 9px;
+      --shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 10px 30px rgba(0,0,0,0.25);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); }
+    body {
+      font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 14px; -webkit-font-smoothing: antialiased; min-height: 100vh;
+    }
+    .num { font-variant-numeric: tabular-nums; }
+
+    /* Top bar */
+    .topbar {
+      position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 16px;
+      padding: 12px 22px; background: rgba(11,13,17,0.86); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 10px; background: var(--accent);
+      display: grid; place-items: center; font-weight: 800; font-size: 13px; color: #fff; letter-spacing: 0.02em;
+    }
+    .brand h1 { font-size: 15px; margin: 0; font-weight: 700; letter-spacing: 0.01em; }
+    .brand small { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; background: var(--card); border: 1px solid var(--border); color: var(--text);
+      white-space: nowrap;
+    }
+    .pill .k { color: var(--muted); font-weight: 500; }
+    .pill[data-tone="ok"] { background: var(--ok-soft); border-color: rgba(34,197,94,0.35); color: #86efac; }
+    .pill[data-tone="warn"] { background: var(--warn-soft); border-color: rgba(245,165,36,0.35); color: #fcd27a; }
+    .pill[data-tone="danger"] { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(34,197,94,0.18); }
+    .dot.off { background: var(--danger); box-shadow: 0 0 0 3px rgba(239,68,68,0.18); }
+    .estop-top {
+      border: none; background: var(--danger); color: #fff; font-weight: 800; letter-spacing: 0.06em;
+      padding: 10px 18px; border-radius: 10px; font-size: 12px; cursor: pointer;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.08) inset, 0 6px 18px rgba(239,68,68,0.28);
+    }
+    .estop-top:hover { background: #f25a5a; }
+    .estop-top:active { transform: translateY(1px); }
+
+    /* Layout */
+    main { padding: 18px 22px 28px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); max-width: 1500px; margin: 0 auto; }
+    .span-8 { grid-column: span 8; } .span-4 { grid-column: span 4; }
+    .telemetry { grid-column: span 12; display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+    @media (max-width: 1180px) { .span-8, .span-4 { grid-column: span 12; } .telemetry { grid-template-columns: 1fr; } }
+    @media (max-width: 760px) { main { padding: 12px; } .topbar { flex-wrap: wrap; padding: 10px 12px; } }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); min-width: 0; }
+    .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .card-head h2 { font-size: 13px; margin: 0; font-weight: 700; letter-spacing: 0.01em; }
+    .card-head .sub { color: var(--muted); font-size: 12px; }
+    .card-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+    .label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--faint); }
+
+    /* Buttons */
+    button { font: inherit; cursor: pointer; user-select: none; touch-action: none; }
+    .btn {
+      border: 1px solid var(--border2); background: var(--card2); color: var(--text); border-radius: var(--radius-sm);
+      padding: 9px 14px; font-weight: 600; font-size: 13px; transition: background .12s, border-color .12s, color .12s;
+    }
+    .btn:hover { background: #222834; border-color: #3a4252; }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: var(--accent2); border-color: var(--accent2); }
+    .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+    .btn.ghost:hover { background: var(--card2); color: var(--text); }
+    .btn.sm { padding: 6px 10px; font-size: 12px; }
+    .btn.danger { background: var(--danger-soft); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+
+    /* Camera */
+    .cam {
+      position: relative; border-radius: 12px; overflow: hidden; background: #07080a;
+      border: 1px solid var(--border); aspect-ratio: 16 / 9;
+    }
+    .cam img { width: 100%; height: 100%; display: block; object-fit: contain; }
+    .cam .empty { position: absolute; inset: 0; display: none; place-items: center; text-align: center; color: var(--muted); }
+    .cam.nosignal .empty { display: grid; }
+    .cam.nosignal img { visibility: hidden; }
+    .cam .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+    .hud { position: absolute; left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
+    .hud.top { top: 12px; } .hud.bottom { bottom: 12px; }
+    .hud .tag {
+      background: rgba(10,12,16,0.72); backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,0.08);
+      color: var(--text); font-size: 11.5px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+    }
+    .hud .live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); margin-right: 6px; vertical-align: 1px; }
+    .hud .spacer { margin-left: auto; }
+    .det { display: flex; gap: 6px; flex-wrap: wrap; }
+    .cam-tools { display: flex; gap: 8px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
+
+    /* Chips (hardware, detections, devices) */
+    .chipset { display: flex; flex-wrap: wrap; gap: 6px; }
+    .hw {
+      display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--field); color: var(--muted);
+    }
+    .hw::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+    .hw.on { color: var(--text); } .hw.on::before { background: var(--ok); }
+    .hw.off::before { background: var(--warn); }
+    .det .hw { background: rgba(10,12,16,0.72); border-color: rgba(255,255,255,0.08); backdrop-filter: blur(6px); }
+    .hw .mini { border: 1px solid var(--border2); background: var(--card2); color: var(--text); border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+    .hw .mini:hover { border-color: var(--accent); }
+
+    /* Stats */
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+    .stat { background: var(--field); border: 1px solid var(--border); border-radius: 11px; padding: 12px 13px; min-width: 0; }
+    .stat .k { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+    .stat .v { font-size: 17px; font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat .v.small { font-size: 13.5px; }
+    .stat .v[data-tone="warn"] { color: var(--warn); } .stat .v[data-tone="danger"] { color: var(--danger); }
+    .bar { height: 5px; border-radius: 99px; background: #1d222c; margin-top: 10px; overflow: hidden; }
+    .bar > i { display: block; height: 100%; background: var(--accent); width: 0%; border-radius: 99px; transition: width .2s ease; }
+
+    /* Drive panel */
+    .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--border); border-radius: 11px; }
+    .seg button {
+      border: none; background: transparent; color: var(--muted); padding: 9px 6px; border-radius: 8px;
+      font-size: 12.5px; font-weight: 600; transition: background .12s, color .12s;
+    }
+    .seg button:hover { color: var(--text); background: var(--card2); }
+    .seg button.active { background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(76,141,255,0.3); }
+    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 300px; margin: 18px auto 8px; }
+    .jog-btn {
+      aspect-ratio: 1 / 1; border: 1px solid var(--border2); background: var(--card2); color: var(--text);
+      border-radius: 14px; font-size: 22px; line-height: 1; display: grid; place-items: center; gap: 2px;
+      transition: background .08s, border-color .08s, transform .08s;
+    }
+    .jog-btn small { font-size: 10px; color: var(--faint); font-weight: 700; letter-spacing: 0.06em; }
+    .jog-btn:hover { border-color: #3a4252; }
+    .jog-btn.pressed { background: var(--accent); border-color: var(--accent2); color: #fff; transform: scale(0.97); box-shadow: 0 6px 20px rgba(76,141,255,0.35); }
+    .jog-btn.pressed small { color: rgba(255,255,255,0.8); }
+    .jog-btn.stop { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; font-size: 13px; font-weight: 800; letter-spacing: 0.08em; }
+    .jog-btn.stop:hover { background: rgba(239,68,68,0.22); }
+    .hint { font-size: 12px; color: var(--muted); text-align: center; }
+    kbd { font-family: inherit; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border2); background: var(--card2); color: var(--text); }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .row + .row { margin-top: 12px; }
+    .divider { height: 1px; background: var(--border); margin: 16px 0; }
+
+    input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 120px; height: 5px; border-radius: 99px; background: #1d222c; outline: none; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); cursor: pointer; }
+    input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); cursor: pointer; }
+    input[type=range]::-moz-range-progress { background: var(--accent); height: 5px; border-radius: 99px; }
+    .switch { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12.5px; cursor: pointer; user-select: none; }
+    .switch input { display: none; }
+    .switch .track { width: 34px; height: 20px; border-radius: 99px; background: #232935; border: 1px solid var(--border2); position: relative; transition: background .15s; }
+    .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+    .switch input:checked + .track { background: var(--warn-soft); border-color: rgba(245,165,36,0.5); }
+    .switch input:checked + .track::after { transform: translateX(14px); background: var(--warn); }
+
+    input[type=text], select {
+      background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: var(--radius-sm);
+      padding: 9px 12px; font: inherit; font-size: 13px; outline: none; transition: border-color .12s, box-shadow .12s; min-width: 0;
+    }
+    input[type=text]:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    input::placeholder { color: var(--faint); }
+    select { cursor: pointer; }
+    .grow { flex: 1; }
+
+    /* Assistant */
+    .chat-box {
+      background: var(--field); border: 1px solid var(--border); border-radius: 12px; padding: 14px; height: 260px;
+      overflow-y: auto; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.45;
+    }
+    .chat-box:empty::before { content: "Ask the car anything. Replies appear here."; color: var(--faint); margin: auto; }
+    .msg-u, .msg-a { max-width: 82%; padding: 9px 13px; border-radius: 14px; }
+    .msg-u { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 5px; }
+    .msg-a { align-self: flex-start; background: var(--card2); border: 1px solid var(--border); border-bottom-left-radius: 5px; }
+    .msg-u b, .msg-a b { display: block; font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin-bottom: 2px; }
+    .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+    @media (max-width: 900px) { .tools { grid-template-columns: 1fr; } }
+    .tool { background: var(--field); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .tool .row { margin-top: 8px; }
+    .tool-head { display: flex; align-items: center; gap: 8px; }
+    .tool-head .pill { margin-left: auto; padding: 3px 9px; font-size: 11px; }
+    /* Live car top view */
+    .carview { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #0d1016; }
+    .carview svg { display: block; width: 100%; height: auto; max-height: 340px; }
+    .svgtxt { fill: #c9d1e0; font-size: 10px; font-weight: 700; font-family: inherit; }
+    #carBody { transform-origin: 130px 155px; transition: transform .35s ease; }
+    .wheel rect { fill: #0a0c10; stroke: #3a4252; stroke-width: 1.2; }
+    .wheel line { stroke: #2a303c; stroke-width: 1.5; }
+    .wheel.front { transition: transform .25s ease; }
+    #door { transition: transform .4s ease; }
+    #tofBeam, #beamL, #beamR, #speedLines { transition: opacity .3s, fill .3s; }
+    #hlL, #hlR, #tlL, #tlR { transition: fill .2s; }
+    .scanner { animation: kittScan 1.6s ease-in-out infinite alternate; }
+    @keyframes kittScan { from { transform: translateX(0); } to { transform: translateX(40px); } }
+    .blink { animation: blink .5s steps(1) infinite; }
+    @keyframes blink { 50% { fill: #3a2a10; } }
+    .carview.alert #bodyShell { stroke: var(--danger); animation: alertPulse .6s ease-in-out infinite alternate; }
+    @keyframes alertPulse { to { stroke-width: 4; } }
+    .car-banner { position: absolute; left: 10px; right: 10px; bottom: 34px; display: none; text-align: center; padding: 6px 10px;
+      border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--danger-soft); border: 1px solid rgba(239,68,68,0.45); color: #fca5a5; }
+    .carview.alert .car-banner { display: block; }
+    .carstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .carstats > div { background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+    .carstats .k { display: block; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+    .carstats b { font-size: 14px; }
+    .modules { margin-top: 12px; }
+    .modules summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: #2a303c; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+    ::-webkit-scrollbar-track { background: transparent; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">AI</div>
+      <div><h1>AI Car</h1><small>Mission control</small></div>
+    </div>
+    <div class="chips">
+      <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Connecting...</span></span>
+      <span class="pill"><span class="k">Mode</span><span id="modePill">--</span></span>
+      <span class="pill" id="safetyWrap"><span class="k">Safety</span><span id="safetyPill">--</span></span>
+      <span class="pill" id="thermalPill"><span class="k">Temp</span><span id="thermalVal" class="num">--</span></span>
+      <span class="pill" id="batteryPill"><span class="k">Batt</span><span id="batteryVal" class="num">--</span></span>
+      <button class="pill" id="powerPill" onclick="cyclePower()" style="cursor:pointer;" title="Click to switch power profile (Auto / Eco / Performance)"><span class="k">Power</span><span id="powerVal">Auto</span></button>
+      <a class="pill" href="/wiring" target="_blank" style="text-decoration:none;" title="Open interactive hardware wiring diagram">Wiring</a>
+    </div>
+    <button class="estop-top" onclick="sendEstop()">E-STOP</button>
+  </header>
+
+  <main>
+    <!-- Camera -->
+    <section class="card span-8">
+      <div class="card-head">
+        <h2>Live camera</h2><span class="sub">YOLO object detection</span>
+        <div class="right">
+          <button class="btn sm" onclick="postApi('/api/camera_transform', {rotate_step:90})">Rotate 90°</button>
+          <button class="btn sm" onclick="postApi('/api/camera_transform', {toggle_flip_h:true})">Mirror</button>
+        </div>
+      </div>
+      <div class="cam" id="camWrap">
+        <img id="camImg" src="/stream.mjpg" alt="Live camera stream" />
+        <div class="empty"><div><b>No camera signal</b>Check the USB camera connection.</div></div>
+        <div class="hud top">
+          <span class="tag live" id="camLive">LIVE</span>
+          <span class="tag spacer" id="camRotPill">Rot: --</span>
+        </div>
+        <div class="hud bottom"><div class="det" id="detGrid"></div></div>
+      </div>
+    </section>
+
+    <!-- Drive -->
+    <section class="card span-4">
+      <div class="card-head"><h2>Drive</h2><span class="sub">Modes and manual jog</span></div>
+      <div class="seg">
+        <button id="btnIdle" onclick="setMode('idle')">Idle</button>
+        <button id="btnManual" onclick="setMode('manual')">Manual</button>
+        <button id="btnAuto" onclick="setMode('autonomous')">Auto AI</button>
+        <button id="btnFollow" onclick="setMode('follow')">Follow</button>
+        <button id="btnGps" onclick="setMode('gps_follow')">To phone</button>
+        <button onclick="sendEstop()" style="color:#fca5a5;">E-Stop</button>
+      </div>
+
+      <div class="pad">
+        <button class="jog-btn" data-t="1" data-s="-0.8">&#8598;</button>
+        <button class="jog-btn" data-t="1" data-s="0">&#8593;<small>W</small></button>
+        <button class="jog-btn" data-t="1" data-s="0.8">&#8599;</button>
+        <button class="jog-btn" data-t="0" data-s="-1">&#8592;<small>A</small></button>
+        <button class="jog-btn stop" onclick="sendEstop()">STOP</button>
+        <button class="jog-btn" data-t="0" data-s="1">&#8594;<small>D</small></button>
+        <button class="jog-btn" data-t="-1" data-s="-0.8">&#8601;</button>
+        <button class="jog-btn" data-t="-1" data-s="0">&#8595;<small>S</small></button>
+        <button class="jog-btn" data-t="-1" data-s="0.8">&#8600;</button>
+      </div>
+      <div class="hint">Hold a button or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to drive · <kbd>Space</kbd> stop · <kbd>O</kbd> door</div>
+
+      <div class="divider"></div>
+      <div class="row">
+        <span class="label">Speed</span>
+        <input id="speedSlider" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" />
+        <b id="speedLbl" class="num" style="width:42px;text-align:right;">55%</b>
+      </div>
+      <div class="row">
+        <label class="switch"><input id="safetyBypass" type="checkbox" /><span class="track"></span>Bypass distance-sensor stop</label>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <button class="btn" onclick="postApi('/api/door', {action:'toggle'})">Door</button>
+        <button class="btn" onclick="postApi('/api/jog', {throttle:0, steer:0, hold_ms:300})">Center</button>
+        <button class="btn" onclick="postApi('/api/beep', {})">Beep</button>
+        <select id="moodSel" class="grow" onchange="postApi('/api/mood', {mood:this.value})">
+          <option value="happy">Mood: Happy</option>
+          <option value="curious">Mood: Curious</option>
+          <option value="alert">Mood: Alert</option>
+          <option value="listening">Mood: Listening</option>
+          <option value="speaking">Mood: Speaking</option>
+          <option value="sleeping">Mood: Sleeping</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- Telemetry -->
+    <div class="telemetry">
+      <section class="card">
+        <div class="card-head"><h2>Sensors</h2><span class="sub">Distance and motion</span></div>
+        <div class="stats">
+          <div class="stat"><div class="k">Front</div><div class="v" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
+          <div class="stat"><div class="k">Cliff</div><div class="v" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
+          <div class="stat"><div class="k">Throttle</div><div class="v" id="thrVal">--</div></div>
+          <div class="stat"><div class="k">Steering</div><div class="v" id="strVal">--</div></div>
+          <div class="stat"><div class="k">Door</div><div class="v" id="doorVal">--</div></div>
+          <div class="stat"><div class="k">Face mood</div><div class="v" id="moodVal">--</div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>System</h2><span class="sub">Orange Pi health</span></div>
+        <div class="stats">
+          <div class="stat"><div class="k">CPU</div><div class="v" id="cpuPct">--</div><div class="bar"><i id="cpuBar"></i></div></div>
+          <div class="stat"><div class="k">CPU / NPU</div><div class="v small" id="temps">--</div></div>
+          <div class="stat"><div class="k">Memory</div><div class="v small" id="ramVal">--</div><div class="bar"><i id="ramBar"></i></div></div>
+          <div class="stat"><div class="k">Disk</div><div class="v small" id="diskVal">--</div></div>
+          <div class="stat"><div class="k">Wi-Fi</div><div class="v small" id="wifiVal">--</div></div>
+          <div class="stat"><div class="k">Uptime</div><div class="v small" id="uptimeVal">--</div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>GPS homing</h2><span class="sub" id="phoneLink">Phone beacon</span></div>
+        <div class="stats">
+          <div class="stat"><div class="k">Car fix</div><div class="v small" id="carGps">--</div></div>
+          <div class="stat"><div class="k">Phone target</div><div class="v small" id="phoneGps">--</div></div>
+          <div class="stat"><div class="k">Distance</div><div class="v small" id="gpsDist">--</div></div>
+          <div class="stat"><div class="k">Heading</div><div class="v small" id="gpsHdg">--</div></div>
+        </div>
+        <div class="row" style="margin-top:12px;">
+          <input id="wpLat" type="text" placeholder="Latitude" class="grow" />
+          <input id="wpLon" type="text" placeholder="Longitude" class="grow" />
+          <button class="btn primary" onclick="setManualWaypoint()">Set target</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Assistant -->
+    <section class="card span-8">
+      <div class="card-head">
+        <h2>AI assistant</h2><span class="sub">Offline chat, music, tutor and web search</span>
+        <div class="right">
+          <button class="btn sm" id="spkBtn" onclick="toggleLaptopSpeaker()" title="Play the car's voice on this laptop too">Laptop speaker: Off</button>
+          <button class="btn sm" id="micBtn" onclick="toggleLaptopMic()" title="Talk to the car through this laptop's microphone">Laptop mic: Off</button>
+        </div>
+      </div>
+      <div class="chat-box" id="chatBox"></div>
+      <div class="row" style="margin-top:12px;">
+        <input id="chatText" type="text" class="grow" placeholder="Ask anything, &quot;play ...&quot;, &quot;practice English&quot;, &quot;turn on driving mode&quot;..." onkeydown="if(event.key==='Enter')sendChat()" />
+        <button class="btn primary" onclick="sendChat()">Ask</button>
+        <button class="btn" onclick="speakText()">Speak</button>
+      </div>
+      <div class="tools">
+        <div class="tool">
+          <div class="tool-head"><span class="label">Music</span><span class="pill" id="musicStatus">Idle</span></div>
+          <div class="row">
+            <input id="songText" type="text" class="grow" placeholder="Song name..." onkeydown="if(event.key==='Enter')playSong()" />
+            <button class="btn" onclick="playSong()">Play</button>
+            <button class="btn ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
+          </div>
+        </div>
+        <div class="tool">
+          <div class="tool-head"><span class="label">Teacher</span><span class="pill" id="tutorStatus">Off</span></div>
+          <div class="row">
+            <input id="tutorText" type="text" class="grow" placeholder="Topic: English, Python, Math..." />
+            <button class="btn" onclick="startTutor()">Start</button>
+            <button class="btn ghost" onclick="postApi('/api/tutor', {topic:''})">End</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live car -->
+    <section class="card span-4">
+      <div class="card-head"><h2>Live car</h2><span class="sub" id="carCaption">Top view</span></div>
+      <div class="carview" id="carView">
+        <svg viewBox="0 0 260 300" aria-label="Live top view of the car">
+          <defs>
+            <linearGradient id="bodyGrad" x1="0" x2="1">
+              <stop offset="0" stop-color="#1d2a44"/><stop offset="0.5" stop-color="#2f4a7a"/><stop offset="1" stop-color="#1d2a44"/>
+            </linearGradient>
+            <linearGradient id="glassGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#9cc3ff" stop-opacity="0.55"/><stop offset="1" stop-color="#2a3b5c" stop-opacity="0.9"/>
+            </linearGradient>
+            <radialGradient id="beamGrad" cx="0.5" cy="1" r="1">
+              <stop offset="0" stop-color="#fff6c8" stop-opacity="0.55"/><stop offset="1" stop-color="#fff6c8" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <rect x="0" y="0" width="260" height="300" fill="#0d1016"/>
+          <rect x="22" y="0" width="216" height="300" fill="#151922"/>
+          <line class="lane" x1="22" y1="0" x2="22" y2="300" stroke="#3a4252" stroke-width="2"/>
+          <line class="lane" x1="238" y1="0" x2="238" y2="300" stroke="#3a4252" stroke-width="2"/>
+          <line class="dash" x1="40" y1="-40" x2="40" y2="340" stroke="#5c6476" stroke-width="3" stroke-dasharray="18 16"/>
+          <line class="dash" x1="220" y1="-40" x2="220" y2="340" stroke="#5c6476" stroke-width="3" stroke-dasharray="18 16"/>
+          <g id="speedLines" opacity="0" stroke="#8ab4ff" stroke-width="2" stroke-linecap="round">
+            <line class="streak" x1="58" y1="0" x2="58" y2="40"/><line class="streak" x1="66" y1="0" x2="66" y2="26"/>
+            <line class="streak" x1="194" y1="0" x2="194" y2="36"/><line class="streak" x1="202" y1="0" x2="202" y2="22"/>
+          </g>
+
+          <g id="carBody">
+            <polygon id="beamL" points="104,52 80,0 120,0" fill="url(#beamGrad)" opacity="0"/>
+            <polygon id="beamR" points="156,52 140,0 180,0" fill="url(#beamGrad)" opacity="0"/>
+            <polygon id="tofBeam" points="130,46 108,6 152,6" fill="#22c55e" opacity="0.18"/>
+            <text id="tofLabel" x="130" y="14" text-anchor="middle" class="svgtxt">--</text>
+
+            <g class="wheel front" id="wFL" style="transform-origin:72px 96px"><rect x="62" y="76" width="20" height="40" rx="5"/><line x1="64" y1="88" x2="80" y2="88"/><line x1="64" y1="96" x2="80" y2="96"/><line x1="64" y1="104" x2="80" y2="104"/></g>
+            <g class="wheel front" id="wFR" style="transform-origin:188px 96px"><rect x="178" y="76" width="20" height="40" rx="5"/><line x1="180" y1="88" x2="196" y2="88"/><line x1="180" y1="96" x2="196" y2="96"/><line x1="180" y1="104" x2="196" y2="104"/></g>
+            <g class="wheel"><rect x="62" y="198" width="20" height="40" rx="5"/></g>
+            <g class="wheel"><rect x="178" y="198" width="20" height="40" rx="5"/></g>
+
+            <rect id="bodyShell" x="82" y="48" width="96" height="214" rx="36" fill="url(#bodyGrad)" stroke="#4c8dff" stroke-width="1.5"/>
+            <path d="M96 70 Q130 58 164 70" stroke="#6ba1ff" stroke-opacity="0.35" fill="none"/>
+            <path d="M98 112 L162 112 L154 140 L106 140 Z" fill="url(#glassGrad)"/>
+            <rect x="104" y="142" width="52" height="58" rx="8" fill="#16213a" stroke="#2e4a7a"/>
+            <path d="M106 202 L154 202 L160 224 L100 224 Z" fill="url(#glassGrad)" opacity="0.8"/>
+            <ellipse cx="80" cy="124" rx="5" ry="3" fill="#2f4a7a"/><ellipse cx="180" cy="124" rx="5" ry="3" fill="#2f4a7a"/>
+
+            <rect x="104" y="51" width="52" height="5" rx="2.5" fill="#05070a"/>
+            <rect id="scanner" class="scanner" x="104" y="51" width="12" height="5" rx="2.5" fill="#ff2a2a"/>
+            <ellipse id="hlL" cx="98" cy="60" rx="7" ry="4" fill="#3a4252"/>
+            <ellipse id="hlR" cx="162" cy="60" rx="7" ry="4" fill="#3a4252"/>
+            <circle id="indFL" cx="88" cy="70" r="3" fill="#3a2a10"/><circle id="indFR" cx="172" cy="70" r="3" fill="#3a2a10"/>
+            <circle id="indRL" cx="88" cy="248" r="3" fill="#3a2a10"/><circle id="indRR" cx="172" cy="248" r="3" fill="#3a2a10"/>
+            <rect id="tlL" x="92" y="254" width="20" height="5" rx="2" fill="#5a1414"/>
+            <rect id="tlR" x="148" y="254" width="20" height="5" rx="2" fill="#5a1414"/>
+            <g id="door" style="transform-origin:178px 150px"><rect x="176" y="150" width="4" height="42" rx="2" fill="#6ba1ff"/></g>
+          </g>
+          <text id="cliffLabel" x="130" y="292" text-anchor="middle" class="svgtxt">--</text>
+        </svg>
+        <div class="car-banner" id="carBanner"></div>
+      </div>
+      <div class="carstats">
+        <div><span class="k">Speed</span><b id="cvSpeed" class="num">0%</b></div>
+        <div><span class="k">Steering</span><b id="cvSteer" class="num">Straight</b></div>
+        <div><span class="k">Gear</span><b id="cvGear">P</b></div>
+      </div>
+      <details class="modules"><summary>Modules and AI models</summary><div class="chipset" id="hwGrid"></div></details>
+      <div id="homeSection">
+        <div class="divider"></div>
+        <div class="card-head" style="margin-bottom:10px;"><h2>Smart home</h2></div>
+        <div class="chipset" id="homeDevices"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let activeJog = null;
+    let jogTimer = null;
+    const keysDown = new Set();
+
+    async function postApi(url, payload) {
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload || {})
+        });
+        return await r.json();
+      } catch (e) { return null; }
+    }
+
+    function setMode(mode) { postApi('/api/mode', {mode}); }
+    let curPowerProfile = 'auto';
+    function cyclePower() {
+      const order = ['auto', 'eco', 'performance'];
+      const next = order[(order.indexOf(curPowerProfile) + 1) % order.length];
+      postApi('/api/power', {profile: next});
+    }
+    function sendEstop() { stopJog(); postApi('/api/estop', {}); }
+    function speakText() {
+      const el = document.getElementById('chatText');
+      if (!el.value.trim()) return;
+      postApi('/api/speak', {text: el.value.trim()});
+      el.value = '';
+    }
+    function sendChat() {
+      const el = document.getElementById('chatText');
+      if (!el.value.trim()) return;
+      postApi('/api/chat', {text: el.value.trim()});
+      el.value = '';
+    }
+    function playSong() {
+      const el = document.getElementById('songText');
+      if (!el.value.trim()) return;
+      postApi('/api/music', {action:'play', query: el.value.trim()});
+    }
+    function startTutor() {
+      const el = document.getElementById('tutorText');
+      postApi('/api/tutor', {topic: el.value.trim() || 'English speaking'});
+    }
+    function setManualWaypoint() {
+      const lat = Number(document.getElementById('wpLat').value);
+      const lon = Number(document.getElementById('wpLon').value);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      postApi('/api/target_gps', {lat, lon, accuracy_m: 1});
+    }
+
+    function sendJogStep() {
+      if (!activeJog) return;
+      const spd = Number(document.getElementById('speedSlider').value) / 100.0;
+      const bypass = document.getElementById('safetyBypass').checked;
+      postApi('/api/jog', {
+        throttle: activeJog.t * spd,
+        steer: activeJog.s,
+        hold_ms: 350,
+        bypass_safety: bypass
+      });
+    }
+
+    function startJog(t, s, btn) {
+      activeJog = {t, s};
+      document.querySelectorAll('.jog-btn').forEach(b => b.classList.remove('pressed'));
+      if (btn) btn.classList.add('pressed');
+      sendJogStep();
+      if (!jogTimer) jogTimer = setInterval(sendJogStep, 140);
+    }
+
+    function stopJog() {
+      if (jogTimer) { clearInterval(jogTimer); jogTimer = null; }
+      if (activeJog) {
+        activeJog = null;
+        document.querySelectorAll('.jog-btn').forEach(b => b.classList.remove('pressed'));
+        postApi('/api/jog', {throttle: 0, steer: 0, hold_ms: 250});
+      }
+    }
+
+    document.querySelectorAll('.jog-btn[data-t]').forEach(btn => {
+      const t = Number(btn.dataset.t), s = Number(btn.dataset.s);
+      btn.addEventListener('pointerdown', e => { e.preventDefault(); startJog(t, s, btn); });
+      btn.addEventListener('pointerup', stopJog);
+      btn.addEventListener('pointerleave', stopJog);
+      btn.addEventListener('pointercancel', stopJog);
+    });
+    window.addEventListener('blur', stopJog);
+
+    function updateKeyboardJog() {
+      let t = 0, s = 0;
+      if (keysDown.has('w') || keysDown.has('arrowup')) t += 1;
+      if (keysDown.has('s') || keysDown.has('arrowdown')) t -= 1;
+      if (keysDown.has('a') || keysDown.has('arrowleft')) s -= 1;
+      if (keysDown.has('d') || keysDown.has('arrowright')) s += 1;
+      const padS = s === 0 ? 0 : (t === 0 ? s : s * 0.8);
+      const btn = document.querySelector(`.jog-btn[data-t="${t}"][data-s="${padS}"]`);
+      if (t !== 0 || s !== 0) startJog(t, s, btn);
+      else stopJog();
+    }
+
+    window.addEventListener('keydown', e => {
+      if (document.activeElement && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === ' ') { e.preventDefault(); sendEstop(); return; }
+      if (k === 'o' && !e.repeat) { postApi('/api/door', {action: 'toggle'}); return; }
+      if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)) {
+        e.preventDefault();
+        if (!keysDown.has(k)) { keysDown.add(k); updateKeyboardJog(); }
+      }
+    });
+
+    window.addEventListener('keyup', e => {
+      const k = e.key.toLowerCase();
+      if (keysDown.delete(k)) updateKeyboardJog();
+    });
+
+    function fmtUptime(s) {
+      const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+      return d ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function setHtml(el, html) {
+      if (el._html === html) return false;
+      el._html = html;
+      el.innerHTML = html;
+      return true;
+    }
+
+    function tempTone(t) { return t == null ? '' : (t >= 85 ? 'danger' : (t >= 72 ? 'warn' : '')); }
+
+    function safetyTone(reason) {
+      const r = String(reason || '');
+      if (/^(OK|IDLE|MANUAL_READY|MANUAL_IDLE)$/.test(r) || r.includes('LOCKED') && r.endsWith('OK')) return 'ok';
+      if (/(CLIFF|OBS|FAULT|WATCHDOG|ESTOP|BYPASS)/.test(r)) return 'danger';
+      if (/SLOW|SEARCH/.test(r)) return 'warn';
+      return '';
+    }
+
+    const modeNames = {idle: 'Idle', manual: 'Manual', autonomous: 'Auto AI', follow: 'Follow', gps_follow: 'To phone'};
+    phoneLink.innerHTML = `Phone beacon <a href="https://${esc(location.hostname)}:8443/phone" target="_blank" style="color:var(--accent);text-decoration:none;">https://${esc(location.hostname)}:8443/phone</a>`;
+
+    const camImg = document.getElementById('camImg');
+    const camWrap = document.getElementById('camWrap');
+    camImg.addEventListener('error', () => {
+      camWrap.classList.add('nosignal');
+      setTimeout(() => { camImg.src = '/stream.mjpg?t=' + Date.now(); }, 3000);
+    });
+    camImg.addEventListener('load', () => camWrap.classList.remove('nosignal'));
+
+    let refreshBusy = false;
+    async function refresh() {
+      if (refreshBusy) return;
+      refreshBusy = true;
+      try {
+        const r = await fetch('/api/status');
+        const d = await r.json();
+        document.getElementById('connDot').className = 'dot';
+        document.getElementById('connText').textContent = 'Online';
+
+        modePill.textContent = modeNames[d.mode] || d.mode || '--';
+        safetyPill.textContent = d.reason || '--';
+        safetyWrap.dataset.tone = safetyTone(d.reason);
+        btnIdle.classList.toggle('active', d.mode === 'idle');
+        btnManual.classList.toggle('active', d.mode === 'manual');
+        btnAuto.classList.toggle('active', d.mode === 'autonomous');
+        btnFollow.classList.toggle('active', d.mode === 'follow');
+        btnGps.classList.toggle('active', d.mode === 'gps_follow');
+
+        const th = d.thermal || {};
+        thermalVal.textContent = th.temp_c != null ? `${Math.round(th.temp_c)}°C${th.throttled ? ' · cooling' : ''}` : '--';
+        thermalPill.dataset.tone = th.throttled ? 'danger' : (tempTone(th.temp_c) || 'ok');
+
+        const bat = d.battery || {};
+        if (bat.percent != null) {
+          batteryVal.textContent = `${bat.percent}% · ${Number(bat.voltage_v).toFixed(1)}V`;
+          batteryPill.dataset.tone = bat.percent <= 20 ? 'danger' : (bat.percent <= 40 ? 'warn' : 'ok');
+        } else {
+          batteryVal.textContent = '--';
+          batteryPill.dataset.tone = '';
+        }
+
+        const pwr = d.power || {};
+        curPowerProfile = pwr.profile || 'auto';
+        const pLabel = curPowerProfile === 'performance' ? 'Perf' : (curPowerProfile === 'eco' ? 'Eco' : (pwr.eco ? 'Auto · Eco' : 'Auto'));
+        powerVal.textContent = pLabel;
+        powerPill.dataset.tone = pwr.eco ? 'ok' : (curPowerProfile === 'performance' ? 'warn' : '');
+
+        const g = d.gps || {};
+        carGps.textContent = g.car_lat != null ? `${g.car_lat.toFixed(5)}, ${g.car_lon.toFixed(5)} (${g.sats ?? 0} sat)` : (g.has_fix === false ? 'No fix' : '--');
+        phoneGps.textContent = g.target_lat != null ? `${g.target_lat.toFixed(5)}, ${g.target_lon.toFixed(5)}` : 'Waiting';
+        gpsDist.textContent = g.distance_m != null ? `${g.distance_m.toFixed(1)} m @ ${Math.round(g.bearing_deg ?? 0)}°` : '--';
+        gpsHdg.textContent = g.heading_deg != null ? `${Math.round(g.heading_deg)}°` : '--';
+
+        const h = d.health || {};
+        cpuPct.textContent = (h.cpu_percent ?? '--') + '%';
+        cpuBar.style.width = Math.min(100, h.cpu_percent || 0) + '%';
+        temps.textContent = `${h.cpu_temp_c ?? '--'}° / ${h.npu_temp_c ?? '--'}°C`;
+        temps.dataset.tone = tempTone(Math.max(h.cpu_temp_c || 0, h.npu_temp_c || 0));
+        ramVal.textContent = h.mem_total_mb != null ? `${(h.mem_used_mb / 1024).toFixed(1)} / ${(h.mem_total_mb / 1024).toFixed(1)} GB` : '--';
+        ramBar.style.width = Math.min(100, h.mem_percent || 0) + '%';
+        diskVal.textContent = `${h.disk_used_gb ?? '--'} / ${h.disk_total_gb ?? '--'} GB`;
+        const w = h.wifi || {};
+        wifiVal.textContent = w.rssi_dbm != null ? `${w.rssi_dbm} dBm` : (w.state || '--');
+        uptimeVal.textContent = h.uptime_s != null ? fmtUptime(h.uptime_s) : '--';
+
+        frontMm.textContent = d.front_mm != null ? d.front_mm + ' mm' : 'N/A';
+        frontBar.style.width = d.front_mm != null ? Math.min(100, (d.front_mm / 1000) * 100) + '%' : '0%';
+        cliffMm.textContent = d.cliff_mm != null ? d.cliff_mm + ' mm' : 'N/A';
+        cliffBar.style.width = d.cliff_mm != null ? Math.min(100, (d.cliff_mm / 300) * 100) + '%' : '0%';
+        thrVal.textContent = d.throttle != null ? Math.round(d.throttle * 100) + '%' : '0%';
+        strVal.textContent = d.steer != null ? Math.round(d.steer * 100) + '%' : '0%';
+        doorVal.textContent = d.door_open ? 'Open' : 'Closed';
+        moodVal.textContent = d.mood ? d.mood.charAt(0).toUpperCase() + d.mood.slice(1).replace('_', ' ') : '--';
+
+        updateCar(d);
+        const hw = d.hardware || {};
+        camLive.textContent = hw.Camera === false ? 'NO CAMERA' : 'LIVE';
+        camLive.classList.toggle('live', hw.Camera !== false);
+        setHtml(hwGrid, Object.entries(hw).map(([k, ok]) =>
+          `<span class="hw ${ok ? 'on' : 'off'}">${esc(k)}</span>`
+        ).join(''));
+
+        const dets = d.detections || [];
+        const yoloMs = d.yolo_ms != null ? `${d.yolo_ms} ms` : 'idle';
+        setHtml(detGrid, `<span class="hw on">YOLO ${yoloMs}</span>` +
+          dets.map(x => `<span class="hw on">${esc(x.label)} ${Math.round(x.conf * 100)}%</span>`).join(''));
+
+        const chat = d.chat_log || [];
+        if (setHtml(chatBox, chat.map(m =>
+          `<div class="${m.role === 'user' ? 'msg-u' : 'msg-a'}"><b>${esc(m.who)}</b>${esc(m.text)}</div>`
+        ).join(''))) chatBox.scrollTop = chatBox.scrollHeight;
+
+        const mus = d.music || {};
+        musicStatus.textContent = mus.playing ? `Playing: ${(mus.title || '').slice(0, 26)}` : 'Idle';
+        musicStatus.dataset.tone = mus.playing ? 'ok' : '';
+        camRotPill.textContent = `${d.camera_rotation ?? 0}°${d.camera_flip_h ? ' · mirrored' : ''}`;
+        const tut = d.tutor || {};
+        tutorStatus.textContent = tut.active ? tut.topic : 'Off';
+        tutorStatus.dataset.tone = tut.active ? 'ok' : '';
+        homeSection.style.display = d.smarthome === null ? 'none' : '';
+        const devs = d.smarthome || [];
+        setHtml(homeDevices, devs.length ? devs.map(dv =>
+          `<span class="hw ${dv.state ? 'on' : 'off'}" data-name="${esc(dv.name)}">` +
+          `<b>${esc(dv.name)}</b>` +
+          `<button class="mini" onclick="postApi('/api/smarthome',{name:this.parentNode.dataset.name,on:true})">On</button>` +
+          `<button class="mini" onclick="postApi('/api/smarthome',{name:this.parentNode.dataset.name,on:false})">Off</button>` +
+          `</span>`
+        ).join('') : '<span class="hint" style="text-align:left;">No smart home devices configured.</span>');
+      } catch (e) {
+        document.getElementById('connDot').className = 'dot off';
+        document.getElementById('connText').textContent = 'Disconnected';
+      } finally {
+        refreshBusy = false;
+      }
+    }
+    // Live car top view: road scrolls with throttle, front wheels follow steering, lights show state
+    const carAnim = {thr: 0, steer: 0, road: 0, streak: 0, last: performance.now()};
+    const dashEls = document.querySelectorAll('#carView .dash');
+    const streakEls = document.querySelectorAll('#carView .streak');
+    function carFrame(now) {
+      const dt = Math.min(0.1, (now - carAnim.last) / 1000);
+      carAnim.last = now;
+      const speed = carAnim.thr * 520;  // px/s; negative = reversing
+      carAnim.road = (carAnim.road + speed * dt) % 34;
+      dashEls.forEach(el => el.style.strokeDashoffset = -carAnim.road);
+      carAnim.streak = (carAnim.streak + speed * 1.6 * dt + 340) % 340;
+      streakEls.forEach((el, i) => el.setAttribute('transform', `translate(0 ${(carAnim.streak + i * 85) % 340 - 40})`));
+      requestAnimationFrame(carFrame);
+    }
+    requestAnimationFrame(carFrame);
+
+    function updateCar(d) {
+      const thr = Math.max(-1, Math.min(1, Number(d.throttle) || 0));
+      const steer = Math.max(-1, Math.min(1, Number(d.steer) || 0));
+      carAnim.thr = thr; carAnim.steer = steer;
+      const moving = Math.abs(thr) > 0.03, active = d.mode && d.mode !== 'idle';
+      const deg = steer * 32;
+      wFL.style.transform = wFR.style.transform = `rotate(${deg}deg)`;
+      carBody.style.transform = `rotate(${(moving ? steer * Math.sign(thr) * 7 : 0).toFixed(1)}deg)`;
+      speedLines.setAttribute('opacity', Math.max(0, (Math.abs(thr) - 0.25) / 0.6).toFixed(2));
+
+      hlL.style.fill = hlR.style.fill = active ? '#fff6c8' : '#3a4252';
+      beamL.setAttribute('opacity', active && thr >= 0 ? 0.55 : 0);
+      beamR.setAttribute('opacity', active && thr >= 0 ? 0.55 : 0);
+      const braking = active && !moving;
+      tlL.style.fill = tlR.style.fill = thr < -0.03 ? '#f4f6fb' : (braking ? '#ff3b3b' : '#5a1414');
+      indFL.classList.toggle('blink', steer < -0.25); indRL.classList.toggle('blink', steer < -0.25);
+      indFR.classList.toggle('blink', steer > 0.25); indRR.classList.toggle('blink', steer > 0.25);
+      [indFL, indRL].forEach(el => el.style.fill = steer < -0.25 ? '#f5a524' : '#3a2a10');
+      [indFR, indRR].forEach(el => el.style.fill = steer > 0.25 ? '#f5a524' : '#3a2a10');
+      door.style.transform = d.door_open ? 'rotate(-65deg)' : 'rotate(0deg)';
+      scanner.style.animationDuration = moving ? '0.7s' : (active ? '1.1s' : '1.8s');
+
+      const f = d.front_mm;
+      const len = f == null ? 30 : Math.max(16, Math.min(44, f / 1000 * 44));
+      tofBeam.setAttribute('points', `130,46 ${130 - len * 0.55},${46 - len} ${130 + len * 0.55},${46 - len}`);
+      tofBeam.style.fill = f == null ? '#5c6476' : (f < 160 ? '#ef4444' : (f < 320 ? '#f5a524' : '#22c55e'));
+      tofBeam.setAttribute('opacity', f != null && f < 320 ? 0.6 : 0.3);
+      tofLabel.textContent = f == null ? 'Front: no sensor' : `Front ${f} mm`;
+      tofLabel.setAttribute('y', 46 - len - 4 < 10 ? 10 : 46 - len - 4);
+      cliffLabel.textContent = d.cliff_mm == null ? 'Cliff: no sensor' : `Cliff ${d.cliff_mm} mm`;
+
+      const reason = String(d.reason || '');
+      const alert = /(CLIFF|OBS|FAULT|WATCHDOG|ESTOP)/.test(reason) && !/OK$/.test(reason);
+      carView.classList.toggle('alert', alert);
+      carBanner.textContent = alert ? reason.replace(/_/g, ' ') : '';
+
+      cvSpeed.textContent = `${Math.round(Math.abs(thr) * 100)}%`;
+      cvSteer.textContent = Math.abs(steer) < 0.08 ? 'Straight' : `${steer < 0 ? 'Left' : 'Right'} ${Math.round(Math.abs(deg))}°`;
+      cvGear.textContent = thr > 0.03 ? 'Drive' : (thr < -0.03 ? 'Reverse' : (active ? 'Neutral' : 'Park'));
+      carCaption.textContent = `${modeNames[d.mode] || d.mode || '--'}${d.door_open ? ' · door open' : ''}`;
+    }
+
+    setInterval(refresh, 250);
+    refresh();
+
+    // Laptop speaker: play every clip the car speaker plays, at the same moment
+    let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') === '1';
+    let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
+    function ensureAudioCtx() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+    // Browsers keep audio paused until the user interacts with the page once
+    ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => {
+      if (laptopSpeakerOn) ensureAudioCtx();
+    }));
+    function paintAudioButtons() {
+      spkBtn.textContent = `Laptop speaker: ${laptopSpeakerOn ? 'On' : 'Off'}`;
+      spkBtn.classList.toggle('primary', laptopSpeakerOn);
+      micBtn.textContent = `Laptop mic: ${micStream ? 'On' : 'Off'}`;
+      micBtn.classList.toggle('primary', !!micStream);
+    }
+    function toggleLaptopSpeaker() {
+      laptopSpeakerOn = !laptopSpeakerOn;
+      localStorage.setItem('laptopSpeaker', laptopSpeakerOn ? '1' : '0');
+      if (laptopSpeakerOn) { ensureAudioCtx(); audioLoop(); }
+      paintAudioButtons();
+    }
+    async function audioLoop() {
+      if (audioLoopRunning) return;
+      audioLoopRunning = true;
+      audioSeq = -1;
+      while (laptopSpeakerOn) {
+        try {
+          const r = await fetch('/audio/next?after=' + audioSeq, {cache: 'no-store'});
+          const s = Number(r.headers.get('X-Audio-Seq'));
+          if (Number.isFinite(s)) audioSeq = s;
+          if (r.status === 200 && laptopSpeakerOn) {
+            const ctx = ensureAudioCtx();
+            const clip = await ctx.decodeAudioData(await r.arrayBuffer());
+            const src = ctx.createBufferSource();
+            src.buffer = clip;
+            src.connect(ctx.destination);
+            src.start();
+          } else if (r.status !== 200 && r.status !== 204) {
+            await new Promise(res => setTimeout(res, 1000));
+          }
+        } catch (e) { await new Promise(res => setTimeout(res, 1000)); }
+      }
+      audioLoopRunning = false;
+    }
+
+    // Laptop mic: stream 16 kHz mono PCM to the car's speech recognizer
+    let micStream = null, micCtx = null, micQueue = [], micSending = false, micErrAt = 0;
+    async function toggleLaptopMic() {
+      if (micStream) { stopLaptopMic(); return; }
+      if (!window.isSecureContext || !navigator.mediaDevices) {
+        const url = `https://${location.hostname}:8443/`;
+        if (confirm(`Browsers only allow the microphone on the secure page.\\n\\nOpen ${url} now? The first time, accept the certificate warning (Advanced > Continue).`))
+          location.href = url;
+        return;
+      }
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}
+        });
+      } catch (e) {
+        micStream = null;
+        alert('Could not use the microphone: ' + e.message);
+        return;
+      }
+      micCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (micCtx.state === 'suspended') await micCtx.resume();
+      const src = micCtx.createMediaStreamSource(micStream);
+      const node = micCtx.createScriptProcessor(4096, 1, 1);
+      const ratio = micCtx.sampleRate / 16000;
+      node.onaudioprocess = ev => {
+        const inp = ev.inputBuffer.getChannelData(0);
+        const n = Math.floor(inp.length / ratio);
+        const out = new Int16Array(n);
+        let peak = 0;
+        for (let i = 0; i < inp.length; i += 8) peak = Math.max(peak, Math.abs(inp[i]));
+        const failing = Date.now() - micErrAt < 3000;
+        micBtn.style.boxShadow = failing ? '0 0 0 3px rgba(239,68,68,.7)'
+          : (peak > 0.05 ? '0 0 0 3px rgba(34,197,94,.55)' : '');
+        micBtn.title = failing ? 'Mic audio is not reaching the car (slow Wi-Fi or car app restarting)' : '';
+        for (let i = 0; i < n; i++) {
+          const a = Math.floor(i * ratio), b = Math.min(inp.length, Math.floor((i + 1) * ratio));
+          let sum = 0;
+          for (let j = a; j < b; j++) sum += inp[j];
+          out[i] = Math.max(-32768, Math.min(32767, Math.round(sum / Math.max(1, b - a) * 32767)));
+        }
+        micQueue.push(out);
+        if (micQueue.length > 20) micQueue.shift();
+        pumpMic();
+      };
+      src.connect(node);
+      node.connect(micCtx.destination);  // ScriptProcessor only runs when connected; it outputs silence
+      micStream.getTracks().forEach(t => t.addEventListener('ended', stopLaptopMic));
+      paintAudioButtons();
+    }
+    function stopLaptopMic() {
+      if (micStream) micStream.getTracks().forEach(t => t.stop());
+      if (micCtx) micCtx.close();
+      micStream = null; micCtx = null; micQueue = [];
+      micBtn.style.boxShadow = '';
+      paintAudioButtons();
+    }
+    async function pumpMic() {
+      if (micSending) return;
+      micSending = true;
+      try {
+        while (micQueue.length && micStream) {
+          const parts = micQueue.splice(0);
+          const body = new Int16Array(parts.reduce((s, p) => s + p.length, 0));
+          let o = 0;
+          for (const p of parts) { body.set(p, o); o += p.length; }
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 4000);
+          try {
+            const r = await fetch('/audio/mic', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'},
+                                                 body: body.buffer, signal: ctl.signal});
+            if (!r.ok) micErrAt = Date.now();
+          } catch (e) {
+            micErrAt = Date.now();
+            micQueue = [];
+          } finally { clearTimeout(timer); }
+        }
+      } finally { micSending = false; }
+    }
+
+    paintAudioButtons();
+    if (laptopSpeakerOn) audioLoop();
+  </script>
+</body>
+</html>
+"""
+
+
+_PHONE_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#0b0d11" />
+  <title>AI Car · Phone beacon</title>
+  <style>
+    :root { --bg:#0b0d11; --card:#151920; --card2:#1a1f28; --field:#0b0d11; --border:#242a35; --text:#eef1f6; --muted:#8a93a6; --faint:#5c6476; --accent:#4c8dff; --ok:#22c55e; --danger:#ef4444; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:"Inter","Segoe UI",system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); -webkit-font-smoothing:antialiased; }
+    .wrap { max-width:460px; margin:0 auto; padding:22px 18px 30px; display:flex; flex-direction:column; gap:14px; }
+    .brand { display:flex; align-items:center; gap:12px; }
+    .logo { width:38px; height:38px; border-radius:11px; background:var(--accent); display:grid; place-items:center; font-weight:800; font-size:14px; color:#fff; }
+    h1 { font-size:17px; margin:0; } .brand small { color:var(--muted); font-size:12.5px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; }
+    .label { font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--faint); }
+    .val { font-variant-numeric:tabular-nums; font-size:15px; font-weight:600; margin-top:6px; }
+    .sub { color:var(--muted); font-size:13px; margin-top:4px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .tile { background:var(--field); border:1px solid var(--border); border-radius:12px; padding:12px; }
+    button { width:100%; padding:16px; border-radius:13px; border:1px solid transparent; font:inherit; font-size:15px; font-weight:700; cursor:pointer; }
+    button:active { transform:translateY(1px); }
+    .go { background:var(--accent); color:#fff; }
+    .drive { background:var(--card2); color:var(--text); border-color:#2e3542; }
+    .stop { background:var(--danger); color:#fff; letter-spacing:.06em; box-shadow:0 8px 22px rgba(239,68,68,.28); }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:7px; vertical-align:1px; }
+    .dot.on { background:var(--ok); box-shadow:0 0 0 3px rgba(34,197,94,.18); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand"><div class="logo">AI</div><div><h1>Phone beacon</h1><small>Lead the car to your phone's GPS</small></div></div>
+
+    <div class="card">
+      <div class="label">Your phone</div>
+      <div class="val"><span class="dot" id="beaconDot"></span><span id="myPos">Not sharing yet</span></div>
+      <div class="sub">Keep this page open outdoors while the car drives to you.</div>
+    </div>
+
+    <button class="go" onclick="startBeacon()">Start sharing my location</button>
+    <button class="drive" onclick="fetch('/api/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'gps_follow'})})">Drive car to me</button>
+
+    <div class="card">
+      <div class="label">Car</div>
+      <div class="grid" style="margin-top:10px;">
+        <div class="tile"><div class="label">Mode</div><div class="val" id="carMode">--</div></div>
+        <div class="tile"><div class="label">Distance</div><div class="val" id="carDist">--</div></div>
+      </div>
+      <div class="sub" id="carPos">Connecting...</div>
+    </div>
+
+    <button class="stop" onclick="fetch('/api/estop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})">E-STOP CAR</button>
+  </div>
+  <script>
+    let watchId = null;
+    function startBeacon() {
+      if (!navigator.geolocation) {
+        myPos.textContent = 'Location is not supported in this browser.';
+        return;
+      }
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      myPos.textContent = 'Waiting for GPS...';
+      watchId = navigator.geolocation.watchPosition(
+        async pos => {
+          const {latitude, longitude, accuracy} = pos.coords;
+          beaconDot.className = 'dot on';
+          myPos.textContent = `${latitude.toFixed(6)}, ${longitude.toFixed(6)} (±${Math.round(accuracy)} m)`;
+          await fetch('/api/target_gps', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({lat: latitude, lon: longitude, accuracy_m: accuracy})
+          });
+        },
+        err => { beaconDot.className = 'dot'; myPos.textContent = 'GPS error: ' + err.message; },
+        {enableHighAccuracy: true, maximumAge: 1000, timeout: 10000}
+      );
+    }
+    setInterval(async () => {
+      try {
+        const d = await (await fetch('/api/status')).json();
+        const g = d.gps || {};
+        carMode.textContent = d.mode || '--';
+        carDist.textContent = g.distance_m != null ? g.distance_m.toFixed(1) + ' m' : '--';
+        carPos.textContent = g.car_lat != null ? `Car at ${g.car_lat.toFixed(5)}, ${g.car_lon.toFixed(5)}` : 'Car has no GPS fix yet';
+      } catch (e) { carPos.textContent = 'Car not reachable'; }
+    }, 600);
+  </script>
+</body>
+</html>
+"""
+
+
+_MAX_POST_BYTES = 64 * 1024
+_CERT_DIR = Path(__file__).resolve().parent.parent.parent / "config" / "certs"
+
+
+def _placeholder_frame(message: str = "Waiting for camera") -> np.ndarray:
+    img = np.full((360, 640, 3), (17, 13, 11), dtype=np.uint8)
+    font = cv2.FONT_HERSHEY_DUPLEX
+    (tw, _), _ = cv2.getTextSize(message, font, 0.8, 1)
+    cv2.circle(img, (320, 150), 7, (68, 68, 239), -1, cv2.LINE_AA)
+    cv2.putText(img, message, ((640 - tw) // 2, 200), font, 0.8, (246, 241, 238), 1, cv2.LINE_AA)
+    sub = "Check the USB camera connection"
+    (sw, _), _ = cv2.getTextSize(sub, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+    cv2.putText(img, sub, ((640 - sw) // 2, 232), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (166, 147, 138), 1, cv2.LINE_AA)
+    return img
+
+
+class _JpegBroadcaster:
+    """Encodes each annotated frame once and fans it out to every MJPEG client.
+
+    The encoder thread only runs while at least one client is connected.
+    """
+
+    def __init__(
+        self,
+        camera: Optional[CameraStream],
+        fps: int,
+        jpeg_quality: int,
+        frame_annotator: Optional[Callable[[np.ndarray], np.ndarray]],
+    ) -> None:
+        self.camera = camera
+        self._interval = 1.0 / max(1, fps)
+        self._params = [int(cv2.IMWRITE_JPEG_QUALITY), jpeg_quality]
+        self._annotator = frame_annotator
+        self._cond = threading.Condition()
+        self._jpeg: Optional[bytes] = None
+        self._seq = 0
+        self._clients = 0
+        self._running = True
+        self._thread: Optional[threading.Thread] = None
+        self._placeholder: Optional[bytes] = None
+
+    def _encode_placeholder(self) -> bytes:
+        if self._placeholder is None:
+            ok, jpg = cv2.imencode(".jpg", _placeholder_frame(), self._params)
+            self._placeholder = jpg.tobytes() if ok else b""
+        return self._placeholder
+
+    def _loop(self) -> None:
+        while True:
+            with self._cond:
+                if not self._running or self._clients == 0:
+                    self._thread = None
+                    return
+            t0 = time.monotonic()
+            frame = self.camera.get_frame() if self.camera is not None else None
+            if frame is None:
+                data = self._encode_placeholder()
+            else:
+                if self._annotator is not None:
+                    try:
+                        frame = self._annotator(frame)
+                    except Exception as exc:
+                        print(f"[WARN] Frame annotation failed: {exc}")
+                ok, jpg = cv2.imencode(".jpg", frame, self._params)
+                data = jpg.tobytes() if ok else None
+            if data:
+                with self._cond:
+                    self._jpeg = data
+                    self._seq += 1
+                    self._cond.notify_all()
+            elapsed = time.monotonic() - t0
+            if elapsed < self._interval:
+                time.sleep(self._interval - elapsed)
+
+    def subscribe(self) -> None:
+        with self._cond:
+            self._clients += 1
+            if self._thread is None and self._running:
+                self._thread = threading.Thread(target=self._loop, name="mjpeg-encoder", daemon=True)
+                self._thread.start()
+
+    def unsubscribe(self) -> None:
+        with self._cond:
+            self._clients = max(0, self._clients - 1)
+
+    def wait_next(self, last_seq: int, timeout: float = 2.0) -> tuple[int, Optional[bytes]]:
+        with self._cond:
+            self._cond.wait_for(lambda: self._seq != last_seq or not self._running, timeout=timeout)
+            return self._seq, self._jpeg if self._running else None
+
+    def stop(self) -> None:
+        with self._cond:
+            self._running = False
+            self._cond.notify_all()
+
+
+class _TLSHTTPServer(ThreadingHTTPServer):
+    """HTTPS server that runs the TLS handshake in the per-request thread, so one stalled
+    client can't block accept() for everyone (the laptop mic and dashboard share this server)."""
+
+    def __init__(self, addr: tuple[str, int], handler: type, ctx: ssl.SSLContext) -> None:
+        super().__init__(addr, handler)
+        self.socket = ctx.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+
+    def finish_request(self, request, client_address) -> None:  # type: ignore[override]
+        try:
+            request.settimeout(10.0)
+            request.do_handshake()
+            request.settimeout(None)
+        except (ssl.SSLError, OSError):
+            return
+        super().finish_request(request, client_address)
+
+
+class CameraStreamServer:
+    """Serves live MJPEG stream, system health/state JSON, and manual jog REST API."""
+
+    def __init__(
+        self,
+        camera: Optional[CameraStream],
+        host: str = "0.0.0.0",
+        port: int = 8080,
+        fps: int = 12,
+        jpeg_quality: int = 60,
+        status_provider: Optional[Callable[[], dict[str, Any]]] = None,
+        frame_annotator: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+        command_handler: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
+        audio_relay: Optional[AudioRelay] = None,
+        mic_sink: Optional[Callable[[bytes], None]] = None,
+    ) -> None:
+        self.camera = camera
+        self.audio_relay = audio_relay
+        self.mic_sink = mic_sink
+        self.host = host
+        self.port = int(port)
+        self.https_port = int(port) + 363  # 8080 -> 8443
+        self.fps = max(1, int(fps))
+        self.jpeg_quality = max(20, min(95, int(jpeg_quality)))
+        self.status_provider = status_provider or (lambda: {})
+        self.frame_annotator = frame_annotator
+        self.command_handler = command_handler
+        self._server: Optional[ThreadingHTTPServer] = None
+        self._thread: Optional[threading.Thread] = None
+        self._https_server: Optional[ThreadingHTTPServer] = None
+        self._https_thread: Optional[threading.Thread] = None
+        self._broadcaster = _JpegBroadcaster(camera, self.fps, self.jpeg_quality, frame_annotator)
+
+    def start(self) -> None:
+        parent = self
+        dashboard_body = _DASHBOARD_HTML.encode("utf-8")
+        phone_body = _PHONE_HTML.encode("utf-8")
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send_html(self, body: bytes) -> None:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _stream_mjpeg(self) -> None:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Age", "0")
+                self.send_header("Cache-Control", "no-cache, private")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME")
+                self.end_headers()
+                try:
+                    # Small send buffer: a slow Wi-Fi link skips frames instead of queueing seconds of video
+                    # ahead of the laptop mic and API requests
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * 1024)
+                except OSError:
+                    pass
+                bc = parent._broadcaster
+                bc.subscribe()
+                seq = -1
+                try:
+                    while True:
+                        seq, data = bc.wait_next(seq)
+                        if data is None:
+                            if not bc._running:
+                                break
+                            continue
+                        self.wfile.write(
+                            b"--FRAME\r\nContent-Type: image/jpeg\r\n"
+                            + f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
+                            + data
+                            + b"\r\n"
+                        )
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                    pass
+                finally:
+                    bc.unsubscribe()
+
+            def _send_audio(self, query: str) -> None:
+                relay = parent.audio_relay
+                if relay is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+                try:
+                    after = int(params.get("after", "-1"))
+                except ValueError:
+                    after = -1
+                seq, wav = (relay.seq, None) if after < 0 else relay.wait_next(after)
+                self.send_response(HTTPStatus.OK if wav else HTTPStatus.NO_CONTENT)
+                self.send_header("X-Audio-Seq", str(seq))
+                self.send_header("Cache-Control", "no-store")
+                if wav:
+                    self.send_header("Content-Type", "audio/wav")
+                    self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                if wav:
+                    self.wfile.write(wav)
+
+            def _receive_mic(self) -> None:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = -1
+                if parent.mic_sink is None or length < 0 or length > _MAX_POST_BYTES:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                pcm = self.rfile.read(length) if length > 0 else b""
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+                if pcm:
+                    try:
+                        parent.mic_sink(pcm)
+                    except Exception as exc:
+                        print(f"[WARN] Laptop mic processing failed: {exc}")
+
+            def do_GET(self) -> None:  # noqa: N802
+                path, _, query = self.path.partition("?")
+                try:
+                    if path in ("/", "/index.html"):
+                        self._send_html(dashboard_body)
+                    elif path == "/phone":
+                        self._send_html(phone_body)
+                    elif path == "/wiring":
+                        w_file = Path(__file__).resolve().parent.parent.parent / "docs" / "wiring_diagram.html"
+                        if w_file.exists():
+                            self._send_html(w_file.read_bytes())
+                        else:
+                            self.send_error(HTTPStatus.NOT_FOUND)
+                    elif path == "/api/status":
+                        self._send_json(parent.status_provider())
+                    elif path == "/stream.mjpg":
+                        self._stream_mjpeg()
+                    elif path == "/audio/next":
+                        self._send_audio(query)
+                    else:
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    pass
+
+            def do_POST(self) -> None:  # noqa: N802
+                if self.path == "/audio/mic":
+                    self._receive_mic()
+                    return
+                if parent.command_handler is None or not self.path.startswith("/api/"):
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = -1
+                if length < 0 or length > _MAX_POST_BYTES:
+                    self._send_json({"ok": False, "error": "bad content length"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                    return
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else {}
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    self._send_json({"ok": False, "error": "invalid json"}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not isinstance(data, dict):
+                    self._send_json({"ok": False, "error": "json object expected"}, HTTPStatus.BAD_REQUEST)
+                    return
+                action = self.path.removeprefix("/api/").strip("/")
+                try:
+                    result = parent.command_handler(action, data)
+                except (TypeError, ValueError, KeyError) as exc:
+                    self._send_json({"ok": False, "error": f"bad request: {exc}"}, HTTPStatus.BAD_REQUEST)
+                    return
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                    return
+                self._send_json(result)
+
+        ThreadingHTTPServer.allow_reuse_address = True
+        self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+        # Optional self-signed HTTPS listener so smartphone browsers allow Geolocation API.
+        # Stored outside /tmp so phones don't have to re-trust a new certificate after every reboot.
+        cert = _CERT_DIR / "car_cert.pem"
+        key = _CERT_DIR / "car_key.pem"
+        if shutil.which("openssl"):
+            if not (cert.exists() and key.exists()):
+                _CERT_DIR.mkdir(parents=True, exist_ok=True)
+                subprocess.run(
+                    [
+                        "openssl", "req", "-x509", "-newkey", "rsa:2048",
+                        "-keyout", str(key), "-out", str(cert),
+                        "-days", "365", "-nodes", "-subj", "/CN=orangepizero3w",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            if cert.exists() and key.exists():
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+                self._https_server = _TLSHTTPServer((self.host, self.https_port), Handler, ctx)
+                self._https_thread = threading.Thread(target=self._https_server.serve_forever, daemon=True)
+                self._https_thread.start()
+
+    def stop(self) -> None:
+        self._broadcaster.stop()
+        for srv, thr in ((self._server, self._thread), (self._https_server, self._https_thread)):
+            if srv is not None:
+                srv.shutdown()
+                srv.server_close()
+            if thr is not None:
+                thr.join(timeout=1.5)
+        self._server = None
+        self._thread = None
+        self._https_server = None
+        self._https_thread = None

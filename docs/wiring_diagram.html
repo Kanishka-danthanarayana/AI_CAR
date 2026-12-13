@@ -1,0 +1,753 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Car · Dual-Brain Wiring Diagram (Orange Pi Zero 3W + ESP32-D)</title>
+  <style>
+    :root {
+      --bg: #070b12; --panel: #0e1522; --card: #131d2e; --border: #23324b;
+      --text: #e7eef7; --muted: #8ea1bc; --faint: #5f718d;
+      --p7v4: #f43f5e; --p5v: #ef4444; --p4v2: #eab308; --p3v3: #f97316; --gnd: #64748b;
+      --uart: #14b8a6; --i2c: #06b6d4; --spi: #a855f7; --pwm: #22c55e;
+      --i2s: #ec4899; --adc: #fbbf24; --usb: #3b82f6; --wifi: #818cf8; --act: #cbd5e1;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Inter", "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; color: #38bdf8; letter-spacing: 0.01em; }
+    header p { margin: 3px 0 0; font-size: 0.8rem; color: var(--muted); }
+    .hdr-right { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .stat-badge {
+      background: #0b1220; border: 1px solid var(--border); padding: 6px 12px;
+      border-radius: 999px; font-size: 0.78rem; font-weight: 600; color: #93c5fd;
+    }
+
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px;
+      background: #0a101b; border-bottom: 1px solid var(--border); align-items: center;
+    }
+    .pill {
+      cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 6px 12px; border-radius: 999px; font-size: 0.77rem; font-weight: 600; transition: 0.15s;
+    }
+    .pill:hover { border-color: #38bdf8; }
+    .pill.active { background: #38bdf8; color: #05131f; border-color: #38bdf8; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; font-size: 0.73rem; color: var(--muted); }
+    .leg { display: inline-flex; align-items: center; gap: 5px; }
+    .sw { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+
+    .main { padding: 16px 22px 28px; display: grid; grid-template-columns: 1fr; gap: 16px; }
+    .diagram-layout { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 16px; align-items: start; }
+    @media (max-width: 1520px) { .diagram-layout { grid-template-columns: 1fr; } }
+
+    .diagram-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px; overflow-x: auto;
+    }
+    .svg-wrap { min-width: 1380px; }
+    svg { width: 100%; height: auto; display: block; }
+
+    .wire { fill: none; stroke-width: 2.2; stroke-linecap: round; opacity: 0.76; transition: opacity 0.16s, stroke-width 0.16s; cursor: pointer; }
+    .wire.dim { opacity: 0.07; }
+    .wire.hi { opacity: 1; stroke-width: 3.7; filter: drop-shadow(0 0 5px rgba(255,255,255,0.38)); }
+    .comp-box { cursor: pointer; transition: opacity 0.16s; }
+    .comp-box.dim { opacity: 0.22; }
+    .pin-dot { cursor: pointer; }
+
+    .info-bar {
+      background: #0b1322; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 14px; font-size: 0.84rem; display: flex; flex-wrap: wrap; gap: 14px;
+      align-items: center; justify-content: space-between;
+    }
+
+    .side-card {
+      background: var(--panel); border: 1px solid #312e81; border-radius: 14px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .side-card h2 { margin: 0; font-size: 0.94rem; color: #a5b4fc; }
+    .side-card p { margin: 0; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+    .ac-warn {
+      background: #2a1215; border: 1px solid #991b1b; color: #fecaca;
+      border-radius: 8px; padding: 8px 10px; font-size: 0.75rem; line-height: 1.38;
+    }
+
+    .warn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+    .warn {
+      background: #1a1510; border: 1px solid #78350f; color: #fde68a;
+      border-radius: 10px; padding: 10px 12px; font-size: 0.8rem; line-height: 1.42;
+    }
+    .warn b { color: #fbbf24; }
+    .tip {
+      background: #0d1c1b; border: 1px solid #115e59; color: #99f6e4;
+      border-radius: 10px; padding: 10px 12px; font-size: 0.8rem; line-height: 1.42;
+    }
+    .tip b { color: #2dd4bf; }
+
+    .tables-3 { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 16px; }
+    @media (max-width: 1320px) { .tables-3 { grid-template-columns: 1fr; } }
+
+    .table-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .table-card h2 { margin: 0 0 10px; font-size: 0.92rem; color: #38bdf8; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .search-box {
+      background: #0a101b; border: 1px solid var(--border); color: var(--text);
+      padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; width: 180px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid #1e293b; text-align: left; }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); z-index: 2; }
+    tr.dim { opacity: 0.22; }
+    tr.hidden { display: none; }
+    tr:hover { background: rgba(56, 189, 248, 0.08); }
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 0.69rem;
+      font-weight: 700; color: #050a12; white-space: nowrap;
+    }
+    .pin-num { font-weight: 700; text-align: center; width: 34px; border-radius: 5px; }
+    .scroll { max-height: 540px; overflow-y: auto; }
+    input[type="checkbox"] { width: 15px; height: 15px; accent-color: #22c55e; cursor: pointer; }
+    code { background: #0a101b; padding: 1px 5px; border-radius: 4px; color: #bae6fd; font-size: 0.76rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AI Car · Dual-Brain Wiring Diagram (Orange Pi Zero 3W + ESP32-D)</h1>
+      <p>High-Speed · Power-Saving · 100 Hz Real-Time Safety Co-Processor · 2S LiPo Battery ADC · ST7789 on ESP32 VSPI · UART7 @ 921600</p>
+    </div>
+    <div class="hdr-right">
+      <span class="stat-badge" id="progressText">Checklist: 0 / 0 wired</span>
+      <button class="pill" onclick="resetFilter()">Show All Wires</button>
+    </div>
+  </header>
+
+  <div class="toolbar" id="filterBar">
+    <button class="pill active" data-cat="all">All Connections</button>
+    <button class="pill" data-cat="power">Power &amp; Batt ADC</button>
+    <button class="pill" data-cat="link">Pi ↔ ESP32 UART7</button>
+    <button class="pill" data-cat="tof">VL53L0X ToF (I2C)</button>
+    <button class="pill" data-cat="display">ST7789 Face (VSPI)</button>
+    <button class="pill" data-cat="motion">Motor &amp; Servos (PWM)</button>
+    <button class="pill" data-cat="i2s">I2S0 Audio (Pi)</button>
+    <button class="pill" data-cat="vision">USB Cam &amp; Wi-Fi</button>
+
+    <div class="legend">
+      <span class="leg"><i class="sw" style="background:var(--p7v4)"></i>7.4V LiPo</span>
+      <span class="leg"><i class="sw" style="background:var(--p5v)"></i>5V</span>
+      <span class="leg"><i class="sw" style="background:var(--p4v2)"></i>4.2V</span>
+      <span class="leg"><i class="sw" style="background:var(--p3v3)"></i>3.3V</span>
+      <span class="leg"><i class="sw" style="background:var(--gnd)"></i>GND</span>
+      <span class="leg"><i class="sw" style="background:var(--uart)"></i>UART7</span>
+      <span class="leg"><i class="sw" style="background:var(--i2c)"></i>I2C</span>
+      <span class="leg"><i class="sw" style="background:var(--spi)"></i>VSPI</span>
+      <span class="leg"><i class="sw" style="background:var(--pwm)"></i>PWM</span>
+      <span class="leg"><i class="sw" style="background:var(--i2s)"></i>I2S0</span>
+      <span class="leg"><i class="sw" style="background:var(--adc)"></i>ADC</span>
+      <span class="leg"><i class="sw" style="background:var(--wifi)"></i>Wi-Fi</span>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="info-bar" id="inspector">
+      <span><b>Inspector:</b> Hover or click any wire or module box to isolate its exact pinout.</span>
+      <span style="color:var(--muted)">Architecture: <b>Orange Pi Zero 3W</b> (Camera + YOLO + Whisper/Qwen + I2S0 Audio + Wi-Fi) ↔ <code>UART7</code> ↔ <b>ESP32-D</b> (100Hz ToF/Motor/Servos + ST7789 + LiPo ADC)</span>
+    </div>
+
+    <div class="warn-grid">
+      <div class="warn"><b>1. Common Ground Mandatory:</b> Tie <code>GND</code> of the 2S LiPo, 5V Buck, Mini360 4.2V Buck, Orange Pi Zero 3W, ESP32-D, DRV8833, Servos, ST7789, ToF, and Audio together.</div>
+      <div class="warn"><b>2. Never Double-Power 5V:</b> Power the Orange Pi via <b>USB-C 5V IN</b> OR <b>Pin 2</b> from the 5V Buck—never plug a wall adapter into USB-C while Pin 2 is powered.</div>
+      <div class="warn"><b>3. Verify 4.2V Before Plugging Servos:</b> Adjust the Mini360 Buck to <b>4.2V</b> with a multimeter before connecting DRV8833 <code>VM</code> or the two GS-1502 servos.</div>
+      <div class="warn"><b>4. Battery Divider Check (Max 3.3V):</b> Use <b>100 kΩ</b> (LiPo+ → <code>GPIO34</code>) and <b>47 kΩ</b> (<code>GPIO34</code> → <code>GND</code>) + <code>0.1 µF</code> cap. At 8.4V full charge, <code>GPIO34</code> sees <b>2.69V</b> (safe!).</div>
+      <div class="tip"><b>5. Enable UART7 on Orange Pi:</b> Ensure <code>uart7</code> is in <code>/boot/orangepiEnv.txt</code> overlays and reboot so <code>/dev/ttyAS7</code> / <code>/dev/ttyS7</code> activates at 921600 baud.</div>
+    </div>
+
+    <div class="diagram-layout">
+      <div class="diagram-card">
+        <div class="svg-wrap">
+          <svg id="schematic" viewBox="0 0 1560 980" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+
+      <aside class="side-card">
+        <h2>Smart Home AC Relay Unit (Separate Wi-Fi Box)</h2>
+        <p>Optional ESP8266/ESP32 Wi-Fi relay node controlled by the Orange Pi over Wi-Fi (<code>config/smarthome.json</code>). Keep completely isolated from the car battery.</p>
+        <div class="ac-warn"><b>HIGH VOLTAGE WARNING:</b> 110V/230V AC Mains can kill. Isolate all AC terminals inside an insulated junction box. Never touch while plugged in.</div>
+
+        <svg viewBox="0 0 385 450" xmlns="http://www.w3.org/2000/svg" style="width:100%;background:#0b111d;border-radius:10px;border:1px solid #1e293b;">
+          <rect x="85" y="12" width="215" height="40" rx="8" fill="#131c2c" stroke="#818cf8" stroke-width="1.6"/>
+          <text x="192" y="30" text-anchor="middle" fill="#c7d2fe" font-size="11.5" font-weight="700">Orange Pi Zero 3W (Wi-Fi)</text>
+          <text x="192" y="44" text-anchor="middle" fill="#8ea0b8" font-size="9.5">GET http://192.168.x.x/cm?cmnd=Power%20On</text>
+          <path d="M 192 52 L 192 84" stroke="#818cf8" stroke-width="2" stroke-dasharray="5 4"/>
+
+          <rect x="20" y="92" width="345" height="72" rx="8" fill="#111927" stroke="#334155"/>
+          <text x="192" y="110" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">Wi-Fi Smart Home Control</text>
+          <text x="192" y="127" text-anchor="middle" fill="#cbd5e1" font-size="9.5">Voice: "Turn on living room light" / "Turn off fan"</text>
+          <text x="192" y="143" text-anchor="middle" fill="#8ea0b8" font-size="9">Enable in car/config.py (smarthome_enabled = True)</text>
+
+          <rect x="18" y="200" width="95" height="65" rx="6" fill="#1e1b24" stroke="#ef4444"/>
+          <text x="65" y="218" text-anchor="middle" fill="#fca5a5" font-size="10" font-weight="700">5V USB PSU</text>
+          <text x="106" y="236" text-anchor="end" fill="#fca5a5" font-size="9" font-family="monospace">+5V</text>
+          <text x="106" y="254" text-anchor="end" fill="#94a3b8" font-size="9" font-family="monospace">GND</text>
+
+          <rect x="18" y="285" width="115" height="106" rx="6" fill="#121e2b" stroke="#38bdf8"/>
+          <text x="75" y="303" text-anchor="middle" fill="#38bdf8" font-size="10.5" font-weight="700">ESP8266 / ESP32</text>
+          <text x="126" y="324" text-anchor="end" fill="#fca5a5" font-size="9.5" font-family="monospace">VIN (5V)</text>
+          <text x="126" y="342" text-anchor="end" fill="#94a3b8" font-size="9.5" font-family="monospace">GND</text>
+          <text x="126" y="362" text-anchor="end" fill="#86efac" font-size="9.5" font-family="monospace">GPIO4 (D2)</text>
+          <text x="126" y="382" text-anchor="end" fill="#86efac" font-size="9.5" font-family="monospace">GPIO5 (D1)</text>
+
+          <rect x="163" y="208" width="110" height="190" rx="6" fill="#15241e" stroke="#22c55e"/>
+          <text x="218" y="226" text-anchor="middle" fill="#4ade80" font-size="10.5" font-weight="700">2-Ch 5V Relay</text>
+          <text x="170" y="248" fill="#fca5a5" font-size="9" font-family="monospace">VCC (5V)</text>
+          <text x="170" y="268" fill="#94a3b8" font-size="9" font-family="monospace">GND</text>
+          <text x="170" y="362" fill="#86efac" font-size="9" font-family="monospace">IN1 (Bulb)</text>
+          <text x="170" y="382" fill="#86efac" font-size="9" font-family="monospace">IN2 (Fan)</text>
+          <text x="266" y="263" text-anchor="end" fill="#fde68a" font-size="9" font-family="monospace">COM1</text>
+          <text x="266" y="285" text-anchor="end" fill="#fcd34d" font-size="9" font-family="monospace">NO1</text>
+          <text x="266" y="338" text-anchor="end" fill="#fde68a" font-size="9" font-family="monospace">COM2</text>
+          <text x="266" y="360" text-anchor="end" fill="#fcd34d" font-size="9" font-family="monospace">NO2</text>
+
+          <rect x="296" y="198" width="76" height="44" rx="6" fill="#1f1810" stroke="#f59e0b"/>
+          <text x="334" y="217" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="700">AC Mains</text>
+          <text x="334" y="232" text-anchor="middle" fill="#fbbf24" font-size="9" font-family="monospace">L / N</text>
+
+          <rect x="296" y="261" width="76" height="55" rx="6" fill="#1c222e" stroke="#fbbf24"/>
+          <text x="334" y="285" text-anchor="middle" fill="#fef08a" font-size="10.5" font-weight="700">Room Bulb</text>
+          <text x="334" y="302" text-anchor="middle" fill="#94a3b8" font-size="9">NO1 + N</text>
+
+          <rect x="296" y="333" width="76" height="55" rx="6" fill="#1c222e" stroke="#38bdf8"/>
+          <text x="334" y="357" text-anchor="middle" fill="#bae6fd" font-size="10.5" font-weight="700">Room Fan</text>
+          <text x="334" y="374" text-anchor="middle" fill="#94a3b8" font-size="9">NO2 + N</text>
+
+          <line x1="113" y1="232" x2="163" y2="245" stroke="#ef4444" stroke-width="1.8"/>
+          <line x1="113" y1="250" x2="163" y2="265" stroke="#64748b" stroke-width="1.8"/>
+          <path d="M 113 232 L 144 232 L 144 320 L 133 320" fill="none" stroke="#ef4444" stroke-width="1.6"/>
+          <path d="M 113 250 L 150 250 L 150 338 L 133 338" fill="none" stroke="#64748b" stroke-width="1.6"/>
+          <line x1="133" y1="358" x2="163" y2="358" stroke="#22c55e" stroke-width="2"/>
+          <line x1="133" y1="378" x2="163" y2="378" stroke="#22c55e" stroke-width="2"/>
+
+          <path d="M 296 213 L 280 213 L 280 260 L 273 260" fill="none" stroke="#f59e0b" stroke-width="2"/>
+          <path d="M 280 260 L 280 335 L 273 335" fill="none" stroke="#f59e0b" stroke-width="2"/>
+          <line x1="273" y1="282" x2="296" y2="282" stroke="#fbbf24" stroke-width="2.2"/>
+          <line x1="273" y1="356" x2="296" y2="356" stroke="#38bdf8" stroke-width="2.2"/>
+          <path d="M 334 242 L 334 261" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="3 2"/>
+          <path d="M 372 228 L 380 228 L 380 361 L 372 361" fill="none" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="3 2"/>
+          <line x1="372" y1="289" x2="380" y2="289" stroke="#60a5fa" stroke-width="1.6" stroke-dasharray="3 2"/>
+          <text x="20" y="428" fill="#8ea0b8" font-size="9.5">Flash Tasmota / ESPHome / HTTP server on smart-home relay ESP</text>
+        </svg>
+      </aside>
+    </div>
+
+    <div class="tables-3">
+      <div class="table-card">
+        <h2>
+          <span>Wire-by-Wire Checklist</span>
+          <input class="search-box" id="tableSearch" placeholder="Filter wires / pins..." oninput="filterTableText()" />
+          <button class="pill" onclick="clearChecklist()">Uncheck All</button>
+        </h2>
+        <div class="scroll">
+          <table id="connTable">
+            <thead>
+              <tr><th>Done</th><th>Bus</th><th>From</th><th>To</th><th>Details</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <h2><span>Orange Pi Zero 3W — 40-Pin Header</span></h2>
+        <div class="scroll">
+          <table id="opiHeaderTable">
+            <thead><tr><th>Assignment</th><th>Pin</th><th>Pin</th><th>Assignment</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <h2><span>ESP32-D — GPIO Pinout</span></h2>
+        <div class="scroll">
+          <table id="espHeaderTable">
+            <thead><tr><th>GPIO</th><th>Bus</th><th>Connected To</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const COLORS = {
+  "7.4V": "#f43f5e", "5V": "#ef4444", "4.2V": "#eab308", "3.3V": "#f97316", "GND": "#64748b",
+  "UART": "#14b8a6", "I2C": "#06b6d4", "SPI": "#a855f7", "PWM": "#22c55e",
+  "I2S": "#ec4899", "ADC": "#fbbf24", "USB": "#3b82f6", "WIFI": "#818cf8", "ACT": "#cbd5e1"
+};
+
+const OPI_PINS = [
+  {p:1,  name:"3.3V",   assign:"I2S Mic VDD (3.3V)", type:"3.3V"},
+  {p:2,  name:"5V",     assign:"5V Buck OUT+ (if not using USB-C)", type:"5V"},
+  {p:3,  name:"SDA.0",  assign:"FREE (ToF moved to ESP32)", type:"FREE"},
+  {p:4,  name:"5V",     assign:"MAX98357A VIN (5V)", type:"5V"},
+  {p:5,  name:"SCL.0",  assign:"FREE (ToF moved to ESP32)", type:"FREE"},
+  {p:6,  name:"GND",    assign:"5V Buck OUT- / Common GND", type:"GND"},
+  {p:7,  name:"PB4",    assign:"KEEP FREE (i2s0_mclk)", type:"FREE"},
+  {p:8,  name:"TXD.0",  assign:"KEEP FREE (Debug Console)", type:"FREE"},
+  {p:9,  name:"GND",    assign:"Common GND", type:"GND"},
+  {p:10, name:"RXD.0",  assign:"KEEP FREE (Debug Console)", type:"FREE"},
+  {p:11, name:"PB0",    assign:"FREE (was Front XSHUT)", type:"FREE"},
+  {p:12, name:"PB5",    assign:"I2S Mic SCK + MAX98357A BCLK", type:"I2S"},
+  {p:13, name:"PB1",    assign:"FREE (was Cliff XSHUT)", type:"FREE"},
+  {p:14, name:"GND",    assign:"I2S Mic GND + L/R (Left Ch)", type:"GND"},
+  {p:15, name:"PE11",   assign:"FREE (Display moved to ESP32)", type:"FREE"},
+  {p:16, name:"PL2",    assign:"UART7 TX -> ESP32-D GPIO16 (RX2)", type:"UART"},
+  {p:17, name:"3.3V",   assign:"Spare 3.3V", type:"FREE"},
+  {p:18, name:"PL3",    assign:"UART7 RX <- ESP32-D GPIO17 (TX2)", type:"UART"},
+  {p:19, name:"MOSI.3", assign:"FREE (Display moved to ESP32)", type:"FREE"},
+  {p:20, name:"GND",    assign:"ESP32-D GND (UART Ref)", type:"GND"},
+  {p:21, name:"MISO.3", assign:"FREE", type:"FREE"},
+  {p:22, name:"PD0",    assign:"FREE (Display moved to ESP32)", type:"FREE"},
+  {p:23, name:"SCLK.3", assign:"FREE (Display moved to ESP32)", type:"FREE"},
+  {p:24, name:"CE.0",   assign:"FREE (Display moved to ESP32)", type:"FREE"},
+  {p:25, name:"GND",    assign:"Common GND", type:"GND"},
+  {p:26, name:"PE4",    assign:"FREE", type:"FREE"},
+  {p:27, name:"PL5",    assign:"Spare GPIO", type:"FREE"},
+  {p:28, name:"PL4",    assign:"Spare GPIO", type:"FREE"},
+  {p:29, name:"PE12",   assign:"FREE (Display moved to ESP32)", type:"FREE"},
+  {p:30, name:"GND",    assign:"Common GND", type:"GND"},
+  {p:31, name:"PE13",   assign:"FREE (Motor moved to ESP32)", type:"FREE"},
+  {p:32, name:"PD1",    assign:"FREE (Motor moved to ESP32)", type:"FREE"},
+  {p:33, name:"PD3",    assign:"FREE (Steer moved to ESP32)", type:"FREE"},
+  {p:34, name:"GND",    assign:"Common GND", type:"GND"},
+  {p:35, name:"PB6",    assign:"I2S Mic WS + MAX98357A LRC", type:"I2S"},
+  {p:36, name:"PD2",    assign:"FREE (Motor moved to ESP32)", type:"FREE"},
+  {p:37, name:"PD4",    assign:"FREE (Door moved to ESP32)", type:"FREE"},
+  {p:38, name:"PB8",    assign:"I2S Mic SD (i2s0_din0)", type:"I2S"},
+  {p:39, name:"GND",    assign:"MAX98357A GND", type:"GND"},
+  {p:40, name:"PB7",    assign:"MAX98357A DIN (i2s0_dout0)", type:"I2S"}
+];
+
+const ESP_PINS_TABLE = [
+  { gpio:"VIN (5V)", bus:"5V",   to:"5V Buck OUT+ (powers ESP32 3.3V reg)" },
+  { gpio:"GND",      bus:"GND",  to:"Common GND (Pi Pin 20 + Bucks + Sensors)" },
+  { gpio:"3V3",      bus:"3.3V", to:"ST7789 VCC + Both VL53L0X VCC" },
+  { gpio:"GPIO16 (RX2)", bus:"UART", to:"Orange Pi Pin 16 (PL2 / UART7 TX)" },
+  { gpio:"GPIO17 (TX2)", bus:"UART", to:"Orange Pi Pin 18 (PL3 / UART7 RX)" },
+  { gpio:"GPIO34 (ADC1)", bus:"ADC",  to:"100k/47k LiPo Voltage Divider Midpoint" },
+  { gpio:"GPIO21 (SDA)",  bus:"I2C",  to:"Front + Cliff VL53L0X SDA" },
+  { gpio:"GPIO22 (SCL)",  bus:"I2C",  to:"Front + Cliff VL53L0X SCL" },
+  { gpio:"GPIO25",        bus:"I2C",  to:"Front VL53L0X XSHUT (0x30)" },
+  { gpio:"GPIO26",        bus:"I2C",  to:"Cliff VL53L0X XSHUT (0x31)" },
+  { gpio:"GPIO18 (SCK)",  bus:"SPI",  to:"ST7789 SCL / SCK (VSPI)" },
+  { gpio:"GPIO23 (MOSI)", bus:"SPI",  to:"ST7789 SDA / MOSI (VSPI)" },
+  { gpio:"GPIO5 (CS)",    bus:"SPI",  to:"ST7789 CS (leave open if no CS pin)" },
+  { gpio:"GPIO2",         bus:"SPI",  to:"ST7789 DC" },
+  { gpio:"GPIO4",         bus:"SPI",  to:"ST7789 RES / RST" },
+  { gpio:"GPIO15 (PWM)",  bus:"SPI",  to:"ST7789 BLK (PWM Auto-Dimming)" },
+  { gpio:"GPIO32 (PWM)",  bus:"PWM",  to:"DRV8833 IN1 (20 kHz Forward)" },
+  { gpio:"GPIO33 (PWM)",  bus:"PWM",  to:"DRV8833 IN2 (20 kHz Reverse)" },
+  { gpio:"GPIO27",        bus:"PWM",  to:"DRV8833 EEP / nSLEEP (Auto-Sleep)" },
+  { gpio:"GPIO13 (PWM)",  bus:"PWM",  to:"GS-1502 Steering Servo Signal (50 Hz)" },
+  { gpio:"GPIO14 (PWM)",  bus:"PWM",  to:"GS-1502 Door Servo Signal (50 Hz)" }
+];
+
+const MODULES = [
+  { id:"lipo", cat:"power", x:20, y:34, w:195, h:105, color:COLORS["7.4V"], title:"2S 7.4V LiPo Battery", sub:"6.4V Cutoff – 8.4V Full",
+    pins:[ {id:"pos", label:"BAT+ (7.4V)", side:"right"}, {id:"neg", label:"BAT- (GND)", side:"right"} ] },
+  { id:"buck5", cat:"power", x:20, y:162, w:195, h:115, color:COLORS["5V"], title:"Fixed 5V Buck (≥3A)", sub:"Powers Pi, ESP32, Amp",
+    pins:[ {id:"in_p", label:"IN+", side:"left"}, {id:"in_m", label:"IN-", side:"left"},
+           {id:"out_p", label:"OUT +5V", side:"right"}, {id:"out_m", label:"OUT GND", side:"right"} ] },
+  { id:"buck42", cat:"power", x:20, y:300, w:195, h:115, color:COLORS["4.2V"], title:"Mini360 Buck (4.2V)", sub:"Verify 4.2V w/ multimeter",
+    pins:[ {id:"in_p", label:"IN+", side:"left"}, {id:"in_m", label:"IN-", side:"left"},
+           {id:"out_p", label:"OUT +4.2V", side:"right"}, {id:"out_m", label:"OUT GND", side:"right"} ] },
+  { id:"divider", cat:"power", x:20, y:438, w:215, h:125, color:COLORS["ADC"], title:"LiPo Divider (100k / 47k)", sub:"+ 0.1µF cap -> max 2.69V",
+    pins:[ {id:"bat", label:"From BAT+ (100kΩ)", side:"left"}, {id:"gnd", label:"GND (47kΩ)", side:"left"},
+           {id:"adc", label:"ADC Tap (GPIO34)", side:"right"} ] },
+
+  { id:"mic", cat:"i2s", x:20, y:588, w:215, h:132, color:COLORS["I2S"], title:"INMP441 I2S Mic", sub:"3.3V · L/R->GND (Left Ch)",
+    pins:[ {id:"vdd", label:"VDD (3.3V)", side:"right"}, {id:"gnd", label:"GND + L/R", side:"right"},
+           {id:"sck", label:"SCK (BCLK)", side:"right"}, {id:"ws", label:"WS (LRC)", side:"right"}, {id:"sd", label:"SD (DOUT)", side:"right"} ] },
+  { id:"amp", cat:"i2s", x:20, y:742, w:215, h:148, color:COLORS["I2S"], title:"MAX98357A I2S Amp", sub:"5V Audio -> Mini Speaker",
+    pins:[ {id:"vin", label:"VIN (5V)", side:"right"}, {id:"gnd", label:"GND", side:"right"},
+           {id:"bclk", label:"BCLK", side:"right"}, {id:"lrc", label:"LRC", side:"right"}, {id:"din", label:"DIN", side:"right"},
+           {id:"spkp", label:"SPK+", side:"left"}, {id:"spkm", label:"SPK-", side:"left"} ] },
+  { id:"speaker", cat:"i2s", x:20, y:904, w:175, h:60, color:COLORS["ACT"], title:"Mini Speaker", sub:"4Ω 3W / 8Ω 2W",
+    pins:[ {id:"p", label:"+", side:"right"}, {id:"m", label:"-", side:"right"} ] },
+
+  { id:"camera", cat:"vision", x:290, y:34, w:180, h:82, color:COLORS["USB"], title:"1080P USB Camera", sub:"Via 5.1kΩ USB-C OTG",
+    pins:[ {id:"usb", label:"USB Data", side:"right"} ] },
+  { id:"wifi_grp", cat:"vision", x:280, y:845, w:210, h:118, color:COLORS["WIFI"], title:"Wi-Fi Endpoints", sub:"PC · Phone GPS · AI · Music",
+    pins:[ {id:"pc", label:"PC App (:8080 / :8765)", side:"right"}, {id:"phone", label:"Phone GPS (:8443/phone)", side:"right"},
+           {id:"ai", label:"PC AI / Web / yt-dlp", side:"right"} ] },
+
+  { id:"tof1", cat:"tof", x:1295, y:34, w:245, h:125, color:COLORS["I2C"], title:"Front VL53L0X ToF", sub:"I2C Addr 0x30 (Stop 160mm)",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
+           {id:"sda", label:"SDA", side:"left"}, {id:"scl", label:"SCL", side:"left"}, {id:"xshut", label:"XSHUT (GPIO25)", side:"left"} ] },
+  { id:"tof2", cat:"tof", x:1295, y:176, w:245, h:125, color:COLORS["I2C"], title:"Cliff VL53L0X ToF", sub:"I2C Addr 0x31 (>115mm Drop)",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
+           {id:"sda", label:"SDA", side:"left"}, {id:"scl", label:"SCL", side:"left"}, {id:"xshut", label:"XSHUT (GPIO26)", side:"left"} ] },
+  { id:"st7789", cat:"display", x:1295, y:318, w:245, h:190, color:COLORS["SPI"], title:"1.3\" ST7789 IPS (VSPI)", sub:"240×240 · ESP32 Auto-Dim BLK",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
+           {id:"sck", label:"SCL/SCK (GPIO18)", side:"left"}, {id:"mosi", label:"SDA/MOSI (GPIO23)", side:"left"},
+           {id:"cs", label:"CS (GPIO5)", side:"left"}, {id:"dc", label:"DC (GPIO2)", side:"left"},
+           {id:"rst", label:"RES/RST (GPIO4)", side:"left"}, {id:"blk", label:"BLK PWM (GPIO15)", side:"left"} ] },
+  { id:"drv8833", cat:"motion", x:1295, y:526, w:245, h:166, color:COLORS["PWM"], title:"DRV8833 Motor Driver", sub:"4.2V VM · Auto nSLEEP",
+    pins:[ {id:"vm", label:"VCC/VM (4.2V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
+           {id:"in1", label:"IN1 (GPIO32)", side:"left"}, {id:"in2", label:"IN2 (GPIO33)", side:"left"},
+           {id:"slp", label:"EEP/nSLEEP (GPIO27)", side:"left"}, {id:"out1", label:"OUT1", side:"right"}, {id:"out2", label:"OUT2", side:"right"} ] },
+  { id:"motor", cat:"motion", x:1360, y:708, w:180, h:68, color:COLORS["ACT"], title:"614 Coreless Motor", sub:"Swap OUT1/2 if inverted",
+    pins:[ {id:"m1", label:"M+", side:"left"}, {id:"m2", label:"M-", side:"left"} ] },
+  { id:"steer_srv", cat:"motion", x:1295, y:790, w:245, h:86, color:COLORS["PWM"], title:"GS-1502 Steering Servo", sub:"50 Hz · Auto-Release Idle",
+    pins:[ {id:"v", label:"+ 4.2V", side:"left"}, {id:"g", label:"- GND", side:"left"}, {id:"sig", label:"SIG (GPIO13)", side:"left"} ] },
+  { id:"door_srv", cat:"motion", x:1295, y:888, w:245, h:86, color:COLORS["PWM"], title:"GS-1502 Door Servo", sub:"50 Hz · Auto-Release Idle",
+    pins:[ {id:"v", label:"+ 4.2V", side:"left"}, {id:"g", label:"- GND", side:"left"}, {id:"sig", label:"SIG (GPIO14)", side:"left"} ] }
+];
+
+const CONNECTIONS = [
+  { cat:"power", type:"7.4V", from:"lipo.pos", to:"buck5.in_p", fromTxt:"2S LiPo BAT+", toTxt:"5V Buck IN+", note:"Main battery positive to 5V buck" },
+  { cat:"power", type:"GND",  from:"lipo.neg", to:"buck5.in_m", fromTxt:"2S LiPo BAT-", toTxt:"5V Buck IN-", note:"Main battery negative / GND" },
+  { cat:"power", type:"7.4V", from:"lipo.pos", to:"buck42.in_p", fromTxt:"2S LiPo BAT+", toTxt:"Mini360 4.2V IN+", note:"Main battery positive to 4.2V buck" },
+  { cat:"power", type:"GND",  from:"lipo.neg", to:"buck42.in_m", fromTxt:"2S LiPo BAT-", toTxt:"Mini360 4.2V IN-", note:"Main battery negative / GND" },
+  { cat:"power", type:"7.4V", from:"lipo.pos", to:"divider.bat", fromTxt:"2S LiPo BAT+", toTxt:"Divider 100kΩ Input", note:"100kΩ series resistor from LiPo+" },
+  { cat:"power", type:"GND",  from:"lipo.neg", to:"divider.gnd", fromTxt:"2S LiPo BAT-", toTxt:"Divider 47kΩ GND", note:"47kΩ + 0.1µF cap to common GND" },
+  { cat:"power", type:"ADC",  from:"divider.adc", to:"esp.gpio34", fromTxt:"Divider Midpoint (≤2.69V)", toTxt:"ESP32-D GPIO34 (ADC1_CH6)", note:"Reads 2S LiPo voltage & %" },
+
+  { cat:"power", type:"5V",   from:"buck5.out_p", to:"opi.usbc_pwr", fromTxt:"5V Buck OUT+", toTxt:"Orange Pi USB-C 5V IN", note:"Primary 5V Pi power (do not double-feed Pin 2)" },
+  { cat:"power", type:"GND",  from:"buck5.out_m", to:"opi.pin6", fromTxt:"5V Buck GND", toTxt:"Orange Pi Pin 6 (GND)", note:"Common power ground" },
+  { cat:"power", type:"5V",   from:"buck5.out_p", to:"esp.vin", fromTxt:"5V Buck OUT+", toTxt:"ESP32-D VIN (5V)", note:"Powers ESP32-D + internal 3.3V LDO" },
+  { cat:"power", type:"GND",  from:"buck5.out_m", to:"esp.gnd", fromTxt:"5V Buck GND", toTxt:"ESP32-D GND", note:"Common ground to ESP32-D" },
+
+  { cat:"power", type:"4.2V", from:"buck42.out_p", to:"drv8833.vm", fromTxt:"Mini360 4.2V OUT+", toTxt:"DRV8833 VCC/VM", note:"4.2V motor power" },
+  { cat:"power", type:"4.2V", from:"buck42.out_p", to:"steer_srv.v", fromTxt:"Mini360 4.2V OUT+", toTxt:"Steering Servo +", note:"4.2V servo power" },
+  { cat:"power", type:"4.2V", from:"buck42.out_p", to:"door_srv.v", fromTxt:"Mini360 4.2V OUT+", toTxt:"Door Servo +", note:"4.2V servo power" },
+  { cat:"power", type:"GND",  from:"buck42.out_m", to:"drv8833.gnd", fromTxt:"Mini360 GND", toTxt:"DRV8833 GND", note:"Common ground" },
+  { cat:"power", type:"GND",  from:"buck42.out_m", to:"steer_srv.g", fromTxt:"Mini360 GND", toTxt:"Steering Servo -", note:"Common ground" },
+  { cat:"power", type:"GND",  from:"buck42.out_m", to:"door_srv.g", fromTxt:"Mini360 GND", toTxt:"Door Servo -", note:"Common ground" },
+
+  { cat:"link", type:"UART", from:"opi.pin16", to:"esp.gpio16", fromTxt:"Orange Pi Pin 16 (PL2 / UART7 TX)", toTxt:"ESP32-D GPIO16 (RX2)", note:"Pi -> ESP32 commands @ 921600 baud (enable uart7)" },
+  { cat:"link", type:"UART", from:"opi.pin18", to:"esp.gpio17", fromTxt:"Orange Pi Pin 18 (PL3 / UART7 RX)", toTxt:"ESP32-D GPIO17 (TX2)", note:"ESP32 -> Pi 40Hz ToF/batt/safety telemetry" },
+  { cat:"link", type:"GND",  from:"opi.pin20", to:"esp.gnd",    fromTxt:"Orange Pi Pin 20 (GND)", toTxt:"ESP32-D GND", note:"Direct UART reference ground" },
+
+  { cat:"tof", type:"3.3V", from:"esp.v33",    to:"tof1.vcc",   fromTxt:"ESP32-D 3V3", toTxt:"Front VL53L0X VCC", note:"3.3V power" },
+  { cat:"tof", type:"GND",  from:"esp.gnd",    to:"tof1.gnd",   fromTxt:"ESP32-D GND", toTxt:"Front VL53L0X GND", note:"Ground" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio21", to:"tof1.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"Front VL53L0X SDA", note:"Shared I2C SDA (400 kHz)" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio22", to:"tof1.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"Front VL53L0X SCL", note:"Shared I2C SCL (400 kHz)" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio25", to:"tof1.xshut", fromTxt:"ESP32-D GPIO25", toTxt:"Front VL53L0X XSHUT", note:"Assigns address 0x30 at boot" },
+
+  { cat:"tof", type:"3.3V", from:"esp.v33",    to:"tof2.vcc",   fromTxt:"ESP32-D 3V3", toTxt:"Cliff VL53L0X VCC", note:"3.3V power" },
+  { cat:"tof", type:"GND",  from:"esp.gnd",    to:"tof2.gnd",   fromTxt:"ESP32-D GND", toTxt:"Cliff VL53L0X GND", note:"Ground" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio21", to:"tof2.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"Cliff VL53L0X SDA", note:"Shared I2C SDA" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio22", to:"tof2.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"Cliff VL53L0X SCL", note:"Shared I2C SCL" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio26", to:"tof2.xshut", fromTxt:"ESP32-D GPIO26", toTxt:"Cliff VL53L0X XSHUT", note:"Assigns address 0x31 at boot" },
+
+  { cat:"display", type:"3.3V", from:"esp.v33",    to:"st7789.vcc",  fromTxt:"ESP32-D 3V3", toTxt:"ST7789 VCC", note:"3.3V power" },
+  { cat:"display", type:"GND",  from:"esp.gnd",    to:"st7789.gnd",  fromTxt:"ESP32-D GND", toTxt:"ST7789 GND", note:"Ground" },
+  { cat:"display", type:"SPI",  from:"esp.gpio18", to:"st7789.sck",  fromTxt:"ESP32-D GPIO18 (VSPI SCK)", toTxt:"ST7789 SCL/SCK", note:"40 MHz SPI clock" },
+  { cat:"display", type:"SPI",  from:"esp.gpio23", to:"st7789.mosi", fromTxt:"ESP32-D GPIO23 (VSPI MOSI)", toTxt:"ST7789 SDA/MOSI", note:"SPI data" },
+  { cat:"display", type:"SPI",  from:"esp.gpio5",  to:"st7789.cs",   fromTxt:"ESP32-D GPIO5 (VSPI CS)", toTxt:"ST7789 CS", note:"Chip select (skip if module has no CS)" },
+  { cat:"display", type:"SPI",  from:"esp.gpio2",  to:"st7789.dc",   fromTxt:"ESP32-D GPIO2", toTxt:"ST7789 DC", note:"Data/Command" },
+  { cat:"display", type:"SPI",  from:"esp.gpio4",  to:"st7789.rst",  fromTxt:"ESP32-D GPIO4", toTxt:"ST7789 RES/RST", note:"Hardware reset" },
+  { cat:"display", type:"SPI",  from:"esp.gpio15", to:"st7789.blk",  fromTxt:"ESP32-D GPIO15 (PWM)", toTxt:"ST7789 BLK", note:"Auto-dims in Eco sleep mode" },
+
+  { cat:"motion", type:"PWM", from:"esp.gpio32", to:"drv8833.in1",  fromTxt:"ESP32-D GPIO32", toTxt:"DRV8833 IN1", note:"20 kHz Forward PWM" },
+  { cat:"motion", type:"PWM", from:"esp.gpio33", to:"drv8833.in2",  fromTxt:"ESP32-D GPIO33", toTxt:"DRV8833 IN2", note:"20 kHz Reverse PWM" },
+  { cat:"motion", type:"PWM", from:"esp.gpio27", to:"drv8833.slp",  fromTxt:"ESP32-D GPIO27", toTxt:"DRV8833 EEP/nSLEEP", note:"HIGH=run, LOW=auto-sleep" },
+  { cat:"motion", type:"ACT", from:"drv8833.out1", to:"motor.m1",   fromTxt:"DRV8833 OUT1", toTxt:"614 Motor +", note:"Motor drive output" },
+  { cat:"motion", type:"ACT", from:"drv8833.out2", to:"motor.m2",   fromTxt:"DRV8833 OUT2", toTxt:"614 Motor -", note:"Motor drive output" },
+  { cat:"motion", type:"PWM", from:"esp.gpio13", to:"steer_srv.sig", fromTxt:"ESP32-D GPIO13", toTxt:"Steering Servo Signal", note:"50 Hz PWM, auto-releases at center" },
+  { cat:"motion", type:"PWM", from:"esp.gpio14", to:"door_srv.sig",  fromTxt:"ESP32-D GPIO14", toTxt:"Door Servo Signal", note:"50 Hz PWM, auto-releases after move" },
+
+  { cat:"i2s", type:"3.3V", from:"mic.vdd",  to:"opi.pin1",  fromTxt:"INMP441 VDD", toTxt:"Orange Pi Pin 1 (3.3V)", note:"3.3V only" },
+  { cat:"i2s", type:"GND",  from:"mic.gnd",  to:"opi.pin14", fromTxt:"INMP441 GND + L/R", toTxt:"Orange Pi Pin 14 (GND)", note:"Tie L/R to GND for Left channel" },
+  { cat:"i2s", type:"I2S",  from:"mic.sck",  to:"opi.pin12", fromTxt:"INMP441 SCK", toTxt:"Orange Pi Pin 12 (PB5 / i2s0_bclk)", note:"Shared I2S bit clock" },
+  { cat:"i2s", type:"I2S",  from:"mic.ws",   to:"opi.pin35", fromTxt:"INMP441 WS",  toTxt:"Orange Pi Pin 35 (PB6 / i2s0_lrck)", note:"Shared I2S word clock" },
+  { cat:"i2s", type:"I2S",  from:"mic.sd",   to:"opi.pin38", fromTxt:"INMP441 SD",  toTxt:"Orange Pi Pin 38 (PB8 / i2s0_din0)", note:"Mic audio into Pi" },
+
+  { cat:"i2s", type:"5V",   from:"amp.vin",  to:"opi.pin4",  fromTxt:"MAX98357A VIN", toTxt:"Orange Pi Pin 4 (5V)", note:"5V power for loud speaker output" },
+  { cat:"i2s", type:"GND",  from:"amp.gnd",  to:"opi.pin39", fromTxt:"MAX98357A GND", toTxt:"Orange Pi Pin 39 (GND)", note:"Amp ground" },
+  { cat:"i2s", type:"I2S",  from:"amp.bclk", to:"opi.pin12", fromTxt:"MAX98357A BCLK", toTxt:"Orange Pi Pin 12 (PB5)", note:"Shared I2S bit clock" },
+  { cat:"i2s", type:"I2S",  from:"amp.lrc",  to:"opi.pin35", fromTxt:"MAX98357A LRC",  toTxt:"Orange Pi Pin 35 (PB6)", note:"Shared I2S word clock" },
+  { cat:"i2s", type:"I2S",  from:"amp.din",  to:"opi.pin40", fromTxt:"MAX98357A DIN",  toTxt:"Orange Pi Pin 40 (PB7 / i2s0_dout0)", note:"KITT / Piper audio out" },
+  { cat:"i2s", type:"ACT",  from:"amp.spkp", to:"speaker.p", fromTxt:"MAX98357A SPK+", toTxt:"Speaker +", note:"Speaker +" },
+  { cat:"i2s", type:"ACT",  from:"amp.spkm", to:"speaker.m", fromTxt:"MAX98357A SPK-", toTxt:"Speaker -", note:"Speaker -" },
+
+  { cat:"vision", type:"USB",  from:"camera.usb",     to:"opi.usbc_data", fromTxt:"1080P USB Camera", toTxt:"Orange Pi USB-C Host/OTG", note:"Use 5.1kΩ OTG adapter -> /dev/video0" },
+  { cat:"vision", type:"WIFI", from:"wifi_grp.pc",    to:"opi.wifi",      fromTxt:"Windows PC App", toTxt:"Orange Pi Wi-Fi (:8080 / :8765)", note:"MJPEG stream, battery %, power profile & chat" },
+  { cat:"vision", type:"WIFI", from:"wifi_grp.phone", to:"opi.wifi",      fromTxt:"Smartphone GPS", toTxt:"Orange Pi Wi-Fi (:8443/phone)", note:"Live outdoor GPS follow beacon" },
+  { cat:"vision", type:"WIFI", from:"wifi_grp.ai",    to:"opi.wifi",      fromTxt:"PC AI / Web / Music", toTxt:"Orange Pi Wi-Fi", note:"Optional config/ai.json PC LLM offload, yt-dlp, DuckDuckGo" }
+];
+
+const svg = document.getElementById("schematic");
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, parent = svg) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  parent.appendChild(n);
+  return n;
+}
+
+const pinCoords = {};
+
+function buildOrangePi() {
+  const X = 515, Y = 30, W = 310, H = 935;
+  const g = el("g", { class: "comp-box", "data-id": "opi" });
+  el("rect", { x: X, y: Y, width: W, height: H, rx: 14, fill: "#101a2c", stroke: "#38bdf8", "stroke-width": 2.2 }, g);
+  el("text", { x: X + W/2, y: Y + 25, "text-anchor": "middle", fill: "#38bdf8", "font-size": 14.5, "font-weight": 700 }, g).textContent = "Orange Pi Zero 3W (Brain)";
+  el("text", { x: X + W/2, y: Y + 42, "text-anchor": "middle", fill: "#8ea0b8", "font-size": 10.5 }, g).textContent = "YOLO11n · Qwen2.5 · Whisper · Piper · Wi-Fi";
+
+  el("rect", { x: X + 18, y: Y + 54, width: 122, height: 24, rx: 5, fill: "#1d283d", stroke: "#ef4444" }, g);
+  el("text", { x: X + 79, y: Y + 70, "text-anchor": "middle", fill: "#fca5a5", "font-size": 10.5, "font-weight": 700 }, g).textContent = "USB-C 5V IN";
+  pinCoords["opi.usbc_pwr"] = { x: X + 18, y: Y + 66, info: "Orange Pi USB-C 5V IN" };
+
+  el("rect", { x: X + 170, y: Y + 54, width: 122, height: 24, rx: 5, fill: "#1d283d", stroke: "#3b82f6" }, g);
+  el("text", { x: X + 231, y: Y + 70, "text-anchor": "middle", fill: "#93c5fd", "font-size": 10.5, "font-weight": 700 }, g).textContent = "USB Host / OTG";
+  pinCoords["opi.usbc_data"] = { x: X + 170, y: Y + 66, info: "Orange Pi USB Host/OTG (Camera)" };
+
+  el("rect", { x: X + 70, y: Y + 888, width: 170, height: 26, rx: 6, fill: "#1d223d", stroke: "#818cf8" }, g);
+  el("text", { x: X + 155, y: Y + 905, "text-anchor": "middle", fill: "#c7d2fe", "font-size": 10.5, "font-weight": 700 }, g).textContent = "Onboard Wi-Fi / BT";
+  pinCoords["opi.wifi"] = { x: X + 70, y: Y + 901, info: "Orange Pi Onboard Wi-Fi" };
+
+  const startY = Y + 104, rowH = 38.5;
+  const colL = X + 110, colR = X + 200;
+  for (let r = 0; r < 20; r++) {
+    const o = OPI_PINS[r * 2], e = OPI_PINS[r * 2 + 1], cy = startY + r * rowH;
+    const cL = COLORS[o.type] || "#475569";
+    el("circle", { cx: colL, cy, r: 8, fill: o.type === "FREE" ? "#1b2436" : cL, stroke: "#0a101d", "stroke-width": 1.4, class: "pin-dot" }, g);
+    el("text", { x: colL, y: cy + 3.5, "text-anchor": "middle", fill: o.type === "FREE" ? "#64748b" : "#050a12", "font-size": 9, "font-weight": 700 }, g).textContent = o.p;
+    el("text", { x: colL - 12, y: cy + 3.5, "text-anchor": "end", fill: o.type === "FREE" ? "#475569" : "#e2e8f0", "font-size": 10, "font-family": "monospace" }, g).textContent = o.name;
+    pinCoords[`opi.pin${o.p}`] = { x: colL - 8, y: cy, info: `Pi Pin ${o.p} (${o.name}): ${o.assign}` };
+
+    const cR = COLORS[e.type] || "#475569";
+    el("circle", { cx: colR, cy, r: 8, fill: e.type === "FREE" ? "#1b2436" : cR, stroke: "#0a101d", "stroke-width": 1.4, class: "pin-dot" }, g);
+    el("text", { x: colR, y: cy + 3.5, "text-anchor": "middle", fill: e.type === "FREE" ? "#64748b" : "#050a12", "font-size": 9, "font-weight": 700 }, g).textContent = e.p;
+    el("text", { x: colR + 12, y: cy + 3.5, "text-anchor": "start", fill: e.type === "FREE" ? "#475569" : "#e2e8f0", "font-size": 10, "font-family": "monospace" }, g).textContent = e.name;
+    pinCoords[`opi.pin${e.p}`] = { x: colR + 8, y: cy, info: `Pi Pin ${e.p} (${e.name}): ${e.assign}` };
+  }
+}
+
+function buildEsp32() {
+  const X = 915, Y = 85, W = 280, H = 820;
+  const g = el("g", { class: "comp-box", "data-id": "esp" });
+  el("rect", { x: X, y: Y, width: W, height: H, rx: 14, fill: "#101e26", stroke: "#14b8a6", "stroke-width": 2.2 }, g);
+  el("text", { x: X + W/2, y: Y + 26, "text-anchor": "middle", fill: "#2dd4bf", "font-size": 14.5, "font-weight": 700 }, g).textContent = "ESP32-D (Spinal Cord)";
+  el("text", { x: X + W/2, y: Y + 43, "text-anchor": "middle", fill: "#8ea0b8", "font-size": 10.5 }, g).textContent = "100 Hz ToF/PWM Safety · ST7789 · Batt ADC";
+
+  const leftList = [
+    { id:"vin",    label:"VIN (5V)",       type:"5V" },
+    { id:"gnd",    label:"GND",            type:"GND" },
+    { id:"gpio16", label:"GPIO16 (RX2)",   type:"UART" },
+    { id:"gpio17", label:"GPIO17 (TX2)",   type:"UART" },
+    { id:"gpio34", label:"GPIO34 (ADC)",   type:"ADC" }
+  ];
+  const rightList = [
+    { id:"v33",    label:"3V3 OUT",        type:"3.3V" },
+    { id:"gpio21", label:"GPIO21 (SDA)",   type:"I2C" },
+    { id:"gpio22", label:"GPIO22 (SCL)",   type:"I2C" },
+    { id:"gpio25", label:"GPIO25 (F-XSH)", type:"I2C" },
+    { id:"gpio26", label:"GPIO26 (C-XSH)", type:"I2C" },
+    { id:"gpio18", label:"GPIO18 (SCK)",   type:"SPI" },
+    { id:"gpio23", label:"GPIO23 (MOSI)",  type:"SPI" },
+    { id:"gpio5",  label:"GPIO5 (CS)",     type:"SPI" },
+    { id:"gpio2",  label:"GPIO2 (DC)",     type:"SPI" },
+    { id:"gpio4",  label:"GPIO4 (RST)",    type:"SPI" },
+    { id:"gpio15", label:"GPIO15 (BLK)",   type:"SPI" },
+    { id:"gpio32", label:"GPIO32 (IN1)",   type:"PWM" },
+    { id:"gpio33", label:"GPIO33 (IN2)",   type:"PWM" },
+    { id:"gpio27", label:"GPIO27 (SLP)",   type:"PWM" },
+    { id:"gpio13", label:"GPIO13 (STR)",   type:"PWM" },
+    { id:"gpio14", label:"GPIO14 (DOOR)",  type:"PWM" }
+  ];
+
+  leftList.forEach((p, i) => {
+    const cy = Y + 145 + i * 95;
+    const col = COLORS[p.type] || "#94a3b8";
+    el("circle", { cx: X, cy, r: 5.5, fill: col, stroke: "#070b12", "stroke-width": 1.4, class: "pin-dot" }, g);
+    el("text", { x: X + 11, y: cy + 3.5, fill: "#e2e8f0", "font-size": 10.5, "font-family": "monospace" }, g).textContent = p.label;
+    pinCoords[`esp.${p.id}`] = { x: X, y: cy, info: `ESP32-D ${p.label}` };
+  });
+
+  rightList.forEach((p, i) => {
+    const cy = Y + 85 + i * 44;
+    const col = COLORS[p.type] || "#94a3b8";
+    el("circle", { cx: X + W, cy, r: 5.5, fill: col, stroke: "#070b12", "stroke-width": 1.4, class: "pin-dot" }, g);
+    el("text", { x: X + W - 11, y: cy + 3.5, "text-anchor": "end", fill: "#e2e8f0", "font-size": 10.5, "font-family": "monospace" }, g).textContent = p.label;
+    pinCoords[`esp.${p.id}`] = { x: X + W, y: cy, info: `ESP32-D ${p.label}` };
+  });
+
+  g.addEventListener("click", () => selectModule("esp"));
+}
+
+function buildModules() {
+  const layer = el("g", { id: "modulesLayer" });
+  MODULES.forEach(m => {
+    const g = el("g", { class: "comp-box", "data-id": m.id, "data-cat": m.cat }, layer);
+    el("rect", { x: m.x, y: m.y, width: m.w, height: m.h, rx: 10, fill: "#131c2c", stroke: m.color, "stroke-width": 1.8 }, g);
+    el("text", { x: m.x + 10, y: m.y + 18, fill: m.color, "font-size": 11.8, "font-weight": 700 }, g).textContent = m.title;
+    el("text", { x: m.x + 10, y: m.y + 32, fill: "#8ea0b8", "font-size": 9.5 }, g).textContent = m.sub;
+
+    const drawSide = (arr, side) => {
+      const top = m.y + 47;
+      const step = Math.max(15, (m.h - 52) / Math.max(1, arr.length));
+      arr.forEach((p, idx) => {
+        const cy = top + idx * step;
+        const cx = side === "left" ? m.x : m.x + m.w;
+        el("circle", { cx, cy, r: 4.5, fill: m.color, stroke: "#070b12", "stroke-width": 1.2 }, g);
+        el("text", {
+          x: side === "left" ? cx + 9 : cx - 9, y: cy + 3.5,
+          "text-anchor": side === "left" ? "start" : "end",
+          fill: "#dbeafe", "font-size": 9.8, "font-family": "monospace"
+        }, g).textContent = p.label;
+        pinCoords[`${m.id}.${p.id}`] = { x: cx, y: cy, info: `${m.title} -> ${p.label}` };
+      });
+    };
+    drawSide(m.pins.filter(p => p.side === "left"), "left");
+    drawSide(m.pins.filter(p => p.side === "right"), "right");
+    g.addEventListener("click", () => selectModule(m.id));
+  });
+}
+
+const wireEls = [];
+function buildWires() {
+  const layer = el("g", { id: "wiresLayer" });
+  CONNECTIONS.forEach((c, idx) => {
+    const a = pinCoords[c.from], b = pinCoords[c.to];
+    if (!a || !b) return;
+    const dx = Math.abs(b.x - a.x);
+    const offset = Math.max(32, dx * 0.40) + ((idx % 5) - 2) * 5;
+    const c1x = a.x < b.x ? a.x + offset : a.x - offset;
+    const c2x = b.x > a.x ? b.x - offset : b.x + offset;
+    const d = `M ${a.x} ${a.y} C ${c1x} ${a.y}, ${c2x} ${b.y}, ${b.x} ${b.y}`;
+    const attrs = {
+      d, class: "wire", stroke: COLORS[c.type] || "#94a3b8",
+      "data-cat": c.cat, "data-from": c.from.split(".")[0], "data-to": c.to.split(".")[0], "data-idx": idx
+    };
+    if (c.type === "WIFI") attrs["stroke-dasharray"] = "6 4";
+    const p = el("path", attrs, layer);
+    const msg = `${c.fromTxt}  →  ${c.toTxt}  (${c.type}) — ${c.note}`;
+    p.addEventListener("mouseenter", () => showInfo(msg));
+    p.addEventListener("click", () => showInfo(msg));
+    wireEls.push(p);
+  });
+}
+
+function buildTables() {
+  const tbody = document.querySelector("#connTable tbody");
+  const saved = JSON.parse(localStorage.getItem("opi_esp32_wire_checks") || "{}");
+  CONNECTIONS.forEach((c, i) => {
+    const tr = document.createElement("tr");
+    tr.dataset.cat = c.cat;
+    tr.dataset.from = c.from.split(".")[0];
+    tr.dataset.to = c.to.split(".")[0];
+    const col = COLORS[c.type] || "#94a3b8";
+    tr.innerHTML = `
+      <td><input type="checkbox" data-i="${i}" ${saved[i] ? "checked" : ""} /></td>
+      <td><span class="badge" style="background:${col}">${c.type}</span></td>
+      <td>${c.fromTxt}</td>
+      <td><b>${c.toTxt}</b></td>
+      <td style="color:#94a3b8">${c.note}</td>`;
+    tr.querySelector("input").addEventListener("change", e => {
+      saved[i] = e.target.checked;
+      localStorage.setItem("opi_esp32_wire_checks", JSON.stringify(saved));
+      updateProgress();
+    });
+    tbody.appendChild(tr);
+  });
+
+  const opiBody = document.querySelector("#opiHeaderTable tbody");
+  for (let r = 0; r < 20; r++) {
+    const o = OPI_PINS[r * 2], e = OPI_PINS[r * 2 + 1];
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td style="color:${o.type==='FREE'?'#64748b':'#e2e8f0'}">${o.name}: ${o.assign}</td>
+      <td class="pin-num" style="background:${o.type==='FREE'?'#1b2436':COLORS[o.type]};color:${o.type==='FREE'?'#64748b':'#050a12'}">${o.p}</td>
+      <td class="pin-num" style="background:${e.type==='FREE'?'#1b2436':COLORS[e.type]};color:${e.type==='FREE'?'#64748b':'#050a12'}">${e.p}</td>
+      <td style="color:${e.type==='FREE'?'#64748b':'#e2e8f0'}">${e.name}: ${e.assign}</td>`;
+    opiBody.appendChild(tr);
+  }
+
+  const espBody = document.querySelector("#espHeaderTable tbody");
+  ESP_PINS_TABLE.forEach(p => {
+    const tr = document.createElement("tr");
+    const col = COLORS[p.bus] || "#94a3b8";
+    tr.innerHTML = `<td><b>${p.gpio}</b></td><td><span class="badge" style="background:${col}">${p.bus}</span></td><td style="color:#cbd5e1">${p.to}</td>`;
+    espBody.appendChild(tr);
+  });
+  updateProgress();
+}
+
+function updateProgress() {
+  const boxes = [...document.querySelectorAll("#connTable input[type=checkbox]")];
+  const done = boxes.filter(b => b.checked).length;
+  document.getElementById("progressText").textContent = `Checklist: ${done} / ${boxes.length} wired`;
+}
+
+function clearChecklist() {
+  localStorage.removeItem("opi_esp32_wire_checks");
+  document.querySelectorAll("#connTable input[type=checkbox]").forEach(b => b.checked = false);
+  updateProgress();
+}
+
+function filterTableText() {
+  const q = document.getElementById("tableSearch").value.trim().toLowerCase();
+  document.querySelectorAll("#connTable tbody tr").forEach(tr => {
+    tr.classList.toggle("hidden", q && !tr.textContent.toLowerCase().includes(q));
+  });
+}
+
+function showInfo(text) {
+  document.getElementById("inspector").firstElementChild.innerHTML = `<b>Connection:</b> ${text}`;
+}
+
+function applyCategory(cat) {
+  document.querySelectorAll("#filterBar .pill").forEach(b => b.classList.toggle("active", b.dataset.cat === cat));
+  wireEls.forEach(w => {
+    const match = cat === "all" || w.dataset.cat === cat;
+    w.classList.toggle("dim", !match);
+    w.classList.toggle("hi", match && cat !== "all");
+  });
+  document.querySelectorAll(".comp-box[data-cat]").forEach(m => {
+    m.classList.toggle("dim", cat !== "all" && m.dataset.cat !== cat);
+  });
+  document.querySelectorAll("#connTable tbody tr").forEach(tr => {
+    tr.classList.toggle("dim", cat !== "all" && tr.dataset.cat !== cat);
+  });
+}
+
+function selectModule(modId) {
+  document.querySelectorAll("#filterBar .pill").forEach(b => b.classList.remove("active"));
+  const connected = new Set([modId, "opi", "esp"]);
+  wireEls.forEach(w => {
+    const match = w.dataset.from === modId || w.dataset.to === modId;
+    if (match) { connected.add(w.dataset.from); connected.add(w.dataset.to); }
+    w.classList.toggle("dim", !match);
+    w.classList.toggle("hi", match);
+  });
+  document.querySelectorAll(".comp-box[data-id]").forEach(m => {
+    m.classList.toggle("dim", !connected.has(m.dataset.id));
+  });
+  document.querySelectorAll("#connTable tbody tr").forEach(tr => {
+    const match = tr.dataset.from === modId || tr.dataset.to === modId;
+    tr.classList.toggle("dim", !match);
+  });
+  const mod = MODULES.find(m => m.id === modId);
+  if (mod) showInfo(`Showing all wires for <b>${mod.title}</b> (${mod.sub})`);
+  else if (modId === "esp") showInfo(`Showing all wires for <b>ESP32-D Real-Time Co-Processor</b>`);
+}
+
+function resetFilter() { applyCategory("all"); }
+
+document.querySelectorAll("#filterBar .pill").forEach(btn => {
+  btn.addEventListener("click", () => applyCategory(btn.dataset.cat));
+});
+
+buildOrangePi();
+buildEsp32();
+buildModules();
+buildWires();
+buildTables();
+</script>
+</body>
+</html>

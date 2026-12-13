@@ -1,0 +1,28 @@
+{
+  "devices": [
+    {
+      "name": "living room light",
+      "aliases": ["main light", "hall light"],
+      "type": "http",
+      "method": "GET",
+      "on_url": "http://192.168.137.50/cm?cmnd=Power%20On",
+      "off_url": "http://192.168.137.50/cm?cmnd=Power%20Off"
+    },
+    {
+      "name": "bedroom light",
+      "aliases": ["room light"],
+      "type": "http",
+      "method": "GET",
+      "on_url": "http://192.168.137.51/cm?cmnd=Power%20On",
+      "off_url": "http://192.168.137.51/cm?cmnd=Power%20Off"
+    },
+    {
+      "name": "fan",
+      "aliases": ["ceiling fan", "room fan"],
+      "type": "http",
+      "method": "GET",
+      "on_url": "http://192.168.137.52/cm?cmnd=Power%20On",
+      "off_url": "http://192.168.137.52/cm?cmnd=Power%20Off"
+    }
+  ]
+}

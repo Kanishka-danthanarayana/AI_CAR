@@ -1,0 +1,1145 @@
+"""Main AI autonomous toy car controller and Mission Control host."""
+
+from __future__ import annotations
+
+import os
+os.environ.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
+os.environ.setdefault('KMP_BLOCKTIME', '0')
+
+import argparse
+import json
+import os
+import queue
+import select
+import signal
+import sys
+import termios
+import threading
+import time
+import tty
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import cv2
+import numpy as np
+
+from car.ai.assistant import AssistantRouter
+from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply
+from car.audio.music import MusicPlayer
+from car.audio.relay import AudioRelay
+from car.audio.stt import VoskListener
+from car.audio.voice import VoiceIO
+from car.config import CarSettings, detect_i2c_bus, detect_spidev
+from car.display.face import FaceRenderer, ST7789Display
+from car.hal.motor import DriveMotor
+from car.hal.esp32_bridge import Esp32Bridge
+from car.hal.servo import LinearServo
+from car.health import HealthMonitor
+from car.nav.gps_nav import GpsNavigator
+from car.safety import SafetySupervisor
+from car.sensors.gps import GpsFix, NmeaGpsReader, QMC5883LCompass
+from car.sensors.vl53l0x import DualVL53L0X, ToFReading
+from car.smarthome.devices import SmartHomeController
+from car.power import PowerManager
+from car.thermal import ThermalGuard
+from car.vision.camera import CameraStream, VisionEstimate, analyze_free_path
+from car.vision.detector import VisionAIWorker, YoloDetector, compute_follow_control, draw_detections
+from car.vision.stream import CameraStreamServer
+
+
+def _chat_text(resp: AIResponse) -> str:
+    return resp.reply if resp.action == "none" else f"{resp.reply} [{resp.action.replace('_', ' ')}]"
+
+
+class AutonomousCar:
+    """Coordinates sensors, actuators, ST7789 face, voice, YOLO vision, and LLM brain."""
+
+    def __init__(
+        self,
+        settings: Optional[CarSettings] = None,
+        enable_stream: bool = True,
+        stream_port: int = 8080,
+    ) -> None:
+        self.settings = settings or CarSettings()
+        self.safety = SafetySupervisor(self.settings)
+        self.health = HealthMonitor()
+        self.thermal = ThermalGuard(self.settings.thermal_hot_c, self.settings.thermal_resume_c)
+        self.power = PowerManager(self.settings.idle_sleep_delay_s, self.settings.power_profile)  # type: ignore[arg-type]
+        self.esp32: Optional[Esp32Bridge] = None
+        self.motor: Optional[DriveMotor] = None
+        self.steering: Optional[LinearServo] = None
+        self.door: Optional[LinearServo] = None
+        self.tof: Optional[DualVL53L0X] = None
+        self.display: Optional[ST7789Display] = None
+        self.face: Optional[FaceRenderer] = None
+        self.camera: Optional[CameraStream] = None
+        self.vision_worker: Optional[VisionAIWorker] = None
+        self.gps: Optional[NmeaGpsReader] = None
+        self.compass: Optional[QMC5883LCompass] = None
+        self.gps_nav = GpsNavigator(
+            arrival_radius_m=self.settings.gps_arrival_m,
+        )
+        self.stt: Optional[VoskListener] = None
+        self.llm: Optional[LocalLLMBrain] = None
+        self.stream_server: Optional[CameraStreamServer] = None
+        self._enable_stream = enable_stream
+        self._stream_port = stream_port
+
+        self._state_lock = threading.Lock()
+        self._mode = "idle"
+        self._jog_throttle = 0.0
+        self._jog_steer = 0.0
+        self._jog_deadline = 0.0
+        self._jog_bypass_safety = False
+        self._manual_mood: Optional[str] = None
+        self._door_open = False
+        self._target_lat: Optional[float] = None
+        self._target_lon: Optional[float] = None
+        self._chat_log: deque[dict[str, str]] = deque(maxlen=16)
+        self._conv_log_path = self.settings.models_dir.parent / "logs" / "conversations.jsonl"
+        self._conv_log_lock = threading.Lock()
+        self._hw_flags_cache: dict[str, bool] = {}
+        self._last_hw_flags_t = 0.0
+        self._vis_frame: Optional[np.ndarray] = None
+        self._vis_estimate: Optional[VisionEstimate] = None
+        self._ai_queue: queue.Queue[tuple[str, str, float]] = queue.Queue(maxsize=3)
+        self._ai_busy = False
+        self._ai_thread: Optional[threading.Thread] = None
+        self._llm_thread: Optional[threading.Thread] = None
+        self._telemetry: dict[str, Any] = {
+            "mode": "idle",
+            "front_mm": None,
+            "cliff_mm": None,
+            "throttle": 0.0,
+            "steer": 0.0,
+            "door_open": False,
+            "reason": "IDLE",
+            "mood": "happy",
+            "health": {},
+            "hardware": {},
+            "detections": [],
+            "yolo_ms": None,
+            "chat_log": [],
+            "gps": {},
+            "battery": {"voltage_v": None, "percent": None},
+            "power": {"profile": self.settings.power_profile, "eco": False},
+            "esp32": {"connected": False, "port": None, "safety": None},
+        }
+
+        self.voice = VoiceIO(
+            card_name=self.settings.alsa_card_name,
+            piper_bin=self.settings.piper_bin,
+            piper_model=self.settings.piper_model,
+            on_speaking=self._on_tts_speaking,
+            style=self.settings.voice_style,
+            outro=self.settings.kitt_outro,
+        )
+        self.audio_relay = AudioRelay()
+        self.voice.add_output_listener(self.audio_relay.publish)
+        self.music = MusicPlayer(card_name=self.settings.alsa_card_name, yt_dlp_bin=self.settings.yt_dlp_bin)
+        self.smarthome: Optional[SmartHomeController] = (
+            SmartHomeController(self.settings.smarthome_config_path) if self.settings.smarthome_enabled else None
+        )
+        self.lan_llm = self._init_lan_llm()
+        self.assistant = AssistantRouter(llm=None, music=self.music, smarthome=self.smarthome,
+                                         style=self.settings.voice_style, lan_llm=self.lan_llm)
+        self._llm_busy = False
+        self._yolo_paused = False
+        self._running = True
+
+    def _on_tts_speaking(self, speaking: bool) -> None:
+        if self.stt is not None:
+            self.stt.set_muted(speaking)
+
+    def _on_laptop_mic(self, pcm16: bytes) -> None:
+        if self.stt is not None:
+            self.stt.feed_remote(pcm16, lambda txt: self._submit_ai_prompt(txt, who="Laptop mic"))
+
+    def _init_lan_llm(self) -> Optional[LanLLMClient]:
+        url = self.settings.lan_llm_url or ""
+        model = self.settings.lan_llm_model
+        timeout_s = 2.5
+        cfg = self.settings.ai_config_path
+        if cfg.exists():
+            try:
+                data = json.loads(cfg.read_text(encoding="utf-8"))
+                url = str(data.get("lan_llm_url", url) or "").strip()
+                model = str(data.get("lan_llm_model", model) or model).strip()
+                timeout_s = float(data.get("lan_timeout_s", timeout_s))
+            except Exception:
+                pass
+        return LanLLMClient(url=url, model=model, style=self.settings.voice_style, timeout_s=timeout_s) if url else None
+
+    def _start_direct_hardware(self, pins: Any) -> None:
+        try:
+            self.motor = DriveMotor(
+                gpio_chip=pins.gpio_chip,
+                pwm_chip=pins.pwm_chip,
+                in1_pwm_ch=pins.motor_in1_pwm_ch,
+                in2_pwm_ch=pins.motor_in2_pwm_ch,
+                sleep_gpio=pins.motor_sleep_gpio,
+                pwm_freq_hz=self.settings.motor_pwm_freq_hz,
+                max_throttle=self.settings.max_throttle,
+            )
+        except Exception as exc:
+            print(f"[WARN] Motor unavailable: {exc}")
+
+        try:
+            self.steering = LinearServo(
+                pwm_chip=pins.pwm_chip,
+                pwm_ch=pins.steering_pwm_ch,
+                min_us=self.settings.steering_min_us,
+                max_us=self.settings.steering_max_us,
+                center_us=self.settings.steering_center_us,
+                freq_hz=self.settings.servo_freq_hz,
+            )
+            self.door = LinearServo(
+                pwm_chip=pins.pwm_chip,
+                pwm_ch=pins.door_pwm_ch,
+                min_us=self.settings.door_closed_us,
+                max_us=self.settings.door_open_us,
+                center_us=self.settings.door_closed_us,
+                freq_hz=self.settings.servo_freq_hz,
+            )
+        except Exception as exc:
+            print(f"[WARN] Servos unavailable: {exc}")
+
+        try:
+            i2c_bus = detect_i2c_bus()
+            self.tof = DualVL53L0X(
+                i2c_bus=i2c_bus,
+                gpio_chip=pins.gpio_chip,
+                front_xshut_gpio=pins.tof_front_xshut_gpio,
+                cliff_xshut_gpio=pins.tof_cliff_xshut_gpio,
+                front_addr=pins.tof_front_addr,
+                cliff_addr=pins.tof_cliff_addr,
+            )
+        except Exception as exc:
+            print(f"[WARN] VL53L0X ToF unavailable: {exc}")
+
+        try:
+            spi_bus, spi_cs = detect_spidev()
+            self.display = ST7789Display(
+                spi_bus=spi_bus,
+                spi_cs=spi_cs,
+                gpio_chip=pins.gpio_chip,
+                dc_gpio=pins.display_dc_gpio,
+                rst_gpio=pins.display_rst_gpio,
+                blk_gpio=pins.display_blk_gpio,
+                width=self.settings.display_width,
+                height=self.settings.display_height,
+                spi_hz=self.settings.display_spi_hz,
+            )
+            self.face = FaceRenderer(self.display)
+            self.face.start()
+        except Exception as exc:
+            print(f"[WARN] ST7789 display unavailable: {exc}")
+            self.face = FaceRenderer(None)
+
+    def start(self) -> None:
+        pins = self.settings.pins
+
+        if self.settings.esp32_enabled:
+            try:
+                bridge = Esp32Bridge(self.settings.esp32_port, self.settings.esp32_baud)
+                if bridge.connect():
+                    self.esp32 = bridge
+                    print(f"ESP32-D co-processor active on {bridge.port} (100 Hz safety, ST7789, battery ADC).")
+            except Exception as exc:
+                print(f"[WARN] ESP32-D probe failed: {exc}")
+
+        if self.esp32 is None:
+            self._start_direct_hardware(pins)
+        else:
+            self.face = FaceRenderer(None)
+
+        try:
+            cam = CameraStream(
+                index=self.settings.camera_index,
+                width=self.settings.camera_width,
+                height=self.settings.camera_height,
+                fps=self.settings.camera_fps,
+                rotation_deg=self.settings.camera_rotation_deg,
+                flip_h=self.settings.camera_flip_h,
+                config_path=self.settings.camera_config_path,
+            )
+            if not cam.start():
+                print("[WARN] USB camera not detected, will keep retrying")
+            self.camera = cam
+        except Exception as exc:
+            print(f"[WARN] Camera unavailable: {exc}")
+
+        # Start YOLO11n vision worker if model exists
+        try:
+            detector = YoloDetector(self.settings.yolo_model_path, conf_threshold=self.settings.yolo_conf)
+            if detector.available and self.camera is not None:
+                self.vision_worker = VisionAIWorker(detector, self.camera.get_frame, max_fps=10.0)
+                self.vision_worker.start()
+                print("YOLO11n vision AI active.")
+        except Exception as exc:
+            print(f"[WARN] YOLO unavailable: {exc}")
+
+        # Start Vosk offline voice listener if mic & model exist
+        try:
+            stt = VoskListener(
+                self.settings.vosk_model_dir,
+                on_transcript=lambda txt: self._submit_ai_prompt(txt, who="Mic"),
+                card_name=self.settings.alsa_card_name,
+                whisper_model_dir=self.settings.whisper_model_dir,
+            )
+            if stt.start():
+                self.stt = stt
+                mics = "car mic + laptop mic" if stt.local_mic else "laptop mic only (car mic not found)"
+                engine = f"Whisper {self.settings.whisper_model}" if stt.whisper_active else "Vosk"
+                print(f"Offline speech recognition active: {engine} ({mics}).")
+        except Exception as exc:
+            print(f"[WARN] Vosk STT unavailable: {exc}")
+
+        # Start outdoor NMEA GPS + optional I2C compass if present
+        try:
+            gps = NmeaGpsReader(self.settings.gps_port, self.settings.gps_baudrate)
+            if gps.start():
+                self.gps = gps
+                print(f"GPS receiver active on {gps.port}")
+        except Exception as exc:
+            print(f"[WARN] GPS unavailable: {exc}")
+
+        try:
+            comp = QMC5883LCompass(detect_i2c_bus(), self.settings.compass_declination_deg)
+            if comp.available:
+                self.compass = comp
+                print("QMC5883L I2C compass active.")
+        except Exception as exc:
+            print(f"[WARN] Compass unavailable: {exc}")
+
+        # Load the local LLM in background so web dashboard comes up immediately
+        self._llm_thread = threading.Thread(target=self._load_llm, name="llm-loader", daemon=True)
+        self._llm_thread.start()
+        self._ai_thread = threading.Thread(target=self._ai_worker, name="ai-worker", daemon=True)
+        self._ai_thread.start()
+
+        self.health.start()
+
+        if self._enable_stream:
+            self.stream_server = CameraStreamServer(
+                camera=self.camera,
+                port=self._stream_port,
+                status_provider=self._get_status,
+                frame_annotator=self._annotate_frame,
+                command_handler=self._handle_api_command,
+                audio_relay=self.audio_relay,
+                mic_sink=self._on_laptop_mic,
+            )
+            self.stream_server.start()
+            print(f"PC Control App ready: http://192.168.137.17:{self._stream_port}/")
+
+    def _load_llm(self) -> None:
+        self._pin_big_cores()
+        try:
+            brain = LocalLLMBrain(self.settings.llm_model_path, style=self.settings.voice_style)
+            if brain.available:
+                self.assistant.llm = brain
+                self.llm = brain
+                print(f"Offline AI brain loaded ({self.settings.llm_model_path.name}).")
+                ready = "All systems online. I'm ready." if self.settings.voice_style == "kitt" else "I'm ready to talk!"
+                with self._state_lock:
+                    self._chat_log.append({"role": "assistant", "who": "Car", "text": ready})
+                if self.voice.available:
+                    self.voice.speak(ready)
+        except Exception as exc:
+            print(f"[WARN] Local LLM failed to load: {exc}")
+
+    def _soc_temp_c(self) -> Optional[float]:
+        """Hottest SoC zone (CPU or NPU die) from the background health monitor."""
+        h = self.health.latest()
+        temps = [t for t in (h.get("cpu_max_temp_c"), h.get("npu_temp_c")) if t is not None]
+        return max(temps) if temps else None
+
+    def _hardware_flags(self) -> dict[str, bool]:
+        now = time.monotonic()
+        if now - self._last_hw_flags_t < 1.0 and self._hw_flags_cache:
+            return self._hw_flags_cache
+        self._last_hw_flags_t = now
+        esp = self.esp32.latest() if self.esp32 is not None else None
+        esp_ok = self.esp32 is not None and self.esp32.connected
+        self._hw_flags_cache = {
+            "ESP32-D": esp_ok,
+            "Camera": self.camera is not None and self.camera.connected,
+            "Front ToF": (esp.front_present if esp_ok and esp is not None else (self.tof is not None and self.tof.front_present)),
+            "Cliff ToF": (esp.cliff_present if esp_ok and esp is not None else (self.tof is not None and self.tof.cliff_present)),
+            "Motor": esp_ok or (self.motor is not None),
+            "Steering": esp_ok or (self.steering is not None),
+            "Door": esp_ok or (self.door is not None),
+            "ST7789": esp_ok or (self.display is not None),
+            "Audio": self.voice.available,
+            "YOLO11n": self.vision_worker is not None,
+            "Qwen2.5": self.llm is not None and self.llm.available,
+            "Vosk STT": self.stt is not None,
+            "Whisper STT": self.stt is not None and self.stt.whisper_active,
+            "Piper TTS": self.voice.piper_available,
+            "GPS": self.gps is not None,
+            "Compass": self.compass is not None,
+        }
+        return self._hw_flags_cache
+
+    def _watchdog_stop(self) -> None:
+        """Called from the safety watchdog thread when the control loop stalls."""
+        if self.motor is not None and abs(self.motor.speed) > 0.0:
+            print("[SAFETY] Control loop stalled - braking motor")
+            self.motor.brake()
+
+    def _free_path(self, frame: np.ndarray) -> VisionEstimate:
+        # The camera returns the same array object until a new frame arrives, so reuse the result
+        if frame is not self._vis_frame or self._vis_estimate is None:
+            self._vis_frame = frame
+            self._vis_estimate = analyze_free_path(frame)
+        return self._vis_estimate
+
+    def _get_status(self) -> dict[str, Any]:
+        with self._state_lock:
+            return dict(self._telemetry)
+
+    def _perception_summary(self) -> str:
+        t = self._get_status()
+        dets = t.get("detections", [])
+        labels = list(dict.fromkeys(d["label"] for d in dets[:4]))
+        seen = ", ".join(labels) if labels else "nothing"
+        front = t.get("front_mm")
+        ahead = f"{front / 10:.0f}cm" if front else "unknown"
+        batt = t.get("battery") or {}
+        batt_str = f", batt {batt['percent']}% ({batt['voltage_v']:.1f}V)" if batt.get("percent") is not None else ""
+        th = t.get("thermal") or {}
+        temp_str = f", SoC {th['temp_c']:.0f}C" if th.get("temp_c") is not None else ""
+        esp = t.get("esp32") or {}
+        esp_str = f"on {esp.get('port')}" if esp.get("connected") else "not plugged yet"
+        return (
+            f"sees {seen}; front {ahead}; door {'open' if t['door_open'] else 'closed'}; "
+            f"mode {t['mode']}{batt_str}{temp_str}; ESP32-D {esp_str}"
+        )
+
+    _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
+    _PROMPT_MAX_AGE_S = 15.0
+
+    def _submit_ai_prompt(self, text: str, who: str = "User") -> None:
+        clean = text.strip()
+        if not clean:
+            return
+        self.power.note_activity()
+        if who in self._VOICE_SOURCES:
+            fast = fast_reply(clean, self.settings.voice_style)
+            if fast is not None and (self._ai_busy or self.llm is None):
+                # Safety/drive commands must work even while the car is starting up or busy talking
+                with self._state_lock:
+                    self._chat_log.append({"role": "user", "who": who, "text": clean})
+                    self._chat_log.append({"role": "assistant", "who": "Car (fast)", "text": _chat_text(fast)})
+                self._log_conversation(who, clean, "fast", fast.reply, fast.action)
+                self._apply_ai_action(fast.action, fast.mood)
+                if not self._ai_busy and self.voice.available:
+                    threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
+                return
+            # Speech heard while starting up or while busy is not queued: it would be answered late, out of context
+            if self.llm is None or self._ai_busy or not self._ai_queue.empty():
+                why = "still starting up" if self.llm is None else "busy answering, say it again after"
+                with self._state_lock:
+                    self._chat_log.append({"role": "user", "who": who, "text": f"{clean}  (ignored: {why})"})
+                return
+        with self._state_lock:
+            self._chat_log.append({"role": "user", "who": who, "text": clean})
+        while True:
+            try:
+                self._ai_queue.put_nowait((clean, who, time.monotonic()))
+                break
+            except queue.Full:
+                # LLM is backlogged: drop the oldest pending prompt rather than piling up threads
+                try:
+                    self._ai_queue.get_nowait()
+                except queue.Empty:
+                    pass
+
+    @staticmethod
+    def _pin_big_cores() -> None:
+        try:
+            avail = os.sched_getaffinity(0)
+            big = {c for c in (6, 7) if c in avail}
+            if big:
+                os.sched_setaffinity(0, big)
+        except OSError:
+            pass
+
+    def _ai_worker(self) -> None:
+        self._pin_big_cores()
+        while self._running:
+            try:
+                text, who, queued_t = self._ai_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if time.monotonic() - queued_t > self._PROMPT_MAX_AGE_S:
+                continue
+            self._ai_busy = True
+            try:
+                self._answer_prompt(text, who)
+            finally:
+                self._ai_busy = False
+
+    def _log_conversation(self, who: str, user_text: str, source: str, reply: str, action: str = "none") -> None:
+        rec = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "who": who,
+            "user": user_text,
+            "source": source,
+            "reply": reply,
+            "action": action,
+        }
+        with self._conv_log_lock:
+            try:
+                self._conv_log_path.parent.mkdir(parents=True, exist_ok=True)
+                with self._conv_log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            except OSError as exc:
+                print(f'[WARN] Conversation log failed: {exc}')
+
+    def _answer_prompt(self, text: str, who: str = "User") -> None:
+        try:
+            resp = self.assistant.handle(text, self._perception_summary())
+        except Exception as exc:
+            print(f"[WARN] Assistant failed: {exc}")
+            with self._state_lock:
+                self._chat_log.append({"role": "assistant", "who": "Car (error)", "text": f"Sorry, that failed: {exc}"})
+            return
+        tag = f"Car ({resp.source})"
+        if resp.stream is not None:
+            self._speak_streaming_reply(resp, tag, who, text)
+            return
+        self._apply_ai_action(resp.action, resp.mood)
+        self._log_conversation(who, text, resp.source, resp.reply, resp.action)
+        with self._state_lock:
+            self._chat_log.append({"role": "assistant", "who": tag, "text": _chat_text(resp)})
+        if self.voice.available:
+            self.voice.speak(resp.reply)
+
+    def _speak_streaming_reply(self, resp: AIResponse, tag: str, who: str = "User", user_text: str = "") -> None:
+        """Show and speak each sentence as the LLM produces it, then run the requested action."""
+        assert resp.stream is not None
+        entry = {"role": "assistant", "who": tag, "text": "..."}
+        with self._state_lock:
+            self._chat_log.append(entry)
+        def show_partial(text: str) -> None:
+            if text:
+                with self._state_lock:
+                    entry["text"] = text
+
+        resp.stream.on_partial = show_partial
+
+        def sentences():
+            yield from resp.stream
+
+        self._llm_busy = True
+        try:
+            if self.voice.available:
+                self.voice.speak_stream(sentences())
+            else:
+                for _ in sentences():
+                    pass
+        except Exception as exc:
+            print(f"[WARN] Streaming reply failed: {exc}")
+        finally:
+            self._llm_busy = False
+        resp.reply = resp.stream.text or "Sorry, I don't have an answer for that."
+        resp.action = resp.stream.action
+        self._log_conversation(who, user_text, resp.source, resp.reply, resp.action)
+        with self._state_lock:
+            entry["text"] = _chat_text(resp)
+        self._apply_ai_action(resp.action, resp.mood)
+
+    def _apply_ai_action(self, action: str, mood: Optional[str]) -> None:
+        if action in ("idle", "manual", "autonomous", "follow", "gps_follow"):
+            self._handle_api_command("mode", {"mode": action})
+        elif action == "open_door":
+            self._handle_api_command("door", {"action": "open"})
+        elif action == "close_door":
+            self._handle_api_command("door", {"action": "close"})
+        elif action == "turn_left":
+            self._handle_api_command("jog", {"throttle": 0.35, "steer": -0.9, "hold_ms": 600})
+        elif action == "turn_right":
+            self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.9, "hold_ms": 600})
+        elif action == "forward":
+            self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.0, "hold_ms": 1000})
+        elif action == "backward":
+            self._handle_api_command("jog", {"throttle": -0.3, "steer": 0.0, "hold_ms": 1000})
+        elif action == "beep":
+            self._handle_api_command("beep", {})
+        elif action == "eco_mode":
+            self._handle_api_command("power", {"profile": "eco"})
+        elif action == "perf_mode":
+            self._handle_api_command("power", {"profile": "performance"})
+        if mood:
+            self._handle_api_command("mood", {"mood": mood})
+
+    def _handle_api_command(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
+        if action == "mode":
+            mode = str(data.get("mode", "idle")).lower()
+            if mode not in ("idle", "manual", "autonomous", "follow", "gps_follow"):
+                return {"ok": False, "error": "invalid mode"}
+            with self._state_lock:
+                self._mode = mode
+                self._jog_throttle = 0.0
+                self._jog_deadline = 0.0
+                self._manual_mood = None
+            if mode == "idle" and self.motor is not None:
+                self.motor.coast()
+            return {"ok": True, "mode": mode}
+
+        if action == "estop":
+            self.power.note_activity()
+            with self._state_lock:
+                self._mode = "idle"
+                self._jog_throttle = 0.0
+                self._jog_steer = 0.0
+                self._jog_deadline = 0.0
+            if self.esp32 is not None:
+                self.esp32.estop()
+            if self.motor is not None:
+                self.motor.brake()
+            if self.steering is not None:
+                self.steering.set_normalized(0.0)
+            return {"ok": True, "mode": "idle"}
+
+        if action == "power":
+            try:
+                prof = self.power.set_profile(str(data.get("profile", "auto")))
+                return {"ok": True, "profile": prof}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
+        if action == "jog":
+            thr = max(-1.0, min(1.0, float(data.get("throttle", 0.0))))
+            steer = max(-1.0, min(1.0, float(data.get("steer", 0.0))))
+            hold_ms = max(50, min(1000, int(data.get("hold_ms", 350))))
+            bypass = bool(data.get("bypass_safety", False))
+            with self._state_lock:
+                self._mode = "manual"
+                self._jog_throttle = thr
+                self._jog_steer = steer
+                self._jog_deadline = time.monotonic() + (hold_ms / 1000.0)
+                self._jog_bypass_safety = bypass
+            return {"ok": True}
+
+        if action == "door":
+            act = str(data.get("action", "toggle")).lower()
+            with self._state_lock:
+                if act == "open":
+                    self._door_open = True
+                elif act == "close":
+                    self._door_open = False
+                else:
+                    self._door_open = not self._door_open
+                is_open = self._door_open
+            if self.door is not None:
+                self.door.set_fraction(1.0 if is_open else 0.0)
+            return {"ok": True, "door_open": is_open}
+
+        if action == "mood":
+            mood = str(data.get("mood", "happy"))
+            with self._state_lock:
+                self._manual_mood = mood
+            return {"ok": True, "mood": mood}
+
+        if action == "beep":
+            self.voice.beep_async(880.0, 0.14)
+            return {"ok": True}
+
+        if action == "speak":
+            text = str(data.get("text", "")).strip()
+            if text:
+                threading.Thread(target=self.voice.speak, args=(text,), daemon=True).start()
+            return {"ok": True}
+
+        if action == "chat":
+            text = str(data.get("text", "")).strip()
+            if text:
+                self._submit_ai_prompt(text, who="PC")
+            return {"ok": True}
+
+        if action == "target_gps":
+            try:
+                lat = float(data["lat"])
+                lon = float(data["lon"])
+            except (KeyError, TypeError, ValueError):
+                return {"ok": False, "error": "lat/lon required"}
+            with self._state_lock:
+                self._target_lat = lat
+                self._target_lon = lon
+            return {"ok": True, "target_lat": lat, "target_lon": lon}
+
+        if action == "music":
+            act = str(data.get("action", "stop")).lower()
+            if act == "play":
+                query = str(data.get("query", "lo-fi beats"))
+                threading.Thread(target=self.music.play, args=(query,), daemon=True).start()
+                return {"ok": True, "status": "starting"}
+            self.music.stop()
+            return {"ok": True, "status": "stopped"}
+
+        if action == "smarthome":
+            if self.smarthome is None:
+                return {"ok": False, "error": "smart home is disabled"}
+            name = str(data.get("name", ""))
+            on = bool(data.get("on", True))
+            ok, msg = self.smarthome.set_power(name, on)
+            return {"ok": ok, "message": msg}
+
+        if action == "tutor":
+            topic = str(data.get("topic", "")).strip()
+            if topic:
+                self._submit_ai_prompt(f"let's practice {topic}", who="PC")
+            else:
+                self._submit_ai_prompt("stop practice", who="PC")
+            return {"ok": True}
+
+        if action == "camera_transform":
+            if self.camera is None:
+                return {"ok": False, "error": "camera offline"}
+            if data.get("rotate_step"):
+                rot = (self.camera.rotation_deg + int(data["rotate_step"])) % 360
+            else:
+                rot = data.get("rotation_deg")
+            flip = not self.camera.flip_h if data.get("toggle_flip_h") else data.get("flip_h")
+            new_rot, new_flip = self.camera.set_transform(rotation_deg=rot, flip_h=flip)
+            return {"ok": True, "rotation_deg": new_rot, "flip_h": new_flip}
+
+        return {"ok": False, "error": f"unknown action: {action}"}
+
+    def _annotate_frame(self, frame: np.ndarray) -> np.ndarray:
+        frame = frame.copy()  # camera frames are shared and read-only
+        if self.vision_worker is not None:
+            dets, _ = self.vision_worker.latest()
+            frame = draw_detections(frame, dets)
+        t = self._get_status()
+        hud = (
+            f"{str(t['mode']).upper()} | F:{t['front_mm']}mm C:{t['cliff_mm']}mm | "
+            f"thr:{t['throttle']:.2f} str:{t['steer']:.2f} | {t['reason']}"
+        )
+        cv2.rectangle(frame, (0, 0), (frame.shape[1], 28), (16, 20, 28), -1)
+        cv2.putText(frame, hud, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (90, 220, 255), 1, cv2.LINE_AA)
+        return frame
+
+    def _read_tof(self) -> ToFReading:
+        if self.esp32 is not None and self.esp32.connected:
+            return self.esp32.read_tof()
+        if self.tof is not None:
+            return self.tof.read()
+        return ToFReading(front_mm=None, cliff_mm=None, timestamp=time.monotonic())
+
+    def run_control_loop(self, initial_mode: str = "idle") -> None:
+        with self._state_lock:
+            self._mode = initial_mode
+        print(f"Control loop running (initial mode: {initial_mode}). Ctrl+C to stop.")
+        if self.voice.available:
+            self.voice.play_tone(784, 0.10)
+            self.voice.play_tone(1046, 0.12)
+
+        period = 1.0 / self.settings.safety_poll_hz
+        recover_until = 0.0
+        recover_steer = 0.7
+        no_gps = GpsFix(False, None, None, 0.0, None, 0, 0.0)
+        self.safety.heartbeat()
+        self.safety.start_watchdog(self._watchdog_stop)
+
+        while self._running:
+            t0 = time.monotonic()
+            self.safety.heartbeat()
+            tof = self._read_tof()
+
+            hot = self._soc_temp_c()
+            if self.thermal.update(hot) and self.vision_worker is not None:
+                state = "HOT: pausing YOLO" if self.thermal.throttled else "cool: resuming YOLO"
+                print(f"[THERMAL] {state} (SoC {hot:.1f} C)")
+
+            in_eco = self.power.update(
+                self._mode,
+                ai_busy=(self._ai_busy or self._llm_busy),
+                has_motion=(t0 <= self._jog_deadline),
+            )
+            if self.camera is not None:
+                self.camera.set_low_power(in_eco)
+            if self.vision_worker is not None:
+                # Pause YOLO when hot, in eco idle sleep, or while LLM answers in stationary modes
+                cam_off = (self.camera is None) or (not self.camera.connected)
+                want_pause = (
+                    cam_off
+                    or self.thermal.throttled
+                    or in_eco
+                    or (self._llm_busy and self._mode in ("idle", "manual"))
+                )
+                if want_pause != self._yolo_paused:
+                    self.vision_worker.set_paused(want_pause)
+                    self._yolo_paused = want_pause
+
+            dets, yolo_ms = self.vision_worker.latest() if self.vision_worker is not None else ([], None)
+            gps_fix = self.gps.read() if self.gps is not None else no_gps
+
+            with self._state_lock:
+                mode = self._mode
+                jog_thr = self._jog_throttle
+                jog_str = self._jog_steer
+                jog_active = t0 <= self._jog_deadline
+                jog_bypass = self._jog_bypass_safety
+                manual_mood = self._manual_mood
+                door_open = self._door_open
+                target_lat = self._target_lat
+                target_lon = self._target_lon
+                chat_copy = list(self._chat_log)
+
+            compass_deg = self.compass.read_heading_deg() if self.compass is not None else None
+
+            gps_info: dict[str, Any] = {
+                "has_fix": gps_fix.has_fix,
+                "car_lat": gps_fix.lat,
+                "car_lon": gps_fix.lon,
+                "sats": gps_fix.satellites,
+                "target_lat": target_lat,
+                "target_lon": target_lon,
+                "distance_m": None,
+                "bearing_deg": None,
+                "heading_deg": compass_deg,
+            }
+
+            if mode == "manual":
+                req_thr = jog_thr if jog_active else 0.0
+                steer = jog_str if jog_active else 0.0
+                if jog_bypass:
+                    applied_thr = req_thr
+                    reason = "MANUAL_BYPASS" if jog_active else "MANUAL_IDLE"
+                    mood = manual_mood or "curious"
+                else:
+                    decision = self.safety.evaluate(req_thr, tof)
+                    applied_thr = decision.safe_throttle
+                    reason = decision.reason if jog_active or decision.reason != "OK" else "MANUAL_READY"
+                    mood = manual_mood or decision.mood
+                if self.steering is not None:
+                    self.steering.set_normalized(steer)
+                if self.motor is not None:
+                    self.motor.set_speed(applied_thr)
+
+            elif mode == "follow":
+                req_thr, steer, found = compute_follow_control(dets, self.settings.follow_target_class)
+                decision = self.safety.evaluate(req_thr, tof)
+                applied_thr = decision.safe_throttle
+                if self.steering is not None:
+                    self.steering.set_normalized(steer)
+                if self.motor is not None:
+                    self.motor.set_speed(applied_thr)
+                reason = f"FOLLOW:{'LOCKED' if found else 'SEARCH'} {decision.reason}"
+                mood = "curious" if found else "listening"
+
+            elif mode == "gps_follow":
+                # Check camera/YOLO for centered outdoor obstacles
+                vision_avoid: Optional[float] = None
+                large_center = [d for d in dets if d.area_ratio > 0.14 and abs(d.center_x_norm) < 0.35]
+                if large_center:
+                    vision_avoid = -0.85 if large_center[0].center_x_norm >= 0 else 0.85
+                elif self.camera is not None:
+                    frame = self.camera.get_frame()
+                    if frame is not None:
+                        vis = self._free_path(frame)
+                        if vis.clear_score < 0.45:
+                            vision_avoid = vis.steer_hint
+
+                nav = self.gps_nav.step(gps_fix, target_lat, target_lon, compass_deg, vision_avoid)
+                gps_info["distance_m"] = nav.distance_m
+                gps_info["bearing_deg"] = nav.target_bearing_deg
+                gps_info["heading_deg"] = nav.car_heading_deg
+
+                if t0 < recover_until:
+                    req_thr = -0.45
+                    steer = recover_steer
+                else:
+                    req_thr = nav.throttle
+                    steer = nav.steer
+
+                decision = self.safety.evaluate(req_thr, tof)
+                if (decision.cliff_detected or decision.obstacle_blocked) and t0 >= recover_until:
+                    if self.motor is not None:
+                        self.motor.brake()
+                    self.voice.beep_async(330 if decision.cliff_detected else 520, 0.12)
+                    recover_steer = vision_avoid if vision_avoid is not None else -0.8
+                    recover_until = t0 + 0.55
+                    applied_thr = 0.0
+                else:
+                    if self.steering is not None:
+                        self.steering.set_normalized(steer)
+                    if self.motor is not None:
+                        self.motor.set_speed(decision.safe_throttle)
+                    applied_thr = decision.safe_throttle
+                reason = f"{nav.status} {decision.reason}".strip()
+                mood = "happy" if nav.status == "GPS_ARRIVED" else ("curious" if vision_avoid is None else "alert")
+
+            elif mode == "autonomous":
+                vision_steer = 0.0
+                vision_clear = 1.0
+                if self.camera is not None:
+                    frame = self.camera.get_frame()
+                    if frame is not None:
+                        vis = self._free_path(frame)
+                        vision_steer = vis.steer_hint
+                        vision_clear = vis.clear_score
+
+                # Semantic YOLO avoidance bias if a large object sits centered ahead
+                large_center = [d for d in dets if d.area_ratio > 0.16 and abs(d.center_x_norm) < 0.35]
+                if large_center:
+                    vision_steer = -0.85 if large_center[0].center_x_norm >= 0 else 0.85
+
+                if t0 < recover_until:
+                    req_thr = -0.45
+                    steer = recover_steer
+                else:
+                    req_thr = 0.55 * (0.5 + 0.5 * vision_clear)
+                    steer = vision_steer
+
+                decision = self.safety.evaluate(req_thr, tof)
+                if (decision.cliff_detected or decision.obstacle_blocked) and t0 >= recover_until:
+                    if self.motor is not None:
+                        self.motor.brake()
+                    self.voice.beep_async(330 if decision.cliff_detected else 520, 0.12)
+                    recover_steer = -0.8 if vision_steer >= 0 else 0.8
+                    recover_until = t0 + 0.55
+                    applied_thr = 0.0
+                else:
+                    if self.steering is not None:
+                        self.steering.set_normalized(steer)
+                    if self.motor is not None:
+                        self.motor.set_speed(decision.safe_throttle)
+                    applied_thr = decision.safe_throttle
+                reason = decision.reason
+                mood = decision.mood
+
+            else:
+                steer = 0.0
+                applied_thr = 0.0
+                if self.motor is not None:
+                    self.motor.coast()
+                decision = self.safety.evaluate(0.0, tof)
+                reason = decision.reason if decision.reason != "OK" else "IDLE"
+                mood = manual_mood or ("sleeping" if reason == "IDLE" else decision.mood)
+
+            if self.esp32 is not None:
+                blk = 55 if in_eco else (235 if mood in ("speaking", "alert", "cliff_panic") else 200)
+                esp_req_thr = (jog_thr if (mode == "manual" and jog_active and jog_bypass) else applied_thr)
+                self.esp32.send_control(
+                    throttle=esp_req_thr,
+                    steer=steer,
+                    door_open=door_open,
+                    mood=mood,
+                    gaze_x=steer,
+                    bypass_safety=(mode == "manual" and jog_bypass),
+                    backlight=blk,
+                    eco=in_eco,
+                )
+            elif in_eco and mode == "idle":
+                if self.steering is not None:
+                    self.steering.release()
+                if self.door is not None:
+                    self.door.release()
+
+            if self.face is not None:
+                f_str = "--" if tof.front_mm is None else f"{tof.front_mm}mm"
+                c_str = "--" if tof.cliff_mm is None else f"{tof.cliff_mm}mm"
+                self.face.render(
+                    mood=mood,
+                    gaze_x=steer,
+                    status_text=f"F:{f_str} C:{c_str} {reason}",
+                )
+
+            esp_t = self.esp32.latest() if (self.esp32 is not None and self.esp32.connected) else None
+            with self._state_lock:
+                self._telemetry = {
+                    "mode": mode,
+                    "front_mm": tof.front_mm,
+                    "cliff_mm": tof.cliff_mm,
+                    "throttle": applied_thr,
+                    "steer": steer,
+                    "door_open": door_open,
+                    "reason": reason,
+                    "mood": mood,
+                    "health": self.health.latest(),
+                    "hardware": self._hardware_flags(),
+                    "detections": [
+                        {"label": d.label, "conf": round(d.confidence, 2), "x": round(d.center_x_norm, 2)}
+                        for d in dets[:6]
+                    ],
+                    "yolo_ms": yolo_ms,
+                    "chat_log": chat_copy,
+                    "gps": gps_info,
+                    "music": self.music.status(),
+                    "tutor": {"active": self.assistant.tutor_active, "topic": self.assistant.tutor_topic},
+                    "smarthome": self.smarthome.list_devices() if self.smarthome is not None else None,
+                    "camera_rotation": self.camera.rotation_deg if self.camera else 0,
+                    "camera_flip_h": self.camera.flip_h if self.camera else False,
+                    "thermal": {"temp_c": self.thermal.last_temp, "throttled": self.thermal.throttled},
+                    "battery": {
+                        "voltage_v": esp_t.batt_v if esp_t is not None else None,
+                        "percent": esp_t.batt_pct if esp_t is not None else None,
+                    },
+                    "power": {"profile": self.power.profile, "eco": in_eco},
+                    "esp32": {
+                        "connected": esp_t is not None,
+                        "port": self.esp32.port if self.esp32 is not None else None,
+                        "safety": esp_t.safety_reason if esp_t is not None else None,
+                    },
+                }
+
+            elapsed = time.monotonic() - t0
+            if elapsed < period:
+                time.sleep(period - elapsed)
+
+    def run_face_demo(self) -> None:
+        moods = ["happy", "curious", "listening", "speaking", "alert", "cliff_panic", "sleeping"]
+        idx = 0
+        while self._running:
+            mood = moods[idx % len(moods)]
+            if self.face is not None:
+                self.face.render(mood=mood, gaze_x=(-0.5 if idx % 2 else 0.5), status_text=f"DEMO: {mood.upper()}")
+            if self.voice.available and mood == "happy":
+                self.voice.play_tone(880, 0.1)
+            with self._state_lock:
+                self._telemetry["mode"] = "face-demo"
+                self._telemetry["mood"] = mood
+                self._telemetry["health"] = self.health.latest()
+                self._telemetry["hardware"] = self._hardware_flags()
+            idx += 1
+            time.sleep(1.2)
+
+    def run_teleop(self) -> None:
+        print("Teleop: [w]=fwd [s]=rev [a]=left [d]=right [c]=center [o]=door [space]=stop [q]=quit")
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        throttle = 0.0
+        steer = 0.0
+        self.safety.heartbeat()
+        self.safety.start_watchdog(self._watchdog_stop)
+        try:
+            tty.setcbreak(fd)
+            while self._running:
+                self.safety.heartbeat()
+                tof = self._read_tof()
+                if sys.stdin in select.select([sys.stdin], [], [], 0.05)[0]:
+                    ch = sys.stdin.read(1).lower()
+                    if ch == "q":
+                        break
+                    elif ch == "w":
+                        throttle = 0.55
+                    elif ch == "s":
+                        throttle = -0.50
+                    elif ch == " ":
+                        throttle = 0.0
+                    elif ch == "a":
+                        steer = max(-1.0, steer - 0.35)
+                    elif ch == "d":
+                        steer = min(1.0, steer + 0.35)
+                    elif ch == "c":
+                        steer = 0.0
+                    elif ch == "o":
+                        self._handle_api_command("door", {"action": "toggle"})
+
+                decision = self.safety.evaluate(throttle, tof)
+                if self.steering is not None:
+                    self.steering.set_normalized(steer)
+                if self.motor is not None:
+                    self.motor.set_speed(decision.safe_throttle)
+                if self.face is not None:
+                    self.face.render(mood=decision.mood, gaze_x=steer, status_text=f"TELEOP {decision.reason}")
+                with self._state_lock:
+                    self._telemetry["mode"] = "teleop"
+                    self._telemetry["front_mm"] = tof.front_mm
+                    self._telemetry["cliff_mm"] = tof.cliff_mm
+                    self._telemetry["throttle"] = decision.safe_throttle
+                    self._telemetry["steer"] = steer
+                    self._telemetry["door_open"] = self._door_open
+                    self._telemetry["reason"] = decision.reason
+                    self._telemetry["mood"] = decision.mood
+                    self._telemetry["health"] = self.health.latest()
+                    self._telemetry["hardware"] = self._hardware_flags()
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+    def stop(self) -> None:
+        self._running = False
+        if self._llm_thread is not None:
+            self._llm_thread.join(timeout=2.0)
+            self._llm_thread = None
+        if self._ai_thread is not None:
+            self._ai_thread.join(timeout=2.0)
+            self._ai_thread = None
+        self.safety.stop_watchdog()
+        if self.esp32 is not None:
+            self.esp32.close()
+        if self.motor is not None:
+            self.motor.coast()
+        self.music.stop()
+        self.health.stop()
+        if self.stt is not None:
+            self.stt.stop()
+        if self.gps is not None:
+            self.gps.close()
+        if self.compass is not None:
+            self.compass.close()
+        if self.vision_worker is not None:
+            self.vision_worker.stop()
+        if self.stream_server is not None:
+            self.stream_server.stop()
+        if self.motor is not None:
+            self.motor.close()
+        if self.steering is not None:
+            self.steering.set_normalized(0.0)
+            self.steering.close()
+        if self.door is not None:
+            self.door.set_fraction(0.0)
+            self.door.close()
+        if self.tof is not None:
+            self.tof.close()
+        if self.camera is not None:
+            self.camera.close()
+        if self.face is not None:
+            self.face.stop()
+        if self.display is not None:
+            self.display.close()
+        if self.llm is not None:
+            self.llm.close()
+        self.voice.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Orange Pi Zero 3W AI Autonomous Toy Car")
+    parser.add_argument(
+        "--mode",
+        choices=["idle", "manual", "autonomous", "follow", "gps_follow", "face-demo", "teleop"],
+        default="idle",
+    )
+    parser.add_argument("--no-stream", action="store_true", help="Disable PC Control Web App")
+    parser.add_argument("--stream-port", type=int, default=8080, help="HTTP port for PC Control Web App")
+    args = parser.parse_args()
+
+    car = AutonomousCar(enable_stream=not args.no_stream, stream_port=args.stream_port)
+
+    def _handle_sig(_signum: int, _frame: object) -> None:
+        car._running = False
+
+    signal.signal(signal.SIGINT, _handle_sig)
+    signal.signal(signal.SIGTERM, _handle_sig)
+
+    try:
+        car.start()
+        if args.mode in ("idle", "manual", "autonomous", "follow", "gps_follow"):
+            car.run_control_loop(initial_mode=args.mode)
+        elif args.mode == "face-demo":
+            car.run_face_demo()
+        else:
+            car.run_teleop()
+    finally:
+        car.stop()
+
+
+if __name__ == "__main__":
+    main()
