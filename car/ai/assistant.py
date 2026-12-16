@@ -422,7 +422,7 @@ class AssistantRouter:
                      "what do you know about ")
         about_car = ("see", "can you", "do you", "are you", "you can", "your ", "yourself",
                      "around you", "in front", "orange pi", "esp32", "bee", "bumble",
-                     "this car", "car's", "producer", "creator", "made you", "origin",
+                     "this car", "car's", "owner", "producer", "creator", "made you", "built you", "origin",
                      "your battery", "my battery", "battery level", "save battery", "save you a battery",
                      "power mode", "sentry mode", "follow mode")
         if low.startswith("what do you know about ") and not any(
@@ -469,8 +469,8 @@ class AssistantRouter:
         if self.llm is not None and self.llm.available:
             mem_line = f"\nUser notes: {mem_ctx}" if mem_ctx else ""
             prompt = (
-                "<|im_start|>system\nYou are Bee, the user's super smart, funny best friend. "
-                "Talk casually and warmly like a close buddy with zero stiff or formal tone. Use the live web facts below to answer accurately, "
+                "<|im_start|>system\nYou are Bee, this smart AI Audi RS7 car speaking in first person ('I', 'my') like the user's loyal, witty best friend. "
+                "Use the live web facts below to answer accurately, "
                 "matching depth to the question (1-2 chill sentences for quick facts, 3-5 smart easy sentences for deep topics, "
                 f"no lists or markdown).{mem_line}<|im_end|>\n"
                 f"<|im_start|>user\nWeb results: {web_ctx}\nQuestion: {query}<|im_end|>\n<|im_start|>assistant\n"

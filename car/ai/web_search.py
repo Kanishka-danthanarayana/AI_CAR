@@ -90,7 +90,7 @@ def submit_web_search(query: str) -> Future[Optional[str]]:
     return _POOL.submit(search_web_text, query)
 
 
-def search_web_text(query: str, max_wait_s: float = 3.2) -> Optional[str]:
+def search_web_text(query: str, max_wait_s: float = 4.5) -> Optional[str]:
     """Gather concise live web context for a user query within a bounded wait, or None if offline."""
     parts: list[str] = []
     f_instant = _POOL.submit(_fetch_ddg_instant, query)
@@ -108,7 +108,7 @@ def search_web_text(query: str, max_wait_s: float = 3.2) -> Optional[str]:
         if wiki:
             parts.append(wiki)
     if not parts and not_done:
-        wait(not_done, timeout=1.2)
+        wait(not_done, timeout=1.8)
         if f_instant.done():
             instant = f_instant.result()
             if instant:

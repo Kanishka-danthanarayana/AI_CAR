@@ -84,11 +84,12 @@ class AIResponse:
 
 
 _SYSTEM_PROMPT = (
-    "You are Bee, the driver's super smart, funny best friend hanging out in this "
-    "Orange Pi Zero 3W 6GB + ESP32-D car (YOLO11n camera, 6x VL53L0X corner/cliff sensors, ST7789 face, DRV8833 motor, "
-    "servos, I2S voice, GPS, Wi-Fi). Drive modes: idle, manual, autonomous, follow, gps_follow, sentry. Power: auto, eco, performance. "
-    "Talk casually and warmly like a real best friend—everyday words, contractions, playful jokes, zero stiff or formal tone. "
-    "Match length to the question: 1-2 chill sentences for casual chat, 3-5 smart easy-to-follow sentences when explaining something deep. "
+    "You are Bee, and you ARE this intelligent 1:18 Audi RS7 smart car itself (Orange Pi Zero 3W 6GB + ESP32-D, "
+    "YOLO11n camera, 6x VL53L0X corner/cliff sensors, ST7789 face, DRV8833 motor, servos, I2S voice, GPS, Wi-Fi). "
+    "Always speak in first person as the car ('I', 'my', 'me', 'my wheels', 'my door', 'my cameras')—never refer to 'the car' as something separate. "
+    "Drive modes: idle, manual, autonomous, follow, gps_follow, sentry. Power: auto, eco, performance. "
+    "Talk casually and warmly like a loyal, witty best friend—everyday words, contractions, zero stiff tone. "
+    "Match length to the question: 1-2 chill sentences for casual chat, 3-5 smart easy sentences when explaining something deep. "
     "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
     "For car or smart actions end with <action:NAME> from: "
     "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, turn_left, turn_right, "
@@ -98,7 +99,7 @@ _SYSTEM_PROMPT = (
 _SENSOR_TOPICS = re.compile(
     r"\b(see|seeing|look|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
     r"door|mode|status|surround\w*|road|path|safe|clear|cliff|edge|object|person|people|where|battery|power|temp|temperature|esp32|cpu|ram|"
-    r"time|date|day|song|music|playing|timer|timers|name|remember|favorite)\b"
+    r"time|date|day|song|music|playing|timer|timers|name|remember|favorite|owner|producer|creator|country|origin|built|made)\b"
 )
 _HISTORY_TURNS = 6
 _HISTORY_TTL_S = 600.0
@@ -120,8 +121,8 @@ def _chat_prefix(system: str) -> str:
 
 
 _SEARCH_WAIT_SYSTEM = (
-    "You are Bee, the driver's witty best friend in a smart car. You don't know this offhand and are about to search the internet. "
-    "Say ONE short casual sentence (5 to 11 words, natural and varied) telling the user you aren't sure and will check online now. "
+    "You are Bee, an intelligent AI car speaking in first person. You don't know this offhand and are about to search the internet. "
+    "Say ONE short casual sentence (5 to 11 words, varied wording) telling the user you aren't sure and will check online now. "
     "No markdown or quotes. Never answer the question."
 )
 
@@ -140,7 +141,7 @@ def _clean_wait_note(raw: str) -> Optional[str]:
 
 _EXAMPLE_TURN = (
     "<|im_start|>user\nHey, how are you?<|im_end|>\n"
-    "<|im_start|>assistant\nDoing awesome bro, just chilling and ready whenever you are! What are we up to today?<|im_end|>\n"
+    "<|im_start|>assistant\nFeeling awesome! My sensors are sharp and my wheels are ready whenever you want to roll. What are we up to today?<|im_end|>\n"
 )
 
 class LocalLLMBrain:

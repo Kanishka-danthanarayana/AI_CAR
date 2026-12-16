@@ -103,9 +103,9 @@ class BeeMemory:
         with self._lock:
             parts: list[str] = []
             if self._facts:
-                parts.append("Remembered user notes: " + "; ".join(self._facts[-8:]))
+                parts.append("Facts I know: " + "; ".join(self._facts[-8:]))
             if self._favorites:
-                parts.append("Favorite songs: " + ", ".join(self._favorites[-5:]))
+                parts.append("My favorite songs: " + ", ".join(self._favorites[-5:]))
             return " | ".join(parts)
 
 

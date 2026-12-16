@@ -121,7 +121,7 @@ def main() -> None:
         r_fav_empty = smart_router.handle("play my favorites", "mode=idle")
         assert "haven't saved any favorite songs yet" in r_fav_empty.reply
         mem.add_favorite("Coldplay Viva La Vida")
-        assert "Favorite songs: Coldplay Viva La Vida" in mem.prompt_context()
+        assert "My favorite songs: Coldplay Viva La Vida" in mem.prompt_context()
         assert mem.forget("Kanishka") == 1
 
         # Instant clock / date, sentry, chat mode, snapshot, and compound commands
@@ -183,7 +183,7 @@ def main() -> None:
             stub.shutdown()
             stub.server_close()
 
-    web_res = search_web_text("Orange Pi Zero 3W")
+    web_res = search_web_text("Orange Pi")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")
     assert web_res is not None and len(web_res) > 20
 
@@ -221,6 +221,8 @@ def main() -> None:
         assert wr2._should_search_web("what is the mod we'll save you a battery") is False
         assert wr2._should_search_web("who is the car's producer") is False
         assert wr2._should_search_web("what is the car's origin") is False
+        assert wr2._should_search_web("who is your owner") is False
+        assert wr2._should_search_web("what is your country") is False
 
     print("All assistant tests passed!")
 
