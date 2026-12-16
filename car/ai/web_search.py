@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Optional
 from urllib.parse import quote_plus
 
@@ -85,21 +85,40 @@ def _fetch_ddg_web_snippets(query: str, max_items: int = 3) -> list[str]:
         return []
 
 
-def search_web_text(query: str) -> Optional[str]:
-    """Gather concise live web context for a user query, or None if offline."""
+def submit_web_search(query: str) -> Future[Optional[str]]:
+    """Run `search_web_text(query)` asynchronously on the shared web-search pool."""
+    return _POOL.submit(search_web_text, query)
+
+
+def search_web_text(query: str, max_wait_s: float = 3.2) -> Optional[str]:
+    """Gather concise live web context for a user query within a bounded wait, or None if offline."""
     parts: list[str] = []
-    # All three sources are independent, so fetch them concurrently instead of up to ~16 s in series
     f_instant = _POOL.submit(_fetch_ddg_instant, query)
     f_snippets = _POOL.submit(_fetch_ddg_web_snippets, query, 3)
     f_wiki = _POOL.submit(_fetch_wikipedia, query)
-    instant = f_instant.result()
-    if instant:
-        parts.append(instant)
-    parts.extend(f_snippets.result())
-    if not parts:
+    done, not_done = wait([f_instant, f_snippets, f_wiki], timeout=max_wait_s)
+    if f_instant in done:
+        instant = f_instant.result()
+        if instant:
+            parts.append(instant)
+    if f_snippets in done:
+        parts.extend(f_snippets.result())
+    if not parts and f_wiki in done:
         wiki = f_wiki.result()
         if wiki:
             parts.append(wiki)
+    if not parts and not_done:
+        wait(not_done, timeout=1.2)
+        if f_instant.done():
+            instant = f_instant.result()
+            if instant:
+                parts.append(instant)
+        if f_snippets.done():
+            parts.extend(f_snippets.result())
+        if not parts and f_wiki.done():
+            wiki = f_wiki.result()
+            if wiki:
+                parts.append(wiki)
     if not parts:
         return None
     joined = " | ".join(parts)

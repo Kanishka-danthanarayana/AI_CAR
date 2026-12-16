@@ -119,6 +119,25 @@ def _chat_prefix(system: str) -> str:
     return f"<|im_start|>system\n{system}<|im_end|>\n"
 
 
+_SEARCH_WAIT_SYSTEM = (
+    "You are Bee, the driver's witty best friend in a smart car. You don't know this offhand and are about to search the internet. "
+    "Say ONE short casual sentence (5 to 11 words, natural and varied) telling the user you aren't sure and will check online now. "
+    "No markdown or quotes. Never answer the question."
+)
+
+
+def _clean_wait_note(raw: str) -> Optional[str]:
+    cleaned = _clean_spoken(raw).strip().strip("\"'")
+    if not cleaned:
+        return None
+    m = re.match(r"^([^.!?]+[.!?])", cleaned)
+    if m:
+        cleaned = m.group(1).strip()
+    if len(cleaned) > 110:
+        cleaned = cleaned[:107].rsplit(" ", 1)[0] + "..."
+    return cleaned or None
+
+
 _EXAMPLE_TURN = (
     "<|im_start|>user\nHey, how are you?<|im_end|>\n"
     "<|im_start|>assistant\nDoing awesome bro, just chilling and ready whenever you are! What are we up to today?<|im_end|>\n"
@@ -133,7 +152,7 @@ class LocalLLMBrain:
         n_ctx: int = 1536,
         n_threads: int = 2,
         n_threads_batch: int = 2,
-        cache_bytes: int = 32 << 20,
+        cache_bytes: int = 48 << 20,
         style: str = "default",
     ) -> None:
         self.model_path = Path(model_path)
@@ -229,6 +248,20 @@ class LocalLLMBrain:
         if user_text.strip() and reply.strip():
             self._history.append((user_text.strip(), reply.strip()))
             self._history_t = time.monotonic()
+
+    def generate_wait_note(self, user_text: str) -> Optional[str]:
+        """Generate a short natural acknowledgment while searching the internet."""
+        if self._llm is None:
+            return None
+        prompt = (
+            _chat_prefix(_SEARCH_WAIT_SYSTEM)
+            + f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n"
+        )
+        try:
+            raw = self.complete(prompt, max_tokens=20, temperature=0.85)
+        except Exception:
+            return None
+        return _clean_wait_note(raw)
 
     def respond(self, user_text: str, perception_summary: str, memory_context: str = "") -> AIResponse:
         fast = fast_reply(user_text, self.style)
@@ -368,6 +401,28 @@ class LanLLMClient:
     def record_turn(self, user_text: str, reply: str) -> None:
         if user_text.strip() and reply.strip():
             self._history.append((user_text.strip(), reply.strip()))
+
+    def generate_wait_note(self, user_text: str) -> Optional[str]:
+        """Generate a short natural acknowledgment via PC/LAN LLM while searching online."""
+        if not self.url:
+            return None
+        messages = [
+            {"role": "system", "content": _SEARCH_WAIT_SYSTEM},
+            {"role": "user", "content": user_text},
+        ]
+        try:
+            resp = self._session.post(
+                self.url,
+                json={"model": self.model, "messages": messages, "stream": False, "temperature": 0.85, "max_tokens": 24},
+                timeout=min(2.0, self.timeout_s),
+            )
+            if not resp.ok:
+                return None
+            data = resp.json()
+            raw = str(data.get("choices", [{}])[0].get("message", {}).get("content") or "")
+            return _clean_wait_note(raw)
+        except Exception:
+            return None
 
     def try_stream_respond(self, user_text: str, perception_summary: str, memory_context: str = "") -> Optional[AIResponse]:
         if not self.url:

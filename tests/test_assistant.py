@@ -187,6 +187,27 @@ def main() -> None:
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")
     assert web_res is not None and len(web_res) > 20
 
+    # Verify AssistantRouter invokes on_status with LLM-generated wait-note while searching
+    from car.ai.llm_brain import _clean_wait_note
+    assert _clean_wait_note('"Hold on, checking the internet now!<action:none>"') == "Hold on, checking the internet now!"
+
+    class _StubLLM:
+        available = True
+        def record_turn(self, u, a):
+            pass
+        def generate_wait_note(self, q):
+            return f"Not sure about {q}, let me check online."
+        def stream_reply(self, prompt, max_tokens=180, temperature=0.5, on_done=None):
+            return None
+        def respond(self, user_text, perception_summary, memory_context=""):
+            from car.ai.llm_brain import AIResponse
+            return AIResponse("Offline answer", source="stub")
+
+    notes: list[str] = []
+    web_router = AssistantRouter(llm=_StubLLM(), music=music, smarthome=sh)
+    web_router.handle("what is photosynthesis", "mode=idle", on_status=notes.append)
+    assert len(notes) == 1 and "check online" in notes[0]
+
     print("All assistant tests passed!")
 
 

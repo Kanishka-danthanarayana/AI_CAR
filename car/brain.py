@@ -640,9 +640,23 @@ class AutonomousCar:
             except OSError as exc:
                 print(f'[WARN] Conversation log failed: {exc}')
 
+    def _emit_search_note(self, text: str) -> None:
+        clean = text.strip()
+        if not clean:
+            return
+        with self._state_lock:
+            self._chat_log.append({"role": "assistant", "who": "Car (web)", "text": clean})
+        if self.voice.available:
+            started = threading.Event()
+            def _say() -> None:
+                started.set()
+                self.voice.speak(clean)
+            threading.Thread(target=_say, daemon=True).start()
+            started.wait(timeout=0.1)
+
     def _answer_prompt(self, text: str, who: str = "User") -> None:
         try:
-            resp = self.assistant.handle(text, self._perception_summary())
+            resp = self.assistant.handle(text, self._perception_summary(), on_status=self._emit_search_note)
         except Exception as exc:
             print(f"[WARN] Assistant failed: {exc}")
             with self._state_lock:

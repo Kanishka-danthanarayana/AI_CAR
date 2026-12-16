@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 from collections import deque
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
-from car.ai.web_search import search_web_text
+from car.ai.web_search import submit_web_search
 from car.audio.music import MusicPlayer
 from car.smarthome.devices import SmartHomeController
 
@@ -310,7 +310,12 @@ class AssistantRouter:
                 return fast
         return None
 
-    def handle(self, text: str, perception_summary: str) -> AIResponse:
+    def handle(
+        self,
+        text: str,
+        perception_summary: str,
+        on_status: Optional[Callable[[str], None]] = None,
+    ) -> AIResponse:
         clean = text.strip()
         low = clean.lower()
 
@@ -320,7 +325,7 @@ class AssistantRouter:
             if len(parts) == 2 and parts[0].strip() and parts[1].strip():
                 first = self._try_deterministic(parts[0].strip(), perception_summary)
                 if first is not None and first.stream is None:
-                    second = self._handle_single(parts[1].strip(), perception_summary)
+                    second = self._handle_single(parts[1].strip(), perception_summary, on_status=on_status)
                     if second.stream is None:
                         act = first.action if first.action != "none" else second.action
                         extras = (
@@ -333,12 +338,26 @@ class AssistantRouter:
                     second.extra_actions = ((first.action,) if first.action != "none" else ()) + second.extra_actions
                     return second
 
-        resp = self._handle_single(clean, perception_summary)
+        resp = self._handle_single(clean, perception_summary, on_status=on_status)
         if resp.stream is None and resp.reply:
             self._record_turn(clean, resp.reply)
         return resp
 
-    def _handle_single(self, clean: str, perception_summary: str) -> AIResponse:
+    def _generate_search_note(self, clean: str) -> Optional[str]:
+        if self.lan_llm is not None and self.lan_llm.configured:
+            note = self.lan_llm.generate_wait_note(clean)
+            if note:
+                return note
+        if self.llm is not None and self.llm.available:
+            return self.llm.generate_wait_note(clean)
+        return None
+
+    def _handle_single(
+        self,
+        clean: str,
+        perception_summary: str,
+        on_status: Optional[Callable[[str], None]] = None,
+    ) -> AIResponse:
         low = clean.lower()
 
         # 1. Music, timers, memory, utility & smart home shortcuts
@@ -370,7 +389,11 @@ class AssistantRouter:
 
         # 3. Live Internet Exploration for questions / general knowledge
         if self._should_search_web(low):
-            web_ctx = search_web_text(clean)
+            web_future = submit_web_search(clean)
+            wait_note = self._generate_search_note(clean)
+            if wait_note and on_status is not None:
+                on_status(wait_note)
+            web_ctx = web_future.result()
             if web_ctx:
                 return self._answer_with_web(clean, web_ctx, perception_summary)
 
