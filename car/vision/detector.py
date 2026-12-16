@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -55,7 +56,7 @@ class YoloDetector:
         model_path: str | Path,
         conf_threshold: float = 0.40,
         iou_threshold: float = 0.45,
-        num_threads: int = 2,
+        num_threads: int = 4,
     ) -> None:
         self.model_path = Path(model_path)
         self.conf_threshold = conf_threshold
@@ -206,7 +207,21 @@ class VisionAIWorker:
             if paused:
                 self._detections = []
 
+    @staticmethod
+    def _pin_vision_cores() -> None:
+        # Dedicate cores 2..5 to YOLO so Qwen LLM keeps big cores 6..7 and control loop/camera keep 0..1
+        if not hasattr(os, "sched_setaffinity"):
+            return
+        try:
+            avail = os.sched_getaffinity(0)
+            vis = {c for c in (2, 3, 4, 5) if c in avail}
+            if len(vis) >= 3:
+                os.sched_setaffinity(0, vis)
+        except OSError:
+            pass
+
     def _loop(self) -> None:
+        self._pin_vision_cores()
         while self._running:
             t0 = time.monotonic()
             with self._lock:

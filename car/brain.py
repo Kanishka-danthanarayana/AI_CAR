@@ -601,18 +601,18 @@ class AutonomousCar:
             if not self._ai_busy and self.voice.available:
                 threading.Thread(target=self.voice.speak, args=(fast_mus.reply,), daemon=True).start()
             return
+        fast = fast_reply(clean, self.settings.voice_style)
+        if fast is not None and (self._ai_busy or self.llm is None):
+            # Safety/drive commands work immediately from voice or chat while the assistant is busy or starting
+            with self._state_lock:
+                self._chat_log.append({"role": "user", "who": who, "text": raw_text})
+                self._chat_log.append({"role": "assistant", "who": "Car (fast)", "text": _chat_text(fast)})
+            self._log_conversation(who, clean, "fast", fast.reply, fast.action)
+            self._apply_ai_action(fast.action, fast.mood, fast.extra_actions)
+            if not self._ai_busy and self.voice.available:
+                threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
+            return
         if who in self._VOICE_SOURCES:
-            fast = fast_reply(clean, self.settings.voice_style)
-            if fast is not None and (self._ai_busy or self.llm is None):
-                # Safety/drive commands must work even while the car is starting up or busy talking
-                with self._state_lock:
-                    self._chat_log.append({"role": "user", "who": who, "text": raw_text})
-                    self._chat_log.append({"role": "assistant", "who": "Car (fast)", "text": _chat_text(fast)})
-                self._log_conversation(who, clean, "fast", fast.reply, fast.action)
-                self._apply_ai_action(fast.action, fast.mood, fast.extra_actions)
-                if not self._ai_busy and self.voice.available:
-                    threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
-                return
             is_fast_local = (
                 self.assistant._parse_music_command(clean, advance=False) is not None
                 or bool(re.search(
@@ -1035,9 +1035,9 @@ class AutonomousCar:
             if self.camera is not None:
                 self.camera.set_low_power(in_eco)
             if self.vision_worker is not None:
-                # Throttle YOLO to ~0.8 FPS in auto eco sleep or while Qwen thinks so boxes stay live;
-                # only hard-pause when camera is offline, thermally throttled, or forced into eco mode
-                self.vision_worker.set_low_power(in_eco or self._llm_busy)
+                # Throttle YOLO only in auto eco sleep (never during LLM chat so AI & vision/driving run in parallel);
+                # hard-pause only when camera is offline, thermally throttled, or forced into eco profile
+                self.vision_worker.set_low_power(in_eco)
                 cam_off = (self.camera is None) or (not self.camera.connected)
                 want_pause = (
                     cam_off
