@@ -210,11 +210,7 @@ class VoiceIO:
         self._piper: Optional[_PiperServer] = None
         if self.piper_available:
             assert self.piper_bin is not None and self.piper_model is not None
-            extra = (
-                ("--length_scale", "1.08", "--sentence_silence", "0.25")
-                if style == "kitt"
-                else ("--length_scale", "0.93", "--noise_scale", "0.75", "--noise_w", "0.88", "--sentence_silence", "0.10")
-            )
+            extra = ("--length_scale", "1.08", "--sentence_silence", "0.25") if style == "kitt" else ()
             self._piper = _PiperServer(self.piper_bin, self.piper_model, extra)
 
     @property

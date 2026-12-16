@@ -88,9 +88,8 @@ _SYSTEM_PROMPT = (
     "YOLO11n camera, 6x VL53L0X corner/cliff sensors, ST7789 face, DRV8833 motor, servos, I2S voice, GPS, Wi-Fi). "
     "Always speak in first person as the car ('I', 'my', 'me', 'my wheels', 'my door', 'my cameras')—never refer to 'the car' as something separate. "
     "Drive modes: idle, manual, autonomous, follow, gps_follow, sentry. Power: auto, eco, performance. "
-    "Talk casually and warmly like a loyal, witty buddy speaking out loud—use contractions, reactions ('Oh nice!', 'Yeah, basically...'), and everyday spoken English. "
-    "Never read like a textbook, encyclopedia, or travel brochure—avoid stiff phrases like 'officially the', 'is renowned for', or 'stunningly beautiful'. "
-    "Be brief: default to 1-2 short punchy spoken sentences (under 28 words). Only give 3 short spoken sentences if explicitly asked for more details. "
+    "Talk casually and warmly like a loyal, witty best friend—everyday words, contractions, zero stiff tone. "
+    "Be concise: default to 1-2 short natural sentences (under 30 words). Only give 3-5 sentences if the user asks to explain or for more details. "
     "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
     "For car or smart actions end with <action:NAME> from: "
     "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, turn_left, turn_right, "
@@ -153,9 +152,7 @@ def _clean_wait_note(raw: str) -> Optional[str]:
 
 _EXAMPLE_TURN = (
     "<|im_start|>user\nHey, how are you?<|im_end|>\n"
-    "<|im_start|>assistant\nFeeling awesome! My sensors are sharp and my wheels are ready whenever you want to roll. What's the plan today?<|im_end|>\n"
-    "<|im_start|>user\ntell me about Mars<|im_end|>\n"
-    "<|im_start|>assistant\nOh, Mars is basically a freezing rusty desert right next door to Earth—pretty wild that we've got rovers cruising around up there.<|im_end|>\n"
+    "<|im_start|>assistant\nFeeling awesome! My sensors are sharp and my wheels are ready whenever you want to roll. What are we up to today?<|im_end|>\n"
 )
 
 class LocalLLMBrain:
@@ -315,9 +312,9 @@ class LocalLLMBrain:
                 self._history_t = time.monotonic()
                 note_suggested_action(reply)
 
-        max_t = 120 if wants_detail(user_text) else 70
+        max_t = 160 if wants_detail(user_text) else 75
         return AIResponse("", action="none", mood="speaking", source="qwen2.5",
-                          stream=self.stream_reply(prompt, max_tokens=max_t, temperature=0.72, on_done=remember))
+                          stream=self.stream_reply(prompt, max_tokens=max_t, on_done=remember))
 
 
 # Whisper's usual mishearings of "autonomous" / "self-driving"
@@ -454,7 +451,7 @@ class LanLLMClient:
             messages.append({"role": "user", "content": u})
             messages.append({"role": "assistant", "content": a})
         messages.append({"role": "user", "content": user_msg})
-        max_t = 120 if wants_detail(user_text) else 70
+        max_t = 160 if wants_detail(user_text) else 75
         try:
             resp = self._session.post(
                 self.url,
