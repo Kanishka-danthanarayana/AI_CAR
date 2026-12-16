@@ -1110,24 +1110,34 @@ _DASHBOARD_HTML = """<!doctype html>
       if (audioLoopRunning) return;
       audioLoopRunning = true;
       audioSeq = -1;
+      let curSpeechSrc = null, speechEndT = 0;
       while (laptopSpeakerOn) {
         try {
           const r = await fetch('/audio/next?after=' + audioSeq, {cache: 'no-store'});
           const s = Number(r.headers.get('X-Audio-Seq'));
           if (Number.isFinite(s)) audioSeq = s;
           if (r.status === 200 && laptopSpeakerOn) {
+            const preempt = r.headers.get('X-Audio-Preempt') === '1';
             const ctx = ensureAudioCtx();
             const clip = await ctx.decodeAudioData(await r.arrayBuffer());
+            if (preempt) {
+              if (curSpeechSrc) { try { curSpeechSrc.stop(); } catch (_) {} curSpeechSrc = null; }
+              speechEndT = ctx.currentTime;
+            }
             const src = ctx.createBufferSource();
             src.buffer = clip;
             src.connect(ctx.destination);
+            const startAt = Math.max(ctx.currentTime, speechEndT);
+            speechEndT = startAt + clip.duration;
+            curSpeechSrc = src;
             ttsDuckCount++;
             applyMusicVolume();
             src.onended = () => {
+              if (curSpeechSrc === src) curSpeechSrc = null;
               ttsDuckCount = Math.max(0, ttsDuckCount - 1);
               applyMusicVolume();
             };
-            src.start();
+            src.start(startAt);
           } else if (r.status !== 200 && r.status !== 204) {
             await new Promise(res => setTimeout(res, 1000));
           }
@@ -1556,9 +1566,10 @@ class CameraStreamServer:
                     after = int(params.get("after", "-1"))
                 except ValueError:
                     after = -1
-                seq, wav = (relay.seq, None) if after < 0 else relay.wait_next(after)
+                seq, wav, preempt = (relay.seq, None, False) if after < 0 else relay.wait_next_clip(after)
                 self.send_response(HTTPStatus.OK if wav else HTTPStatus.NO_CONTENT)
                 self.send_header("X-Audio-Seq", str(seq))
+                self.send_header("X-Audio-Preempt", "1" if preempt else "0")
                 self.send_header("Cache-Control", "no-store")
                 if wav:
                     self.send_header("Content-Type", "audio/wav")

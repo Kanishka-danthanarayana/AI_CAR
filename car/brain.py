@@ -485,13 +485,27 @@ class AutonomousCar:
             print(f"[WARN] Snapshot failed: {exc}")
             return None
 
-    def _announce_event(self, who: str, text: str, beep_hz: Optional[float] = None) -> None:
+    def _announce_event(
+        self,
+        who: str,
+        text: str,
+        beep_hz: Optional[float] = None,
+        priority: bool = False,
+    ) -> None:
         self.power.note_activity()
         with self._state_lock:
             self._chat_log.append({"role": "assistant", "who": who, "text": text})
-        if beep_hz is not None:
-            self.voice.beep_async(beep_hz, 0.14)
         if self.voice.available:
+            if priority:
+                threading.Thread(
+                    target=self.voice.speak_priority,
+                    args=(text,),
+                    kwargs={"alert_sound": True},
+                    daemon=True,
+                ).start()
+                return
+            if beep_hz is not None:
+                self.voice.beep_async(beep_hz, 0.14)
             threading.Thread(target=self.voice.speak, args=(text,), daemon=True).start()
 
     _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
@@ -971,7 +985,7 @@ class AutonomousCar:
             # Check due reminders/timers and advance queued songs
             for label in self.timers.pop_due():
                 msg = f"Time's up! {label}." if label != "Timer" else "Time's up! Your timer finished."
-                self._announce_event("Car (timer)", msg, beep_hz=880.0)
+                self._announce_event("Car (timer)", msg, priority=True)
             if t0 - last_auto_next_t >= 0.8:
                 last_auto_next_t = t0
                 played = self.music.poll_auto_next()
@@ -1162,7 +1176,7 @@ class AutonomousCar:
                     if t0 - self._last_sentry_greet_t >= 60.0:
                         self._last_sentry_greet_t = t0
                         self._save_snapshot()
-                        self._announce_event("Car (sentry)", "Hello! I spotted someone nearby.", beep_hz=988.0)
+                        self._announce_event("Car (sentry)", "Hello! I spotted someone nearby.", priority=True)
                 else:
                     gaze_x = 0.0
                     reason = "SENTRY:WATCH"
@@ -1231,13 +1245,13 @@ class AutonomousCar:
             batt_pct = esp_t.batt_pct if esp_t is not None else None
             if batt_pct is not None and batt_pct <= 18 and t0 - self._last_low_batt_alert_t >= 180.0:
                 self._last_low_batt_alert_t = t0
-                self._announce_event("Car (alert)", f"Heads up, battery is low at {batt_pct} percent.", beep_hz=440.0)
+                self._announce_event("Car (alert)", f"Heads up, battery is low at {batt_pct} percent.", priority=True)
             if hot is not None and hot >= 78.0 and t0 - self._last_thermal_alert_t >= 180.0:
                 self._last_thermal_alert_t = t0
                 self._announce_event(
                     "Car (alert)",
                     f"I'm running hot at {hot:.0f} degrees Celsius, slowing vision down to cool.",
-                    beep_hz=440.0,
+                    priority=True,
                 )
 
             with self._state_lock:

@@ -224,9 +224,12 @@ def main() -> None:
         assert wr2._should_search_web("who is your owner") is False
         assert wr2._should_search_web("what is your country") is False
 
-    # Verify CarController._announce_event speaks alerts even when _llm_busy / _ai_busy are True
+    # Verify AutonomousCar._announce_event speaks priority alerts with sound even when busy
     from car.brain import AutonomousCar
-    spoken_alerts: list[str] = []
+    from car.audio.relay import AudioRelay
+    from car.audio.voice import _alert_chime_wav, _slice_pcm_wav, _tone_wav
+
+    spoken_alerts: list[tuple[str, bool]] = []
     fake = object.__new__(AutonomousCar)
     fake._state_lock = threading.Lock()
     fake._chat_log = []
@@ -237,12 +240,26 @@ def main() -> None:
     class _V:
         available = True
         def beep_async(self, hz, dur): pass
-        def speak(self, txt): spoken_alerts.append(txt)
+        def speak(self, txt): spoken_alerts.append((txt, False))
+        def speak_priority(self, txt, alert_sound=True): spoken_alerts.append((txt, alert_sound))
     fake.power = _Pow()
     fake.voice = _V()
-    fake._announce_event("Car (alert)", "Test thermal alert", beep_hz=440.0)
+    fake._announce_event("Car (alert)", "Test thermal alert", priority=True)
     time.sleep(0.05)
-    assert spoken_alerts == ["Test thermal alert"]
+    assert spoken_alerts == [("Test thermal alert", True)]
+
+    # Verify alert chime, PCM slicing for pause/resume, and AudioRelay preempt flag
+    chime = _alert_chime_wav(16000)
+    assert len(chime) > 44
+    tone_2s = _tone_wav(16000, 440.0, 2.0, 0.2)
+    sliced = _slice_pcm_wav(tone_2s, 16000 * 4, 16000)
+    assert len(sliced) == 44 + 16000 * 4
+    relay = AudioRelay()
+    relay.publish(b"A", preempt=False)
+    relay.publish(b"B", preempt=True)
+    seq1, w1, p1 = relay.wait_next_clip(0, timeout=1.0)
+    seq2, w2, p2 = relay.wait_next_clip(seq1, timeout=1.0)
+    assert (w1, p1) == (b"A", False) and (w2, p2) == (b"B", True)
 
     print("All assistant tests passed!")
 

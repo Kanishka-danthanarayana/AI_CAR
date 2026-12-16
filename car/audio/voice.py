@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import io
 import math
 import os
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 from functools import lru_cache
 from pathlib import Path
@@ -90,6 +92,58 @@ def _tone_wav(sample_rate: int, freq_hz: float, duration_s: float, volume: float
     return buf.getvalue()
 
 
+@lru_cache(maxsize=4)
+def _alert_chime_wav(sample_rate: int) -> bytes:
+    """Two-tone attention chime (880 Hz -> 1175 Hz) plus brief pause for spoken alerts."""
+    parts = [
+        _tone_wav(sample_rate, 880.0, 0.11, 0.35),
+        _tone_wav(sample_rate, 0.0, 0.05, 0.0),
+        _tone_wav(sample_rate, 1175.0, 0.14, 0.35),
+        _tone_wav(sample_rate, 0.0, 0.09, 0.0),
+    ]
+    return _concat_wavs(parts, sample_rate)
+
+
+def _concat_wavs(wavs: list[bytes], sample_rate: int) -> bytes:
+    """Concatenate WAV clips converted to stereo `sample_rate` Hz 16-bit PCM."""
+    frames: list[bytes] = []
+    for w in wavs:
+        if not w:
+            continue
+        pcm = _resample_wav(w, sample_rate)
+        try:
+            with wave.open(io.BytesIO(pcm), "rb") as wf:
+                frames.append(wf.readframes(wf.getnframes()))
+        except (wave.Error, EOFError):
+            pass
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(sample_rate)
+        out.writeframes(b"".join(frames))
+    return buf.getvalue()
+
+
+def _slice_pcm_wav(pcm_wav: bytes, offset_bytes: int, sample_rate: int) -> bytes:
+    """Wrap the remaining 16-bit stereo PCM bytes from `offset_bytes` in a valid WAV header."""
+    try:
+        with wave.open(io.BytesIO(pcm_wav), "rb") as wf:
+            raw = wf.readframes(wf.getnframes())
+    except (wave.Error, EOFError):
+        return pcm_wav
+    aligned = max(0, (int(offset_bytes) // 4) * 4)
+    if aligned >= len(raw):
+        return b""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(sample_rate)
+        out.writeframes(raw[aligned:])
+    return buf.getvalue()
+
+
 def _resample_wav(wav_bytes: bytes, rate: int) -> bytes:
     """Convert a 16-bit WAV to `rate` Hz stereo; the I2S card shares one clock with the running mic,
     so playback must use the mic's sample rate."""
@@ -141,7 +195,12 @@ class VoiceIO:
         self._tts_lock = threading.Lock()
         self._play_proc: Optional[subprocess.Popen[bytes]] = None
         self._stop_event = threading.Event()
-        self._output_listeners: list[Callable[[bytes], None]] = []
+        self._preempt_cond = threading.Condition()
+        self._preempt_depth = 0
+        self._preempt_event = threading.Event()
+        self._speaking_lock = threading.Lock()
+        self._speaking_refs = 0
+        self._output_listeners: list[Callable[..., None]] = []
         self.piper_available = bool(
             self.piper_bin
             and self.piper_model
@@ -164,13 +223,39 @@ class VoiceIO:
             cmd.extend(["-D", self.alsa_device])
         return cmd
 
-    def add_output_listener(self, listener: Callable[[bytes], None]) -> None:
+    def add_output_listener(self, listener: Callable[..., None]) -> None:
         """Receive a copy of every WAV clip at the moment it starts playing on the car speaker."""
         self._output_listeners.append(listener)
+
+    def _notify_listeners(self, wav_bytes: bytes, preempt: bool = False) -> None:
+        for listener in self._output_listeners:
+            try:
+                if len(inspect.signature(listener).parameters) >= 2:
+                    listener(wav_bytes, preempt)
+                else:
+                    listener(wav_bytes)
+            except Exception as exc:
+                print(f"[WARN] Audio output listener failed: {exc}")
+
+    def _acquire_speaking_ref(self) -> None:
+        with self._speaking_lock:
+            self._speaking_refs += 1
+            first = self._speaking_refs == 1
+        if first and self.on_speaking:
+            self.on_speaking(True)
+
+    def _release_speaking_ref(self) -> None:
+        with self._speaking_lock:
+            self._speaking_refs = max(0, self._speaking_refs - 1)
+            last = self._speaking_refs == 0
+        if last and self.on_speaking:
+            self.on_speaking(False)
 
     def stop_speaking(self) -> None:
         """Immediately stop any active TTS playback or pending streamed sentences."""
         self._stop_event.set()
+        with self._preempt_cond:
+            self._preempt_cond.notify_all()
         proc = self._play_proc
         if proc is not None and proc.poll() is None:
             try:
@@ -178,53 +263,124 @@ class VoiceIO:
             except OSError:
                 pass
 
+    def _run_aplay(
+        self,
+        pcm_wav: bytes,
+        preempt: bool = False,
+        interrupt_on_preempt: bool = True,
+        respect_stop: bool = True,
+    ) -> tuple[bool, float]:
+        """Play `pcm_wav` synchronously on ALSA; returns `(preempted, played_seconds)`."""
+        if not self._aplay or not pcm_wav:
+            return False, 0.0
+        self._notify_listeners(pcm_wav, preempt=preempt)
+        proc = subprocess.Popen(
+            self._aplay_cmd(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._play_proc = proc
+        started_t = time.monotonic()
+        preempted = False
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(pcm_wav)
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+        while proc.poll() is None:
+            if respect_stop and self._stop_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                break
+            if interrupt_on_preempt and self._preempt_event.is_set():
+                preempted = True
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                break
+            try:
+                proc.wait(timeout=0.03)
+            except subprocess.TimeoutExpired:
+                pass
+        if interrupt_on_preempt and self._preempt_event.is_set() and not (respect_stop and self._stop_event.is_set()):
+            preempted = True
+        self._play_proc = None
+        return preempted, max(0.0, time.monotonic() - started_t)
+
     def play_wav_bytes(self, wav_bytes: bytes, blocking: bool = True) -> bool:
-        """Play WAV audio. With blocking=False, skip (return False) if the speaker is busy."""
+        """Play WAV audio. Supports pausing for priority alerts and resuming from the paused offset."""
         if not self._aplay:
             return False
-        if not self._audio_lock.acquire(blocking=blocking):
-            return False
+        pcm_full = _resample_wav(wav_bytes, self.sample_rate)
+        offset_bytes = 0
+        bytes_per_sec = self.sample_rate * 4  # 16-bit stereo
         self._stop_event.clear()
+        self._acquire_speaking_ref()
         try:
-            if self.on_speaking:
-                self.on_speaking(True)
-            for listener in self._output_listeners:
-                try:
-                    listener(wav_bytes)
-                except Exception as exc:
-                    print(f"[WARN] Audio output listener failed: {exc}")
-            pcm_wav = _resample_wav(wav_bytes, self.sample_rate)
-            proc = subprocess.Popen(
-                self._aplay_cmd(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self._play_proc = proc
-            assert proc.stdin is not None
-            try:
-                proc.stdin.write(pcm_wav)
-                proc.stdin.close()
-            except BrokenPipeError:
-                pass
-            while proc.poll() is None:
+            while not self._stop_event.is_set():
+                if not blocking and (self._preempt_depth > 0 or self._audio_lock.locked()):
+                    return False
+                with self._preempt_cond:
+                    while self._preempt_depth > 0 and not self._stop_event.is_set():
+                        self._preempt_cond.wait(timeout=0.2)
                 if self._stop_event.is_set():
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=0.5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
                     break
+                clip = _slice_pcm_wav(pcm_full, offset_bytes, self.sample_rate) if offset_bytes > 0 else pcm_full
+                if not clip:
+                    break
+                if not self._audio_lock.acquire(blocking=blocking):
+                    return False
                 try:
-                    proc.wait(timeout=0.05)
-                except subprocess.TimeoutExpired:
-                    pass
+                    if self._preempt_event.is_set():
+                        continue
+                    preempted, played_s = self._run_aplay(clip, preempt=False, interrupt_on_preempt=True)
+                finally:
+                    self._audio_lock.release()
+                if not preempted:
+                    break
+                # Rewind slightly (60 ms) so the resumed word starts cleanly after the alert
+                offset_bytes += max(0, int((played_s - 0.06) * bytes_per_sec))
         finally:
-            self._play_proc = None
-            if self.on_speaking:
-                self.on_speaking(False)
-            self._audio_lock.release()
+            self._release_speaking_ref()
         return True
+
+    def speak_priority(self, text: str, alert_sound: bool = True) -> None:
+        """Pause any ongoing normal speech, play alert sound + alert text, then let normal speech resume."""
+        clean = text.strip()
+        if not clean or not self._aplay:
+            return
+        wav = self._synthesize(clean, outro=False)
+        if not wav:
+            return
+        clips = [_alert_chime_wav(self.sample_rate), wav] if alert_sound else [wav]
+        combined = _concat_wavs(clips, self.sample_rate)
+        self._acquire_speaking_ref()
+        with self._preempt_cond:
+            self._preempt_depth += 1
+            self._preempt_event.set()
+            proc = self._play_proc
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        try:
+            with self._audio_lock:
+                self._run_aplay(combined, preempt=True, interrupt_on_preempt=False, respect_stop=False)
+        finally:
+            with self._preempt_cond:
+                self._preempt_depth = max(0, self._preempt_depth - 1)
+                if self._preempt_depth == 0:
+                    self._preempt_event.clear()
+                    self._preempt_cond.notify_all()
+            self._release_speaking_ref()
 
     def play_tone(self, freq_hz: float = 880.0, duration_s: float = 0.18, volume: float = 0.25) -> None:
         self.play_wav_bytes(_tone_wav(self.sample_rate, float(freq_hz), float(duration_s), float(volume)))
