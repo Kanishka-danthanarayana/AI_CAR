@@ -30,6 +30,9 @@ COCO_CLASSES = (
     "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush",
 )
 
+# Large objects shouldn't trigger at modest confidence from tiny 16px pillow/background creases.
+_LARGE_NOISE_PRONE_CLASSES = frozenset({"person", "bed", "couch", "dining table", "chair", "bench", "refrigerator"})
+
 
 @dataclass(frozen=True)
 class Detection:
@@ -137,15 +140,24 @@ class YoloDetector:
             by1 = max(0, int(y1[idx]))
             bx2 = min(orig_w - 1, int(x1[idx] + bw[idx]))
             by2 = min(orig_h - 1, int(y1[idx] + bh[idx]))
+            box_w = bx2 - bx1
+            box_h = by2 - by1
+            if box_w < 14 or box_h < 14:
+                continue
             cid = int(class_ids[idx])
             label = COCO_CLASSES[cid] if cid < len(COCO_CLASSES) else f"cls_{cid}"
+            conf = float(confidences[idx])
             center_x = ((bx1 + bx2) / 2.0) / orig_w * 2.0 - 1.0
-            area_ratio = max(0.0, (bx2 - bx1) * (by2 - by1) / img_area)
+            area_ratio = max(0.0, (box_w * box_h) / img_area)
+            if area_ratio < 0.0012:
+                continue
+            if label in _LARGE_NOISE_PRONE_CLASSES and conf < 0.58 and (min(box_w, box_h) < 24 or area_ratio < 0.004):
+                continue
             results.append(
                 Detection(
                     class_id=cid,
                     label=label,
-                    confidence=float(confidences[idx]),
+                    confidence=conf,
                     x1=bx1,
                     y1=by1,
                     x2=bx2,
@@ -164,7 +176,9 @@ class VisionAIWorker:
     def __init__(self, detector: YoloDetector, camera_getter, max_fps: float = 10.0) -> None:
         self.detector = detector
         self._get_frame = camera_getter
-        self._interval = 1.0 / max(1.0, max_fps)
+        self._base_interval = 1.0 / max(1.0, max_fps)
+        self._interval = self._base_interval
+        self._low_power = False
         self._lock = threading.Lock()
         self._detections: list[Detection] = []
         self._infer_ms: float = 0.0
@@ -179,8 +193,14 @@ class VisionAIWorker:
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
+    def set_low_power(self, enabled: bool) -> None:
+        """Throttle YOLO to ~0.8 FPS in idle eco instead of freezing stale detections."""
+        with self._lock:
+            self._low_power = bool(enabled)
+            self._interval = 1.25 if self._low_power else self._base_interval
+
     def set_paused(self, paused: bool) -> None:
-        """Pause inference (used by the thermal guard). Clears detections while paused."""
+        """Pause inference (thermal guard / explicit eco). Clears detections while paused."""
         with self._lock:
             self._paused = paused
             if paused:
@@ -189,7 +209,9 @@ class VisionAIWorker:
     def _loop(self) -> None:
         while self._running:
             t0 = time.monotonic()
-            if self._paused:
+            with self._lock:
+                paused = self._paused
+            if paused:
                 time.sleep(0.2)
                 continue
             frame = self._get_frame()
@@ -201,17 +223,23 @@ class VisionAIWorker:
                     dets = []
                 ms = (time.monotonic() - t0) * 1000.0
                 with self._lock:
-                    self._detections = dets
-                    self._infer_ms = round(ms, 1)
+                    if not self._paused:
+                        self._detections = dets
+                        self._infer_ms = round(ms, 1)
             else:
                 with self._lock:
                     self._detections = []
-            elapsed = time.monotonic() - t0
-            if elapsed < self._interval:
-                time.sleep(self._interval - elapsed)
+            # Sleep in small chunks so waking from low-power eco triggers a fresh pass right away.
+            while self._running:
+                with self._lock:
+                    if self._paused or (time.monotonic() - t0) >= self._interval:
+                        break
+                time.sleep(0.15)
 
     def latest(self) -> tuple[list[Detection], float]:
         with self._lock:
+            if self._paused:
+                return [], self._infer_ms
             return list(self._detections), self._infer_ms
 
     def detect_now(self) -> list[Detection]:
@@ -229,8 +257,9 @@ class VisionAIWorker:
             return []
         ms = round((time.monotonic() - t0) * 1000.0, 1)
         with self._lock:
-            self._detections = dets
             self._infer_ms = ms
+            if not self._paused:
+                self._detections = dets
         return list(dets)
 
     def stop(self) -> None:

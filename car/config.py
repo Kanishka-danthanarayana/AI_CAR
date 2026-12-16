@@ -160,7 +160,7 @@ class CarSettings:
     llm_size: str = "smart"           # "fast" = Qwen2.5-0.5B (about 3x quicker), "smart" = Qwen2.5-1.5B
     lan_llm_url: Optional[str] = None   # Optional OpenAI-compatible LAN URL (e.g. Ollama on PC)
     lan_llm_model: str = "qwen2.5:7b"
-    yolo_conf: float = 0.42
+    yolo_conf: float = 0.34
     follow_target_class: str = "person"
 
     @property
