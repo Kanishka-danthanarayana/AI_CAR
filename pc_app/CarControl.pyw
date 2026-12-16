@@ -510,6 +510,9 @@ class CarControlApp:
         entry.bind("<Return>", lambda _e: self._search_now())
         FlatButton(manual, "Search", self._search_now, "secondary", self.ui_scale, size=9,
                    pad_x=12, height=30).pack(side="left")
+        self.shutdown_btn = FlatButton(manual, "\u23fb  Shut down Pi", self._shutdown_pi, "danger",
+                                       self.ui_scale, size=9, pad_x=12, height=30)
+        self.shutdown_btn.pack(side="right")
 
         # Car card (packed before the Wi-Fi card so it always keeps its space)
         car = self._card(page)
@@ -595,7 +598,7 @@ class CarControlApp:
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         self._online = enabled
-        buttons = [self.scan_btn, self.stop_btn, *self._row_buttons]
+        buttons = [self.scan_btn, self.stop_btn, self.shutdown_btn, *self._row_buttons]
         if not self._opening_web:
             buttons += [self.start_btn, self.open_btn]
         for b in buttons:
@@ -951,6 +954,26 @@ class CarControlApp:
         self.car_label.config(text="Stopping...", fg=TEXT)
         self._bg(lambda: agent_request(host, "POST", "/car/stop", timeout=30),
                  lambda r: self._render_car(r.get("car") or {}))
+
+    def _shutdown_pi(self) -> None:
+        host = self.host
+        if not host or not self._online:
+            return
+        ok = self._dialog(
+            "Shut down Orange Pi?",
+            "This will stop the car app safely and power off the Orange Pi.",
+            [("Cancel", False, "ghost"), ("Shut down Pi", True, "danger")],
+            tone=BAD,
+        ).result
+        if not ok:
+            return
+        self.pill.set("Shutting down", WARN)
+        self.pi_label.config(text="Shutting down Orange Pi...")
+        self._set_controls_enabled(False)
+        self._bg(
+            lambda: agent_request(host, "POST", "/pi/shutdown", timeout=10),
+            lambda _r: self._set_detail("Powering off cleanly. Wait until the Pi LED stops blinking before unplugging power."),
+        )
 
     def _launch_car_app(self, start: bool) -> None:
         """Start the car app if asked (or if it is not running), wait for its web page, then open it."""

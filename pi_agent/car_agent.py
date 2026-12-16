@@ -11,6 +11,7 @@ HTTP API (port 8765, every request needs the X-Car-Token header):
     POST /wifi/connect        {"ssid": str, "password": str | null}  (null = saved password, "" = open network)
     POST /car/start           {"mode": str}
     POST /car/stop
+    POST /pi/shutdown         Stop car app and power off the Orange Pi
     GET  /car/log             Last lines of the car app log
 
 UDP discovery (port 8766): a datagram starting with CAR_AGENT_DISCOVER gets a
@@ -511,6 +512,22 @@ class Discovery:
                     pass
 
 
+def _shutdown_pi_worker(car: CarProcess) -> None:
+    # Let the HTTP response flush back to Car Control before tearing down Wi-Fi / OS
+    time.sleep(0.4)
+    try:
+        car.stop()
+    except Exception as exc:
+        log(f"stop before shutdown failed: {exc}")
+    for cmd in (["systemctl", "poweroff"], ["shutdown", "-h", "now"]):
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            continue
+    log("poweroff command failed")
+
+
 # --------------------------------------------------------------------------- #
 # HTTP API
 # --------------------------------------------------------------------------- #
@@ -597,6 +614,10 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess):
                 elif path == "/car/stop":
                     car.stop()
                     self._send({"ok": True, "car": car.status()})
+                elif path == "/pi/shutdown":
+                    log("poweroff requested via agent API")
+                    threading.Thread(target=_shutdown_pi_worker, args=(car,), daemon=True).start()
+                    self._send({"ok": True, "status": "shutting_down"}, HTTPStatus.ACCEPTED)
                 else:
                     self._send({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             except (ValueError, KeyError) as exc:
