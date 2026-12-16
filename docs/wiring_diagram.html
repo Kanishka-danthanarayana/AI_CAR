@@ -430,6 +430,197 @@
         </svg>
       </div>
     </div>
+
+    <div class="table-card" id="rs7FullLayout">
+      <h2>
+        <span>1:18 Audi RS7 Sportback — Full Electronics Floorplan (Exact Component Dimensions · 3 px = 1 mm)</span>
+        <span style="font-size:0.76rem;font-weight:500;color:var(--muted)">105×36 mm 2S LiPo Floorpan Bay · Solid = Floor/Deck · Dashed = Upper Glass/Dash Layer</span>
+      </h2>
+      <div style="background:#070c16;border:1px solid var(--border);border-radius:12px;padding:10px;overflow-x:auto;">
+        <svg viewBox="0 0 1120 550" style="min-width:860px;width:100%;height:auto;display:block;" aria-label="1:18 Audi RS7 exact-dimension top-view electronics placement">
+          <defs>
+            <linearGradient id="rs7Body2" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#111d30"/>
+              <stop offset="50%" stop-color="#162640"/>
+              <stop offset="100%" stop-color="#0f192b"/>
+            </linearGradient>
+            <linearGradient id="rs7Glass2" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#0b1729" stop-opacity="0.72"/>
+              <stop offset="100%" stop-color="#132540" stop-opacity="0.62"/>
+            </linearGradient>
+          </defs>
+
+          <!-- Center & Axle Axes (3 SVG px = 1 mm) -->
+          <line x1="120" y1="280" x2="995" y2="280" stroke="#1e293b" stroke-width="1" stroke-dasharray="6,4"/>
+          <line x1="292" y1="90" x2="292" y2="475" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+          <line x1="780" y1="90" x2="780" y2="475" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+
+          <!-- 4 Wheels at exact Front (X=292) & Rear (X=780) axles -->
+          <rect x="234" y="114" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+          <rect x="234" y="421" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+          <rect x="722" y="114" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+          <rect x="722" y="421" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+
+          <!-- Exact-Ratio 1:18 Audi RS7 Widebody Outer Shell -->
+          <path d="M 140,280
+                   C 140,208 148,144 176,128
+                   L 222,120
+                   Q 292,107 362,120
+                   L 710,120
+                   Q 780,107 850,120
+                   L 928,128
+                   C 962,138 975,196 975,280
+                   C 975,364 962,422 928,432
+                   L 850,440
+                   Q 780,453 710,440
+                   L 362,440
+                   Q 292,453 222,440
+                   L 176,432
+                   C 148,416 140,352 140,280 Z"
+                fill="url(#rs7Body2)" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.72"/>
+
+          <!-- Side Mirrors -->
+          <polygon points="348,118 372,98 386,104 366,122" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+          <polygon points="348,442 372,462 386,456 366,438" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+
+          <!-- Greenhouse outline (subtle dashed boundary so floorpan modules are crystal clear) -->
+          <path d="M 335,172 Q 375,148 450,148 L 775,152 Q 852,162 894,200 L 894,360 Q 852,398 775,408 L 450,412 Q 375,412 335,388 Z"
+                fill="url(#rs7Glass2)" stroke="#334155" stroke-width="1.2" stroke-dasharray="5,4"/>
+
+          <!-- ============ FLOOR / DECK COMPONENTS (EXACT 3 px = 1 mm FOOTPRINTS) ============ -->
+
+          <!-- 1. LARGE 2S LIPO BATTERY BAY: 105 x 36 mm (315 x 108 px) -->
+          <rect x="368" y="226" width="315" height="108" rx="8" fill="#3a0d1b" stroke="#f43f5e" stroke-width="2.2"/>
+          <text x="593" y="274" text-anchor="middle" fill="#ffe4e6" font-size="11.5" font-weight="700">2S 7.4V LiPo Battery Bay</text>
+          <text x="593" y="291" text-anchor="middle" fill="#fda4af" font-size="9.5">105 × 36 mm (1500–2200 mAh)</text>
+
+          <!-- 2. LEFT SILL POWER CLUSTER (zero-slack LiPo tap) -->
+          <!-- Fixed 5V Buck (MP1584/XL): 22 x 17 mm (66 x 51 px) -->
+          <rect x="382" y="152" width="66" height="51" rx="5" fill="#350c0c" stroke="#ef4444" stroke-width="1.7"/>
+          <text x="415" y="174" text-anchor="middle" fill="#fecaca" font-size="9.2" font-weight="700">5V Buck</text>
+          <text x="415" y="187" text-anchor="middle" fill="#fca5a5" font-size="8">22×17mm</text>
+
+          <!-- Mini360 4.2V Buck: 17 x 11 mm (51 x 33 px) -->
+          <rect x="462" y="160" width="51" height="33" rx="4" fill="#332608" stroke="#eab308" stroke-width="1.6"/>
+          <text x="487" y="175" text-anchor="middle" fill="#fef08a" font-size="8.2" font-weight="700">4.2V Buck</text>
+          <text x="487" y="186" text-anchor="middle" fill="#fde047" font-size="7.3">17×11mm</text>
+
+          <!-- LiPo ADC Divider: 14 x 8 mm (42 x 24 px) -->
+          <rect x="526" y="164" width="42" height="24" rx="4" fill="#2c1d06" stroke="#fbbf24" stroke-width="1.4"/>
+          <text x="547" y="176" text-anchor="middle" fill="#fde68a" font-size="7.5" font-weight="700">ADC</text>
+          <text x="547" y="185" text-anchor="middle" fill="#fcd34d" font-size="6.8">14×8mm</text>
+
+          <!-- 3. RIGHT SILL ESP32-D + DOOR SERVO -->
+          <!-- GS-1502 Door Servo: 21 x 15 mm (63 x 45 px) -->
+          <rect x="480" y="366" width="63" height="45" rx="5" fill="#0b2917" stroke="#22c55e" stroke-width="1.7"/>
+          <text x="511" y="386" text-anchor="middle" fill="#dcfce7" font-size="8.6" font-weight="700">Door Servo</text>
+          <text x="511" y="399" text-anchor="middle" fill="#86efac" font-size="7.5">21×15mm</text>
+
+          <!-- ESP32-D DevKitC: 54 x 28 mm (162 x 84 px) -->
+          <rect x="550" y="342" width="162" height="84" rx="6" fill="#082828" stroke="#14b8a6" stroke-width="1.9"/>
+          <text x="631" y="379" text-anchor="middle" fill="#ccfbf1" font-size="11.2" font-weight="700">ESP32-D DevKitC</text>
+          <text x="631" y="396" text-anchor="middle" fill="#5eead4" font-size="9">54 × 28 mm · 100Hz Co-Proc</text>
+
+          <!-- 4. NOSE TCA9548A + FRONT AXLE STEERING SERVO + 6x VL53L0X (13 x 10.5 mm) -->
+          <!-- TCA9548A Mux: 22 x 18 mm (66 x 54 px) -->
+          <rect x="194" y="253" width="66" height="54" rx="5" fill="#082f49" stroke="#06b6d4" stroke-width="1.7"/>
+          <text x="227" y="277" text-anchor="middle" fill="#e0f2fe" font-size="8.8" font-weight="700">TCA9548A</text>
+          <text x="227" y="290" text-anchor="middle" fill="#67e8f9" font-size="7.6">22×18mm</text>
+
+          <!-- GS-1502 Steering Servo: 21 x 15 mm (63 x 45 px) -->
+          <rect x="272" y="257" width="63" height="45" rx="5" fill="#0b2917" stroke="#22c55e" stroke-width="1.7"/>
+          <text x="303" y="277" text-anchor="middle" fill="#dcfce7" font-size="8.6" font-weight="700">Steer Servo</text>
+          <text x="303" y="290" text-anchor="middle" fill="#86efac" font-size="7.5">21×15mm</text>
+
+          <!-- 6x GY-530 VL53L0X PCBs: 10.5 x 13 mm (31.5 x 39 px) -->
+          <!-- #1 Front-Center (CH0) -->
+          <rect x="142" y="260.5" width="31.5" height="39" rx="3" fill="#083344" stroke="#22d3ee" stroke-width="1.5"/>
+          <text x="158" y="278" text-anchor="middle" fill="#ecfeff" font-size="7.2" font-weight="700">ToF1</text>
+          <text x="158" y="288" text-anchor="middle" fill="#67e8f9" font-size="6.4">CH0</text>
+          <!-- #2 Under-Chin Cliff (CH1) -->
+          <rect x="158" y="308" width="31.5" height="39" rx="3" fill="#082f49" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3,2"/>
+          <text x="174" y="325" text-anchor="middle" fill="#fde68a" font-size="7.2" font-weight="700">Cliff</text>
+          <text x="174" y="335" text-anchor="middle" fill="#fbbf24" font-size="6.4">CH1</text>
+          <!-- #3 Front-Left (CH2) -->
+          <g transform="translate(164,152) rotate(28)">
+            <rect x="-15.7" y="-19.5" width="31.5" height="39" rx="3" fill="#083344" stroke="#22d3ee" stroke-width="1.5"/>
+            <text x="0" y="-2" text-anchor="middle" fill="#ecfeff" font-size="7.2" font-weight="700">ToF3</text>
+            <text x="0" y="8" text-anchor="middle" fill="#67e8f9" font-size="6.4">CH2</text>
+          </g>
+          <!-- #4 Front-Right (CH3) -->
+          <g transform="translate(164,408) rotate(-28)">
+            <rect x="-15.7" y="-19.5" width="31.5" height="39" rx="3" fill="#083344" stroke="#22d3ee" stroke-width="1.5"/>
+            <text x="0" y="-2" text-anchor="middle" fill="#ecfeff" font-size="7.2" font-weight="700">ToF4</text>
+            <text x="0" y="8" text-anchor="middle" fill="#67e8f9" font-size="6.4">CH3</text>
+          </g>
+          <!-- #5 Rear-Left (CH4) -->
+          <g transform="translate(946,162) rotate(-22)">
+            <rect x="-15.7" y="-19.5" width="31.5" height="39" rx="3" fill="#0b2917" stroke="#4ade80" stroke-width="1.5"/>
+            <text x="0" y="-2" text-anchor="middle" fill="#dcfce7" font-size="7.2" font-weight="700">ToF5</text>
+            <text x="0" y="8" text-anchor="middle" fill="#86efac" font-size="6.4">CH4</text>
+          </g>
+          <!-- #6 Rear-Right (CH5) -->
+          <g transform="translate(946,398) rotate(22)">
+            <rect x="-15.7" y="-19.5" width="31.5" height="39" rx="3" fill="#0b2917" stroke="#4ade80" stroke-width="1.5"/>
+            <text x="0" y="-2" text-anchor="middle" fill="#dcfce7" font-size="7.2" font-weight="700">ToF6</text>
+            <text x="0" y="8" text-anchor="middle" fill="#86efac" font-size="6.4">CH5</text>
+          </g>
+
+          <!-- 5. REAR AXLE + FASTBACK DECK (Zero Overlap) -->
+          <!-- DRV8833 Motor Driver: 18 x 15 mm (54 x 45 px) -->
+          <rect x="724" y="206" width="54" height="45" rx="4" fill="#0b2917" stroke="#22c55e" stroke-width="1.6"/>
+          <text x="751" y="226" text-anchor="middle" fill="#dcfce7" font-size="8.2" font-weight="700">DRV8833</text>
+          <text x="751" y="238" text-anchor="middle" fill="#86efac" font-size="7.2">18×15mm</text>
+
+          <!-- 614 Coreless Motor: 14 x 6 mm (42 x 18 px) -->
+          <rect x="758" y="271" width="42" height="18" rx="3" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
+          <text x="779" y="283" text-anchor="middle" fill="#f8fafc" font-size="7.2" font-weight="700">614 14×6</text>
+
+          <!-- MAX98357A Amp: 18 x 17 mm (54 x 51 px) -->
+          <rect x="792" y="174" width="54" height="51" rx="4" fill="#3a0d27" stroke="#ec4899" stroke-width="1.6"/>
+          <text x="819" y="196" text-anchor="middle" fill="#fce7f3" font-size="8" font-weight="700">MAX98357</text>
+          <text x="819" y="209" text-anchor="middle" fill="#f9a8d4" font-size="7.2">18×17mm</text>
+
+          <!-- 4 Ohm 3W Speaker: 28 mm diameter (r = 42 px) -->
+          <circle cx="898" cy="208" r="42" fill="#2c0b1e" stroke="#ec4899" stroke-width="1.8"/>
+          <circle cx="898" cy="208" r="18" fill="#180611" stroke="#f472b6" stroke-width="1.1"/>
+          <text x="898" y="205" text-anchor="middle" fill="#fce7f3" font-size="8.5" font-weight="700">Speaker</text>
+          <text x="898" y="217" text-anchor="middle" fill="#f9a8d4" font-size="7.5">Ø 28mm</text>
+
+          <!-- Orange Pi Zero 3W 6GB: 65 x 30 mm (195 x 90 px) -->
+          <rect x="725" y="298" width="195" height="90" rx="7" fill="#172047" stroke="#818cf8" stroke-width="2"/>
+          <text x="822" y="338" text-anchor="middle" fill="#e0e7ff" font-size="11" font-weight="700">Orange Pi Zero 3W 6GB</text>
+          <text x="822" y="355" text-anchor="middle" fill="#a5b4fc" font-size="9">65 × 30 mm · Rear Hatch Deck</text>
+
+          <!-- ============ UPPER DASH / WINDSHIELD LAYER (DASHED) ============ -->
+          <!-- 1.3" ST7789 IPS (28 x 39 mm PCB, tilted ~55 deg = 54 x 117 px top projection) -->
+          <rect x="348" y="221" width="54" height="117" rx="5" fill="rgba(36,16,58,0.82)" stroke="#a855f7" stroke-width="1.7" stroke-dasharray="4,3"/>
+          <text x="375" y="274" text-anchor="middle" fill="#f3e8ff" font-size="8.8" font-weight="700">ST7789</text>
+          <text x="375" y="287" text-anchor="middle" fill="#d8b4fe" font-size="7.4">28×39mm</text>
+          <text x="375" y="299" text-anchor="middle" fill="#c084fc" font-size="7">(Angled)</text>
+
+          <!-- 1080P USB Camera: 30 x 25 mm (90 x 75 px) at upper windshield -->
+          <rect x="412" y="242" width="90" height="75" rx="5" fill="rgba(11,34,69,0.82)" stroke="#3b82f6" stroke-width="1.6" stroke-dasharray="4,3"/>
+          <circle cx="426" cy="279" r="9" fill="#071326" stroke="#60a5fa" stroke-width="1.3"/>
+          <text x="462" y="276" text-anchor="middle" fill="#dbeafe" font-size="8.6" font-weight="700">1080P Cam</text>
+          <text x="462" y="289" text-anchor="middle" fill="#93c5fd" font-size="7.4">30×25mm</text>
+
+          <!-- INMP441 I2S Mic: 14 x 14 mm (42 x 42 px) on front roof A-pillar -->
+          <rect x="414" y="366" width="42" height="42" rx="6" fill="rgba(58,13,39,0.85)" stroke="#ec4899" stroke-width="1.6" stroke-dasharray="4,3"/>
+          <text x="435" y="385" text-anchor="middle" fill="#fce7f3" font-size="7.6" font-weight="700">Mic</text>
+          <text x="435" y="396" text-anchor="middle" fill="#f9a8d4" font-size="6.8">14×14</text>
+
+          <!-- Scale & Footprint Callouts -->
+          <g stroke="#475569" stroke-width="1.1" fill="#94a3b8" font-size="9.2" text-anchor="middle">
+            <line x1="140" y1="455" x2="140" y2="516"/><line x1="975" y1="455" x2="975" y2="516"/>
+            <line x1="140" y1="504" x2="975" y2="504" stroke="#64748b"/>
+            <rect x="330" y="494" width="456" height="18" fill="#070c16" stroke="none"/>
+            <text x="558" y="507" stroke="none" fill="#cbd5e1" font-weight="700">Scale 1:18 (3 px = 1 mm) · Shell 278.3 × 108.3 mm · Dedicated LiPo Bay 105 × 36 mm</text>
+            <text x="558" y="534" stroke="none" fill="#8ea1bc" font-size="9">6× GY-530 ToFs = 13×10.5 mm each · Orange Pi Zero 3W = 65×30 mm · ESP32-D = 54×28 mm · Servos = 21×15 mm · 5V Buck = 22×17 mm · Left Sill spare space: 44×24 mm</text>
+          </g>
+        </svg>
+      </div>
+    </div>
   </div>
 
 <script>
