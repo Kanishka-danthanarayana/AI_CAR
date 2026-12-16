@@ -25,6 +25,11 @@ class Esp32Telemetry:
     safety_reason: str
     actual_throttle: float
     timestamp: float
+    front_left_mm: Optional[int] = None
+    front_right_mm: Optional[int] = None
+    rear_left_mm: Optional[int] = None
+    rear_right_mm: Optional[int] = None
+    rear_present: bool = False
 
 
 def detect_esp32_ports(preferred: Optional[str] = None) -> list[str]:
@@ -107,6 +112,10 @@ class Esp32Bridge:
                 pass
         return False
 
+    @staticmethod
+    def _opt_mm(val: object) -> Optional[int]:
+        return int(val) if isinstance(val, (int, float)) and val >= 0 else None
+
     def _parse_line(self, line: str) -> bool:
         try:
             data = json.loads(line)
@@ -114,11 +123,11 @@ class Esp32Bridge:
             return False
         if not isinstance(data, dict) or "st" not in data:
             return False
-        f_raw = data.get("f", -1)
-        c_raw = data.get("c", -1)
+        fc_val = self._opt_mm(data.get("fc"))
+        f_val = fc_val if fc_val is not None else self._opt_mm(data.get("f"))
         telem = Esp32Telemetry(
-            front_mm=int(f_raw) if isinstance(f_raw, (int, float)) and f_raw >= 0 else None,
-            cliff_mm=int(c_raw) if isinstance(c_raw, (int, float)) and c_raw >= 0 else None,
+            front_mm=f_val,
+            cliff_mm=self._opt_mm(data.get("c")),
             front_present=bool(data.get("fo", 0)),
             cliff_present=bool(data.get("co", 0)),
             batt_v=float(data["bv"]) if data.get("bv") is not None else None,
@@ -126,6 +135,11 @@ class Esp32Bridge:
             safety_reason=str(data.get("st", "OK")),
             actual_throttle=float(data.get("thr", 0.0)),
             timestamp=time.monotonic(),
+            front_left_mm=self._opt_mm(data.get("fl")),
+            front_right_mm=self._opt_mm(data.get("fr")),
+            rear_left_mm=self._opt_mm(data.get("rl")),
+            rear_right_mm=self._opt_mm(data.get("rr")),
+            rear_present=bool(data.get("ro", 0)),
         )
         with self._lock:
             self._latest = telem
@@ -152,6 +166,11 @@ class Esp32Bridge:
             timestamp=t.timestamp,
             front_expected=t.front_present,
             cliff_expected=t.cliff_present,
+            front_left_mm=t.front_left_mm,
+            front_right_mm=t.front_right_mm,
+            rear_left_mm=t.rear_left_mm,
+            rear_right_mm=t.rear_right_mm,
+            rear_expected=t.rear_present,
         )
 
     def send_control(

@@ -138,7 +138,7 @@
     <button class="pill active" data-cat="all">All Connections</button>
     <button class="pill" data-cat="power">Power &amp; Batt ADC</button>
     <button class="pill" data-cat="link">Pi ↔ ESP32 UART7</button>
-    <button class="pill" data-cat="tof">VL53L0X ToF (I2C)</button>
+    <button class="pill" data-cat="tof">6× VL53L0X + TCA9548A</button>
     <button class="pill" data-cat="display">ST7789 Face (VSPI)</button>
     <button class="pill" data-cat="motion">Motor &amp; Servos (PWM)</button>
     <button class="pill" data-cat="i2s">I2S0 Audio (Pi)</button>
@@ -177,7 +177,7 @@
     <div class="diagram-layout">
       <div class="diagram-card">
         <div class="svg-wrap">
-          <svg id="schematic" viewBox="0 0 1560 980" xmlns="http://www.w3.org/2000/svg"></svg>
+          <svg id="schematic" viewBox="0 0 1630 980" xmlns="http://www.w3.org/2000/svg"></svg>
         </div>
       </div>
 
@@ -363,16 +363,16 @@
             <!-- ZONE 1 COMPONENTS -->
             <rect x="58" y="156" width="54" height="58" rx="6" fill="#082f49" stroke="#06b6d4" stroke-width="1.8"/>
             <text x="85" y="179" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-weight="700">Front</text>
-            <text x="85" y="191" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-weight="700">ToF</text>
-            <text x="85" y="203" text-anchor="middle" fill="#67e8f9" font-size="8">Grille</text>
+            <text x="85" y="191" text-anchor="middle" fill="#e0f2fe" font-size="9.2" font-weight="700">L/C/R</text>
+            <text x="85" y="203" text-anchor="middle" fill="#67e8f9" font-size="8">3× ToF</text>
 
             <rect x="64" y="220" width="76" height="36" rx="5" fill="#082f49" stroke="#06b6d4" stroke-width="1.6" stroke-dasharray="3,2"/>
             <text x="102" y="236" text-anchor="middle" fill="#cffafe" font-size="9" font-weight="700">Cliff ToF ↓</text>
             <text x="102" y="248" text-anchor="middle" fill="#67e8f9" font-size="8">Under Chin</text>
 
-            <rect x="122" y="106" width="72" height="40" rx="5" fill="#0b1f33" stroke="#06b6d4" stroke-dasharray="3,2"/>
-            <text x="158" y="124" text-anchor="middle" fill="#a5f3fc" font-size="8.6" font-weight="700">4-Wire Bus</text>
-            <text x="158" y="136" text-anchor="middle" fill="#67e8f9" font-size="7.6">+2 XSHUT</text>
+            <rect x="122" y="106" width="76" height="40" rx="5" fill="#0b1f33" stroke="#06b6d4" stroke-dasharray="3,2"/>
+            <text x="160" y="124" text-anchor="middle" fill="#a5f3fc" font-size="8.6" font-weight="700">TCA9548A</text>
+            <text x="160" y="136" text-anchor="middle" fill="#67e8f9" font-size="7.6">0x70 6-Ch</text>
 
             <!-- ZONE 2 COMPONENTS -->
             <rect x="214" y="156" width="66" height="58" rx="6" fill="#0c2a18" stroke="#22c55e" stroke-width="1.8"/>
@@ -502,9 +502,9 @@
               <thead><tr><th>Zone</th><th>Parts Mounted</th><th>Best Placement &amp; Wire Routing</th></tr></thead>
               <tbody>
                 <tr>
-                  <td><span class="badge" style="background:var(--i2c)">1. Front Nose</span></td>
-                  <td><code>Front VL53L0X</code><br><code>Cliff VL53L0X</code></td>
-                  <td>Front ToF behind Singleframe grille mesh; Cliff ToF recessed under front splitter facing floor (~35–70 mm) ahead of front wheels. Daisy-chain <code>3V3/GND/SDA/SCL</code> between both ToFs + ST7789 (1 trunk + 2 thin <code>XSHUT</code> leads to ESP32-D).</td>
+                  <td><span class="badge" style="background:var(--i2c)">1. Front &amp; Corners</span></td>
+                  <td><code>TCA9548A (0x70)</code><br><code>Front L/C/R + Cliff</code><br><code>Rear L/R VL53L0X</code></td>
+                  <td>Connect <code>TCA9548A</code> on ESP32-D <code>GPIO21/22</code>: <code>CH0</code> Front Center, <code>CH1</code> Under-Chin Cliff, <code>CH2/3</code> Front L/R corners (~28° out), <code>CH4/5</code> Rear L/R bumper corners (reverse stop). All 6 modules stay at <code>0x29</code> (legacy 2-ToF <code>XSHUT GPIO25/26</code> fallback still works automatically).</td>
                 </tr>
                 <tr>
                   <td><span class="badge" style="background:var(--spi)">2. Dash &amp; Glass</span></td>
@@ -522,9 +522,9 @@
                   <td>Sportback rear deck gives wide flat room for Orange Pi Zero 3W 6GB + heatsink/fan—cut tiny vents under rear hatch glass for cool airflow during Whisper/Qwen runs. Keep MAX98357A + speaker in rear trunk corner away from front roof mic.</td>
                 </tr>
                 <tr>
-                  <td><span class="badge" style="background:var(--pwm)">5. Rear Axle</span></td>
-                  <td><code>DRV8833</code><br><code>614 Motor</code></td>
-                  <td>Mount DRV8833 immediately ahead of rear differential gearbox; ultra-short thick motor leads cut EMI spikes from reaching I2C, I2S, or UART7.</td>
+                  <td><span class="badge" style="background:var(--pwm)">5. Rear Bumper &amp; Axle</span></td>
+                  <td><code>DRV8833</code> · <code>614 Motor</code><br><code>Rear L/R VL53L0X</code></td>
+                  <td>Mount DRV8833 immediately ahead of rear differential gearbox; ultra-short thick motor leads cut EMI spikes. Angle Rear L/R ToFs (~20° out) in rear bumper corners wired forward to <code>TCA9548A CH4/5</code>.</td>
                 </tr>
               </tbody>
             </table>
@@ -593,14 +593,14 @@ const OPI_PINS = [
 const ESP_PINS_TABLE = [
   { gpio:"VIN (5V)", bus:"5V",   to:"5V Buck OUT+ (powers ESP32 3.3V reg)" },
   { gpio:"GND",      bus:"GND",  to:"Common GND (Pi Pin 20 + Bucks + Sensors)" },
-  { gpio:"3V3",      bus:"3.3V", to:"ST7789 VCC + Both VL53L0X VCC" },
+  { gpio:"3V3",      bus:"3.3V", to:"ST7789 VCC + TCA9548A & VL53L0X Array" },
   { gpio:"GPIO16 (RX2)", bus:"UART", to:"Orange Pi Pin 16 (PL2 / UART7 TX)" },
   { gpio:"GPIO17 (TX2)", bus:"UART", to:"Orange Pi Pin 18 (PL3 / UART7 RX)" },
   { gpio:"GPIO34 (ADC1)", bus:"ADC",  to:"100k/47k LiPo Voltage Divider Midpoint" },
-  { gpio:"GPIO21 (SDA)",  bus:"I2C",  to:"Front + Cliff VL53L0X SDA" },
-  { gpio:"GPIO22 (SCL)",  bus:"I2C",  to:"Front + Cliff VL53L0X SCL" },
-  { gpio:"GPIO25",        bus:"I2C",  to:"Front VL53L0X XSHUT (0x30)" },
-  { gpio:"GPIO26",        bus:"I2C",  to:"Cliff VL53L0X XSHUT (0x31)" },
+  { gpio:"GPIO21 (SDA)",  bus:"I2C",  to:"TCA9548A SDA (0x70, 400 kHz)" },
+  { gpio:"GPIO22 (SCL)",  bus:"I2C",  to:"TCA9548A SCL (0x70, 400 kHz)" },
+  { gpio:"GPIO25",        bus:"I2C",  to:"Optional Legacy Front XSHUT (0x30 fallback)" },
+  { gpio:"GPIO26",        bus:"I2C",  to:"Optional Legacy Cliff XSHUT (0x31 fallback)" },
   { gpio:"GPIO18 (SCK)",  bus:"SPI",  to:"ST7789 SCL / SCK (VSPI)" },
   { gpio:"GPIO23 (MOSI)", bus:"SPI",  to:"ST7789 SDA / MOSI (VSPI)" },
   { gpio:"GPIO5 (CS)",    bus:"SPI",  to:"ST7789 CS (leave open if no CS pin)" },
@@ -658,18 +658,21 @@ const MODULES = [
     pins:[ {id:"sig", label:"SIG (GPIO14)", side:"left"},
            {id:"v", label:"+ 4.2V", side:"right"}, {id:"g", label:"- GND", side:"right"} ] },
 
-  // Right-Bottom: 3.3V Display & ToF daisy-chained vertically on left edge
+  // Right-Bottom: 3.3V Display & TCA9548A -> 6-Sensor VL53L0X Array
   { id:"st7789", cat:"display", x:1100, y:572, w:245, h:192, color:COLORS["SPI"], title:"1.3\" ST7789 IPS (VSPI)", sub:"240×240 · ESP32 Auto-Dim BLK",
     pins:[ {id:"sck", label:"SCL/SCK (GPIO18)", side:"left"}, {id:"mosi", label:"SDA/MOSI (GPIO23)", side:"left"},
            {id:"cs", label:"CS (GPIO5)", side:"left"}, {id:"dc", label:"DC (GPIO2)", side:"left"},
            {id:"rst", label:"RES/RST (GPIO4)", side:"left"}, {id:"blk", label:"BLK PWM (GPIO15)", side:"left"},
            {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"} ] },
-  { id:"tof1", cat:"tof", x:1100, y:776, w:245, h:92, color:COLORS["I2C"], title:"Front VL53L0X ToF (0x30)", sub:"Stop 160mm · Shared I2C Trunk",
-    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
-           {id:"sda", label:"SDA", side:"left"}, {id:"scl", label:"SCL", side:"left"}, {id:"xshut", label:"XSHUT (GPIO25)", side:"left"} ] },
-  { id:"tof2", cat:"tof", x:1100, y:878, w:245, h:92, color:COLORS["I2C"], title:"Cliff VL53L0X ToF (0x31)", sub:">115mm Drop · Daisy-chained",
-    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
-           {id:"sda", label:"SDA", side:"left"}, {id:"scl", label:"SCL", side:"left"}, {id:"xshut", label:"XSHUT (GPIO26)", side:"left"} ] }
+  { id:"tca9548", cat:"tof", x:1100, y:776, w:245, h:152, color:COLORS["I2C"], title:"TCA9548A I2C Mux (0x70)", sub:"All VL53L0X stay 0x29 · 0 extra XSHUT",
+    pins:[ {id:"vcc", label:"VIN (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
+           {id:"sda", label:"SDA (GPIO21)", side:"left"}, {id:"scl", label:"SCL (GPIO22)", side:"left"},
+           {id:"ch03", label:"SD0-3 / SC0-3 (Front + Cliff)", side:"right"},
+           {id:"ch45", label:"SD4-5 / SC4-5 (Rear L / R)", side:"right"} ] },
+  { id:"tof_front", cat:"tof", x:1388, y:742, w:225, h:105, color:COLORS["I2C"], title:"Front 4× VL53L0X (0x29)", sub:"CH0 FC · CH1 Cliff · CH2 FL · CH3 FR",
+    pins:[ {id:"bus", label:"Mux CH0–CH3 + 3.3V/GND", side:"left"} ] },
+  { id:"tof_rear", cat:"tof", x:1388, y:862, w:225, h:92, color:COLORS["I2C"], title:"Rear 2× VL53L0X (0x29)", sub:"CH4 Rear-L · CH5 Rear-R · Rev Stop",
+    pins:[ {id:"bus", label:"Mux CH4–CH5 + 3.3V/GND", side:"left"} ] }
 ];
 
 const CONNECTIONS = [
@@ -709,17 +712,12 @@ const CONNECTIONS = [
   { cat:"display", type:"SPI",  from:"esp.gpio4",  to:"st7789.rst",  fromTxt:"ESP32-D GPIO4", toTxt:"ST7789 RES/RST", note:"Hardware reset" },
   { cat:"display", type:"SPI",  from:"esp.gpio15", to:"st7789.blk",  fromTxt:"ESP32-D GPIO15 (PWM)", toTxt:"ST7789 BLK", note:"Auto-dims in Eco sleep mode" },
 
-  { cat:"tof", type:"3.3V", from:"st7789.vcc", to:"tof1.vcc",   fromTxt:"ST7789 3.3V", toTxt:"Front VL53L0X VCC", note:"Short 3.3V tap to Front ToF" },
-  { cat:"tof", type:"GND",  from:"st7789.gnd", to:"tof1.gnd",   fromTxt:"ST7789 GND",  toTxt:"Front VL53L0X GND", note:"Short GND tap to Front ToF" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio21", to:"tof1.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"Front VL53L0X SDA", note:"Shared I2C SDA (400 kHz)" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio22", to:"tof1.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"Front VL53L0X SCL", note:"Shared I2C SCL (400 kHz)" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio25", to:"tof1.xshut", fromTxt:"ESP32-D GPIO25", toTxt:"Front VL53L0X XSHUT", note:"Assigns address 0x30 at boot" },
-
-  { cat:"tof", type:"3.3V", from:"tof1.vcc",   to:"tof2.vcc",   fromTxt:"Front ToF 3.3V", toTxt:"Cliff VL53L0X VCC", note:"Tiny daisy-chain jumper" },
-  { cat:"tof", type:"GND",  from:"tof1.gnd",   to:"tof2.gnd",   fromTxt:"Front ToF GND",  toTxt:"Cliff VL53L0X GND", note:"Tiny daisy-chain jumper" },
-  { cat:"tof", type:"I2C",  from:"tof1.sda",   to:"tof2.sda",   fromTxt:"Front ToF SDA",  toTxt:"Cliff VL53L0X SDA", note:"Shared I2C SDA jumper" },
-  { cat:"tof", type:"I2C",  from:"tof1.scl",   to:"tof2.scl",   fromTxt:"Front ToF SCL",  toTxt:"Cliff VL53L0X SCL", note:"Shared I2C SCL jumper" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio26", to:"tof2.xshut", fromTxt:"ESP32-D GPIO26", toTxt:"Cliff VL53L0X XSHUT", note:"Assigns address 0x31 at boot" },
+  { cat:"tof", type:"3.3V", from:"st7789.vcc", to:"tca9548.vcc",   fromTxt:"ST7789 3.3V", toTxt:"TCA9548A VIN (3.3V)", note:"Shared 3.3V tap (feeds mux + sensors)" },
+  { cat:"tof", type:"GND",  from:"st7789.gnd", to:"tca9548.gnd",   fromTxt:"ST7789 GND",  toTxt:"TCA9548A GND",       note:"Shared GND tap" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio21", to:"tca9548.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"TCA9548A SDA", note:"Master I2C SDA @ 400 kHz (0x70)" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio22", to:"tca9548.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"TCA9548A SCL", note:"Master I2C SCL @ 400 kHz (0x70)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch03", to:"tof_front.bus", fromTxt:"TCA9548A CH0–CH3", toTxt:"Front C/Cliff/L/R VL53L0X", note:"CH0 Front-C · CH1 Cliff · CH2 FL · CH3 FR" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch45", to:"tof_rear.bus",  fromTxt:"TCA9548A CH4–CH5", toTxt:"Rear L/R VL53L0X",          note:"CH4 Rear-L · CH5 Rear-R (reverse safety)" },
 
   // Motor & Servos
   { cat:"motion", type:"PWM", from:"esp.gpio32",  to:"drv8833.in1",   fromTxt:"ESP32-D GPIO32", toTxt:"DRV8833 IN1", note:"20 kHz Forward PWM" },

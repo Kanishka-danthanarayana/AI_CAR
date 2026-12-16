@@ -9,8 +9,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from car.ai.llm_brain import LanLLMClient, fast_reply
+from car.config import CarSettings
 from car.hal.esp32_bridge import Esp32Bridge
 from car.power import PowerManager
+from car.safety import SafetySupervisor
+from car.sensors.vl53l0x import ToFReading
 
 
 def main() -> None:
@@ -24,6 +27,27 @@ def main() -> None:
     assert t.safety_reason == "OK" and t.front_present and t.cliff_present
     tof = b.read_tof()
     assert tof.front_mm == 312 and tof.cliff_mm == 48
+
+    # 1b. Multi-VL53L0X corner telemetry, steering hint, and forward/reverse safety
+    ok_multi = b._parse_line(
+        '{"f":145,"fc":480,"fl":145,"fr":620,"rl":190,"rr":510,"c":52,"bv":7.9,"bp":75,"st":"OBSTACLE_STOP","thr":0.0,"fo":1,"co":1,"ro":1}'
+    )
+    assert ok_multi
+    tm = b.read_tof()
+    assert tm.front_mm == 480 and tm.front_left_mm == 145 and tm.front_right_mm == 620
+    assert tm.rear_left_mm == 190 and tm.rear_right_mm == 510 and tm.rear_expected
+    assert tm.min_front_mm == 145 and tm.min_rear_mm == 190
+    hint = tm.steer_hint(380)
+    assert hint is not None and hint > 0  # Left obstacle steers right (+)
+
+    sup = SafetySupervisor(CarSettings())
+    d_fwd = sup.evaluate(0.6, tm)
+    assert d_fwd.obstacle_blocked and d_fwd.safe_throttle == 0.0 and d_fwd.reason == "OBS:145mm"
+    d_rev = sup.evaluate(-0.5, tm)
+    assert d_rev.safe_throttle < 0.0 and abs(d_rev.safe_throttle) < 0.5 and d_rev.reason == "REAR_SLOW:190mm"
+    tm_rear_stop = ToFReading(front_mm=500, cliff_mm=50, timestamp=time.monotonic(), front_expected=True, cliff_expected=True, rear_left_mm=120, rear_right_mm=400, rear_expected=True)
+    d_rear_stop = sup.evaluate(-0.5, tm_rear_stop)
+    assert d_rear_stop.obstacle_blocked and d_rear_stop.safe_throttle == 0.0 and d_rear_stop.reason == "REAR_OBS:120mm"
 
     # 2. PowerManager eco idle transition & wake
     pm = PowerManager(idle_delay_s=0.05, profile="auto")

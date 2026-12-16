@@ -111,6 +111,12 @@ class AutonomousCar:
         self._telemetry: dict[str, Any] = {
             "mode": "idle",
             "front_mm": None,
+            "front_center_mm": None,
+            "front_left_mm": None,
+            "front_right_mm": None,
+            "rear_left_mm": None,
+            "rear_right_mm": None,
+            "rear_mm": None,
             "cliff_mm": None,
             "throttle": 0.0,
             "steer": 0.0,
@@ -375,6 +381,7 @@ class AutonomousCar:
             "Camera": self.camera is not None and self.camera.connected,
             "Front ToF": (esp.front_present if esp_ok and esp is not None else (self.tof is not None and self.tof.front_present)),
             "Cliff ToF": (esp.cliff_present if esp_ok and esp is not None else (self.tof is not None and self.tof.cliff_present)),
+            "Rear ToF": (esp.rear_present if esp_ok and esp is not None else (self.tof is not None and self.tof.rear_present)),
             "Motor": esp_ok or (self.motor is not None),
             "Steering": esp_ok or (self.steering is not None),
             "Door": esp_ok or (self.door is not None),
@@ -890,6 +897,9 @@ class AutonomousCar:
 
             elif mode == "follow":
                 req_thr, steer, found = compute_follow_control(dets, self.settings.follow_target_class)
+                tof_steer = tof.steer_hint(self.settings.obstacle_slow_mm + 60)
+                if found and tof_steer is not None and req_thr > 0.05:
+                    steer = max(-1.0, min(1.0, 0.45 * steer + 0.55 * tof_steer))
                 decision = self.safety.evaluate(req_thr, tof)
                 applied_thr = decision.safe_throttle
                 if self.steering is not None:
@@ -900,12 +910,12 @@ class AutonomousCar:
                 mood = "curious" if found else "listening"
 
             elif mode == "gps_follow":
-                # Check camera/YOLO for centered outdoor obstacles
-                vision_avoid: Optional[float] = None
+                # Check ToF front corners + camera/YOLO for centered obstacles
+                vision_avoid: Optional[float] = tof.steer_hint(self.settings.obstacle_slow_mm + 80)
                 large_center = [d for d in dets if d.area_ratio > 0.14 and abs(d.center_x_norm) < 0.35]
-                if large_center:
+                if vision_avoid is None and large_center:
                     vision_avoid = -0.85 if large_center[0].center_x_norm >= 0 else 0.85
-                elif self.camera is not None:
+                elif vision_avoid is None and self.camera is not None:
                     frame = self.camera.get_frame()
                     if frame is not None:
                         vis = self._free_path(frame)
@@ -929,7 +939,8 @@ class AutonomousCar:
                     if self.motor is not None:
                         self.motor.brake()
                     self.voice.beep_async(330 if decision.cliff_detected else 520, 0.12)
-                    recover_steer = vision_avoid if vision_avoid is not None else -0.8
+                    avoid_dir = vision_avoid if vision_avoid is not None else 0.8
+                    recover_steer = -avoid_dir
                     recover_until = t0 + 0.55
                     applied_thr = 0.0
                 else:
@@ -951,9 +962,12 @@ class AutonomousCar:
                         vision_steer = vis.steer_hint
                         vision_clear = vis.clear_score
 
-                # Semantic YOLO avoidance bias if a large object sits centered ahead
+                # Corner ToF avoidance overrides vision hint when a close side/corner object appears
+                tof_steer = tof.steer_hint(self.settings.obstacle_slow_mm + 80)
                 large_center = [d for d in dets if d.area_ratio > 0.16 and abs(d.center_x_norm) < 0.35]
-                if large_center:
+                if tof_steer is not None:
+                    vision_steer = tof_steer
+                elif large_center:
                     vision_steer = -0.85 if large_center[0].center_x_norm >= 0 else 0.85
 
                 if t0 < recover_until:
@@ -1009,7 +1023,8 @@ class AutonomousCar:
                     self.door.release()
 
             if self.face is not None:
-                f_str = "--" if tof.front_mm is None else f"{tof.front_mm}mm"
+                eff_f = tof.min_front_mm
+                f_str = "--" if eff_f is None else f"{eff_f}mm"
                 c_str = "--" if tof.cliff_mm is None else f"{tof.cliff_mm}mm"
                 self.face.render(
                     mood=mood,
@@ -1021,7 +1036,13 @@ class AutonomousCar:
             with self._state_lock:
                 self._telemetry = {
                     "mode": mode,
-                    "front_mm": tof.front_mm,
+                    "front_mm": tof.min_front_mm,
+                    "front_center_mm": tof.front_mm,
+                    "front_left_mm": tof.front_left_mm,
+                    "front_right_mm": tof.front_right_mm,
+                    "rear_left_mm": tof.rear_left_mm,
+                    "rear_right_mm": tof.rear_right_mm,
+                    "rear_mm": tof.min_rear_mm,
                     "cliff_mm": tof.cliff_mm,
                     "throttle": applied_thr,
                     "steer": steer,
@@ -1118,7 +1139,13 @@ class AutonomousCar:
                     self.face.render(mood=decision.mood, gaze_x=steer, status_text=f"TELEOP {decision.reason}")
                 with self._state_lock:
                     self._telemetry["mode"] = "teleop"
-                    self._telemetry["front_mm"] = tof.front_mm
+                    self._telemetry["front_mm"] = tof.min_front_mm
+                    self._telemetry["front_center_mm"] = tof.front_mm
+                    self._telemetry["front_left_mm"] = tof.front_left_mm
+                    self._telemetry["front_right_mm"] = tof.front_right_mm
+                    self._telemetry["rear_left_mm"] = tof.rear_left_mm
+                    self._telemetry["rear_right_mm"] = tof.rear_right_mm
+                    self._telemetry["rear_mm"] = tof.min_rear_mm
                     self._telemetry["cliff_mm"] = tof.cliff_mm
                     self._telemetry["throttle"] = decision.safe_throttle
                     self._telemetry["steer"] = steer

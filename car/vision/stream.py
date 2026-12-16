@@ -225,7 +225,7 @@ _DASHBOARD_HTML = """<!doctype html>
     .wheel line { stroke: #2a303c; stroke-width: 1.5; }
     .wheel.front { transition: transform .25s ease; }
     #door { transition: transform .4s ease; }
-    #tofBeam, #beamL, #beamR, #speedLines { transition: opacity .3s, fill .3s; }
+    #tofBeam, #tofBeamFL, #tofBeamFR, #tofBeamRL, #tofBeamRR, #beamL, #beamR, #speedLines { transition: opacity .3s, fill .3s; }
     #hlL, #hlR, #tlL, #tlR { transition: fill .2s; }
     .scanner { animation: kittScan 1.6s ease-in-out infinite alternate; }
     @keyframes kittScan { from { transform: translateX(0); } to { transform: translateX(40px); } }
@@ -343,6 +343,8 @@ _DASHBOARD_HTML = """<!doctype html>
         <div class="stats">
           <div class="stat"><div class="k">Front</div><div class="v" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
           <div class="stat"><div class="k">Cliff</div><div class="v" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
+          <div class="stat"><div class="k">Front L / R</div><div class="v small" id="frontLrMm">--</div></div>
+          <div class="stat"><div class="k">Rear L / R</div><div class="v small" id="rearLrMm">--</div></div>
           <div class="stat"><div class="k">Throttle</div><div class="v" id="thrVal">--</div></div>
           <div class="stat"><div class="k">Steering</div><div class="v" id="strVal">--</div></div>
           <div class="stat"><div class="k">Door</div><div class="v" id="doorVal">--</div></div>
@@ -456,7 +458,11 @@ _DASHBOARD_HTML = """<!doctype html>
           <g id="carBody">
             <polygon id="beamL" points="98,52 72,0 116,0" fill="url(#beamGrad)" opacity="0"/>
             <polygon id="beamR" points="162,52 144,0 188,0" fill="url(#beamGrad)" opacity="0"/>
+            <polygon id="tofBeamFL" points="88,54 52,22 78,12" fill="#22c55e" opacity="0"/>
             <polygon id="tofBeam" points="130,44 106,6 154,6" fill="#22c55e" opacity="0.18"/>
+            <polygon id="tofBeamFR" points="172,54 182,12 208,22" fill="#22c55e" opacity="0"/>
+            <polygon id="tofBeamRL" points="90,256 56,282 78,292" fill="#22c55e" opacity="0"/>
+            <polygon id="tofBeamRR" points="170,256 182,292 204,282" fill="#22c55e" opacity="0"/>
             <text id="tofLabel" x="130" y="14" text-anchor="middle" class="svgtxt">--</text>
 
             <!-- RS7 Wide Stance Wheels -->
@@ -526,7 +532,8 @@ _DASHBOARD_HTML = """<!doctype html>
             <!-- Animated Right-Side Sportback Door -->
             <g id="door" style="transform-origin:180px 144px"><rect x="178" y="144" width="4" height="42" rx="2" fill="#6ba1ff"/></g>
           </g>
-          <text id="cliffLabel" x="130" y="292" text-anchor="middle" class="svgtxt">--</text>
+          <text id="rearTofLabel" x="130" y="279" text-anchor="middle" class="svgtxt"></text>
+          <text id="cliffLabel" x="130" y="294" text-anchor="middle" class="svgtxt">--</text>
         </svg>
         <div class="car-banner" id="carBanner"></div>
       </div>
@@ -760,10 +767,15 @@ _DASHBOARD_HTML = """<!doctype html>
         wifiVal.textContent = w.rssi_dbm != null ? `${w.rssi_dbm} dBm` : (w.state || '--');
         uptimeVal.textContent = h.uptime_s != null ? fmtUptime(h.uptime_s) : '--';
 
+        const fmtMm = v => v != null ? v + ' mm' : '--';
         frontMm.textContent = d.front_mm != null ? d.front_mm + ' mm' : 'N/A';
         frontBar.style.width = d.front_mm != null ? Math.min(100, (d.front_mm / 1000) * 100) + '%' : '0%';
         cliffMm.textContent = d.cliff_mm != null ? d.cliff_mm + ' mm' : 'N/A';
         cliffBar.style.width = d.cliff_mm != null ? Math.min(100, (d.cliff_mm / 300) * 100) + '%' : '0%';
+        frontLrMm.textContent = (d.front_left_mm != null || d.front_right_mm != null)
+          ? `${fmtMm(d.front_left_mm)} / ${fmtMm(d.front_right_mm)}` : 'N/A';
+        rearLrMm.textContent = (d.rear_left_mm != null || d.rear_right_mm != null)
+          ? `${fmtMm(d.rear_left_mm)} / ${fmtMm(d.rear_right_mm)}` : 'N/A';
         thrVal.textContent = d.throttle != null ? Math.round(d.throttle * 100) + '%' : '0%';
         strVal.textContent = d.steer != null ? Math.round(d.steer * 100) + '%' : '0%';
         doorVal.textContent = d.door_open ? 'Open' : 'Closed';
@@ -852,17 +864,36 @@ _DASHBOARD_HTML = """<!doctype html>
       door.style.transform = d.door_open ? 'rotate(-65deg)' : 'rotate(0deg)';
       scanner.style.animationDuration = moving ? '0.7s' : (active ? '1.1s' : '1.8s');
 
+      const tofTone = v => v == null ? '#5c6476' : (v < 160 ? '#ef4444' : (v < 320 ? '#f5a524' : '#22c55e'));
+      const paintCornerBeam = (el, v, ox, oy, dx, dy) => {
+        if (!el) return;
+        if (v == null) { el.setAttribute('opacity', 0); return; }
+        const len = Math.max(14, Math.min(36, v / 1000 * 36));
+        const px = -dy * 0.34, py = dx * 0.34;
+        const tx = ox + dx * len, ty = oy + dy * len;
+        el.setAttribute('points', `${ox},${oy} ${(tx - px * len).toFixed(1)},${(ty - py * len).toFixed(1)} ${(tx + px * len).toFixed(1)},${(ty + py * len).toFixed(1)}`);
+        el.style.fill = tofTone(v);
+        el.setAttribute('opacity', v < 320 ? 0.6 : 0.28);
+      };
+
+      const fc = d.front_center_mm != null ? d.front_center_mm : d.front_mm;
       const f = d.front_mm;
-      const len = f == null ? 30 : Math.max(16, Math.min(44, f / 1000 * 44));
+      const len = fc == null ? 30 : Math.max(16, Math.min(44, fc / 1000 * 44));
       tofBeam.setAttribute('points', `130,46 ${130 - len * 0.55},${46 - len} ${130 + len * 0.55},${46 - len}`);
-      tofBeam.style.fill = f == null ? '#5c6476' : (f < 160 ? '#ef4444' : (f < 320 ? '#f5a524' : '#22c55e'));
-      tofBeam.setAttribute('opacity', f != null && f < 320 ? 0.6 : 0.3);
+      tofBeam.style.fill = tofTone(fc);
+      tofBeam.setAttribute('opacity', fc != null ? (fc < 320 ? 0.6 : 0.3) : (f == null ? 0.15 : 0));
+      paintCornerBeam(tofBeamFL, d.front_left_mm, 88, 54, -0.68, -0.73);
+      paintCornerBeam(tofBeamFR, d.front_right_mm, 172, 54, 0.68, -0.73);
+      paintCornerBeam(tofBeamRL, d.rear_left_mm, 90, 256, -0.62, 0.78);
+      paintCornerBeam(tofBeamRR, d.rear_right_mm, 170, 256, 0.62, 0.78);
+
       tofLabel.textContent = f == null ? 'Front: no sensor' : `Front ${f} mm`;
       tofLabel.setAttribute('y', 46 - len - 4 < 10 ? 10 : 46 - len - 4);
+      rearTofLabel.textContent = d.rear_mm == null ? '' : `Rear ${d.rear_mm} mm`;
       cliffLabel.textContent = d.cliff_mm == null ? 'Cliff: no sensor' : `Cliff ${d.cliff_mm} mm`;
 
       const reason = String(d.reason || '');
-      const alert = /(CLIFF|OBS|FAULT|WATCHDOG|ESTOP)/.test(reason) && !/OK$/.test(reason);
+      const alert = /(REAR|CLIFF|OBS|FAULT|WATCHDOG|ESTOP)/.test(reason) && !/OK$/.test(reason);
       carView.classList.toggle('alert', alert);
       carBanner.textContent = alert ? reason.replace(/_/g, ' ') : '';
 

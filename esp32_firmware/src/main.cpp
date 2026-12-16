@@ -2,8 +2,8 @@
  * ESP32-D Real-Time Co-Processor ("Spinal Cord") for Orange Pi Zero 3W AI Car
  *
  * Responsibilities (100 Hz deterministic loop):
- *  - Dual VL53L0X Time-of-Flight (Front 0x30 + Cliff 0x31)
- *  - Real-time safety supervisor (obstacle stop/slow, cliff drop, 500ms Pi watchdog)
+ *  - Multi-VL53L0X ToF Array via TCA9548A 0x70 mux (CH0..CH5: Front C/L/R, Cliff, Rear L/R) or Dual XSHUT fallback (0x30/0x31)
+ *  - Real-time safety supervisor (corner obstacle stop/slow, reverse stop, cliff drop, 500ms Pi watchdog)
  *  - DRV8833 20 kHz PWM drive with slew-rate ramping & auto nSLEEP power-saving
  *  - 2x GS-1502 50 Hz servos (steering + door) with auto-release to save power
  *  - 2S LiPo battery ADC monitor on GPIO34 (100k / 47k divider) + low-voltage cutoff
@@ -82,10 +82,21 @@ static constexpr uint32_t TELEMETRY_HZ_MS  = 25;   // 40 Hz telemetry to Pi
 
 // -------------------- Globals --------------------
 HardwareSerial PiSerial(2);
-VL53L0X tofFront;
-VL53L0X tofCliff;
-bool frontOk = false;
-bool cliffOk = false;
+enum TofSlot : uint8_t {
+  TOF_FRONT_C = 0,  // CH0: Front Center
+  TOF_CLIFF   = 1,  // CH1: Front Cliff (downward)
+  TOF_FRONT_L = 2,  // CH2: Front-Left corner
+  TOF_FRONT_R = 3,  // CH3: Front-Right corner
+  TOF_REAR_L  = 4,  // CH4: Rear-Left corner
+  TOF_REAR_R  = 5,  // CH5: Rear-Right corner
+  TOF_COUNT   = 6
+};
+static constexpr uint8_t TCA9548A_ADDR = 0x70;
+VL53L0X  tofSensors[TOF_COUNT];
+bool     tofOk[TOF_COUNT]     = {false};
+int      tofMm[TOF_COUNT]     = {-1, -1, -1, -1, -1, -1};
+uint32_t tofLastMs[TOF_COUNT] = {0};
+bool     hasTcaMux            = false;
 
 SPIClass vspi(VSPI);
 Adafruit_ST7789 tft(&vspi, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
@@ -111,8 +122,6 @@ uint32_t doorMovedMs  = 0;
 bool steerReleased    = false;
 bool doorReleased     = false;
 
-int frontMm = -1;
-int cliffMm = -1;
 float battV = 7.8f;
 int battPct = 80;
 bool lowBattLockout = false;
@@ -182,34 +191,58 @@ static void updateServos(uint32_t now) {
   }
 }
 
+static void tcaSelect(int8_t ch) {
+  Wire.beginTransmission(TCA9548A_ADDR);
+  Wire.write((ch >= 0 && ch < 8) ? (uint8_t)(1u << ch) : 0u);
+  Wire.endTransmission();
+}
+
+static bool initLegacyTofSlot(int pin, uint8_t idx, uint8_t addr) {
+  digitalWrite(pin, HIGH);
+  delay(15);
+  tofSensors[idx].setTimeout(35);
+  if (tofSensors[idx].init()) {
+    tofSensors[idx].setAddress(addr);
+    tofSensors[idx].startContinuous(20);
+    tofOk[idx] = true;
+    return true;
+  }
+  digitalWrite(pin, LOW);
+  return false;
+}
+
 static void initTofSensors() {
   pinMode(PIN_TOF_FRONT_XSHUT, OUTPUT);
   pinMode(PIN_TOF_CLIFF_XSHUT, OUTPUT);
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
+
+  Wire.beginTransmission(TCA9548A_ADDR);
+  hasTcaMux = (Wire.endTransmission() == 0);
+
+  if (hasTcaMux) {
+    // Keep any directly wired XSHUT pins enabled when using TCA9548A channels CH0..CH5
+    digitalWrite(PIN_TOF_FRONT_XSHUT, HIGH);
+    digitalWrite(PIN_TOF_CLIFF_XSHUT, HIGH);
+    delay(15);
+    for (uint8_t ch = 0; ch < TOF_COUNT; ++ch) {
+      tcaSelect((int8_t)ch);
+      delay(4);
+      tofSensors[ch].setTimeout(35);
+      if (tofSensors[ch].init()) {
+        tofSensors[ch].startContinuous(20);
+        tofOk[ch] = true;
+      }
+    }
+    tcaSelect(-1);
+    return;
+  }
+
+  // Legacy 2-sensor direct I2C fallback (XSHUT GPIO25 -> 0x30, GPIO26 -> 0x31)
   digitalWrite(PIN_TOF_FRONT_XSHUT, LOW);
   digitalWrite(PIN_TOF_CLIFF_XSHUT, LOW);
   delay(15);
-
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
-
-  // Boot front sensor -> reassign to 0x30
-  digitalWrite(PIN_TOF_FRONT_XSHUT, HIGH);
-  delay(15);
-  tofFront.setTimeout(35);
-  if (tofFront.init()) {
-    tofFront.setAddress(0x30);
-    tofFront.startContinuous(20);
-    frontOk = true;
-  }
-
-  // Boot cliff sensor -> reassign to 0x31
-  digitalWrite(PIN_TOF_CLIFF_XSHUT, HIGH);
-  delay(15);
-  tofCliff.setTimeout(35);
-  if (tofCliff.init()) {
-    tofCliff.setAddress(0x31);
-    tofCliff.startContinuous(20);
-    cliffOk = true;
-  }
+  initLegacyTofSlot(PIN_TOF_FRONT_XSHUT, TOF_FRONT_C, 0x30);
+  initLegacyTofSlot(PIN_TOF_CLIFF_XSHUT, TOF_CLIFF,   0x31);
 }
 
 static void readBattery() {
@@ -230,15 +263,33 @@ static void readBattery() {
   lowBattLockout = (battV < BATT_CUTOFF_V);
 }
 
+static int minTofValues(int a, int b, int c = -1) {
+  int best = -1;
+  int vals[3] = {a, b, c};
+  for (int v : vals) {
+    if (v >= 0 && (best < 0 || v < best)) best = v;
+  }
+  return best;
+}
+
 static void readTof() {
-  if (frontOk) {
-    uint16_t d = tofFront.readRangeContinuousMillimeters();
-    frontMm = tofFront.timeoutOccurred() ? -1 : (d > 2200 ? 2200 : (int)d);
+  uint32_t now = millis();
+  for (uint8_t i = 0; i < TOF_COUNT; ++i) {
+    if (!tofOk[i]) continue;
+    if (hasTcaMux) tcaSelect((int8_t)i);
+    if ((tofSensors[i].readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07) != 0) {
+      uint16_t d = tofSensors[i].readRangeContinuousMillimeters();
+      if (tofSensors[i].timeoutOccurred()) {
+        tofMm[i] = -1;
+      } else {
+        tofMm[i] = (d > 2200) ? 2200 : (int)d;
+        tofLastMs[i] = now;
+      }
+    } else if (tofLastMs[i] > 0 && (now - tofLastMs[i] > 200)) {
+      tofMm[i] = -1;
+    }
   }
-  if (cliffOk) {
-    uint16_t d = tofCliff.readRangeContinuousMillimeters();
-    cliffMm = tofCliff.timeoutOccurred() ? -1 : (d > 2200 ? 2200 : (int)d);
-  }
+  if (hasTcaMux) tcaSelect(-1);
 }
 
 static float evaluateSafety(uint32_t now, float reqThr) {
@@ -254,27 +305,47 @@ static float evaluateSafety(uint32_t now, float reqThr) {
     safetyReason = (fabsf(reqThr) > 0.02f) ? "SAFETY_BYPASS" : "MANUAL_IDLE";
     return reqThr;
   }
+  bool anyFrontOk = tofOk[TOF_FRONT_C] || tofOk[TOF_FRONT_L] || tofOk[TOF_FRONT_R];
+  int frontMin = minTofValues(tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
+  bool anyRearOk = tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
+  int rearMin = minTofValues(tofMm[TOF_REAR_L], tofMm[TOF_REAR_R]);
+
   if (reqThr > 0.02f) {
-    if (cliffOk && cliffMm < 0) {
+    if (tofOk[TOF_CLIFF] && tofMm[TOF_CLIFF] < 0) {
       safetyReason = "TOF_FAULT_CLIFF";
       return 0.0f;
     }
-    if (cliffOk && cliffMm > CLIFF_DROP_MM) {
+    if (tofOk[TOF_CLIFF] && tofMm[TOF_CLIFF] > CLIFF_DROP_MM) {
       safetyReason = "CLIFF_DROP";
       return 0.0f;
     }
-    if (frontOk && frontMm < 0) {
+    if (anyFrontOk && frontMin < 0) {
       safetyReason = "TOF_FAULT_FRONT";
       return 0.0f;
     }
-    if (frontOk && frontMm < OBSTACLE_STOP_MM) {
+    if (frontMin >= 0 && frontMin < OBSTACLE_STOP_MM) {
       safetyReason = "OBSTACLE_STOP";
       return 0.0f;
     }
-    if (frontOk && frontMm < OBSTACLE_SLOW_MM) {
+    if (frontMin >= 0 && frontMin < OBSTACLE_SLOW_MM) {
       float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
-      float scale = max(0.30f, (frontMm - OBSTACLE_STOP_MM) / span);
+      float scale = max(0.30f, (frontMin - OBSTACLE_STOP_MM) / span);
       safetyReason = "OBSTACLE_SLOW";
+      return reqThr * scale;
+    }
+  } else if (reqThr < -0.02f && anyRearOk) {
+    if (rearMin < 0) {
+      safetyReason = "TOF_FAULT_REAR";
+      return 0.0f;
+    }
+    if (rearMin < OBSTACLE_STOP_MM) {
+      safetyReason = "REAR_STOP";
+      return 0.0f;
+    }
+    if (rearMin < OBSTACLE_SLOW_MM) {
+      float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
+      float scale = max(0.35f, (rearMin - OBSTACLE_STOP_MM) / span);
+      safetyReason = "REAR_SLOW";
       return reqThr * scale;
     }
   }
@@ -472,7 +543,7 @@ void loop() {
 
     readTof();
     float safeTarget = evaluateSafety(now, targetThrottle);
-    if (safeTarget == 0.0f && (safetyReason == "CLIFF_DROP" || safetyReason == "OBSTACLE_STOP" || safetyReason == "WATCHDOG_STOP")) {
+    if (safeTarget == 0.0f && (safetyReason == "CLIFF_DROP" || safetyReason == "OBSTACLE_STOP" || safetyReason == "REAR_STOP" || safetyReason == "WATCHDOG_STOP")) {
       actualThrottle = 0.0f;  // instant emergency stop
     } else {
       float maxStep = SLEW_RATE_PER_S * dt;
@@ -496,12 +567,18 @@ void loop() {
   // 40 Hz telemetry back to Orange Pi (and USB bench monitor at 10 Hz)
   if (now - lastTelemMs >= TELEMETRY_HZ_MS) {
     lastTelemMs = now;
-    char out[192];
+    bool anyFrontOk = tofOk[TOF_FRONT_C] || tofOk[TOF_FRONT_L] || tofOk[TOF_FRONT_R];
+    bool anyRearOk  = tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
+    int  fMin       = minTofValues(tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
+    char out[256];
     snprintf(
       out, sizeof(out),
-      "{\"f\":%d,\"c\":%d,\"bv\":%.2f,\"bp\":%d,\"st\":\"%s\",\"thr\":%.2f,\"fo\":%d,\"co\":%d}\n",
-      frontMm, cliffMm, battV, battPct, safetyReason.c_str(), actualThrottle,
-      frontOk ? 1 : 0, cliffOk ? 1 : 0
+      "{\"f\":%d,\"c\":%d,\"fc\":%d,\"fl\":%d,\"fr\":%d,\"rl\":%d,\"rr\":%d,"
+      "\"bv\":%.2f,\"bp\":%d,\"st\":\"%s\",\"thr\":%.2f,\"fo\":%d,\"co\":%d,\"ro\":%d}\n",
+      fMin, tofMm[TOF_CLIFF], tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R],
+      tofMm[TOF_REAR_L], tofMm[TOF_REAR_R],
+      battV, battPct, safetyReason.c_str(), actualThrottle,
+      anyFrontOk ? 1 : 0, tofOk[TOF_CLIFF] ? 1 : 0, anyRearOk ? 1 : 0
     );
     PiSerial.print(out);
   }
