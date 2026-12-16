@@ -273,6 +273,7 @@ _DASHBOARD_HTML = """<!doctype html>
         <div class="right">
           <button class="btn sm" onclick="postApi('/api/camera_transform', {rotate_step:90})">Rotate 90°</button>
           <button class="btn sm" onclick="postApi('/api/camera_transform', {toggle_flip_h:true})">Mirror</button>
+          <button class="btn sm" onclick="postApi('/api/snapshot', {})" title="Save snapshot photo on car">Snap</button>
         </div>
       </div>
       <div class="cam" id="camWrap">
@@ -295,6 +296,7 @@ _DASHBOARD_HTML = """<!doctype html>
         <button id="btnAuto" onclick="setMode('autonomous')">Auto AI</button>
         <button id="btnFollow" onclick="setMode('follow')">Follow</button>
         <button id="btnGps" onclick="setMode('gps_follow')">To phone</button>
+        <button id="btnSentry" onclick="setMode('sentry')">Sentry</button>
         <button onclick="sendEstop()" style="color:#fca5a5;">E-Stop</button>
       </div>
 
@@ -383,8 +385,10 @@ _DASHBOARD_HTML = """<!doctype html>
     <!-- Assistant -->
     <section class="card span-8">
       <div class="card-head">
-        <h2>AI assistant</h2><span class="sub">Offline chat, music, tutor and web search</span>
+        <h2>Bee assistant</h2><span class="sub">Memory, timers, music queue, tutor &amp; search</span>
         <div class="right">
+          <span class="pill" id="timersPill" style="display:none;"></span>
+          <span class="pill" id="chatModePill" style="display:none;cursor:pointer;" onclick="postApi('/api/chat',{text:'stop chatting'})" title="Click to return to Bee wake-word mode" data-tone="ok">Chat: On</span>
           <button class="btn sm" id="spkBtn" onclick="toggleLaptopSpeaker()" title="Play the car's voice on this laptop too">Laptop speaker: Off</button>
           <button class="btn sm" id="micBtn" onclick="toggleLaptopMic()" title="Talk to the car through this laptop's microphone">Laptop mic: Off</button>
         </div>
@@ -690,13 +694,13 @@ _DASHBOARD_HTML = """<!doctype html>
 
     function safetyTone(reason) {
       const r = String(reason || '');
-      if (/^(OK|IDLE|MANUAL_READY|MANUAL_IDLE)$/.test(r) || r.includes('LOCKED') && r.endsWith('OK')) return 'ok';
+      if (/^(OK|IDLE|MANUAL_READY|MANUAL_IDLE|SENTRY:WATCH)$/.test(r) || r.includes('LOCKED') && r.endsWith('OK')) return 'ok';
       if (/(CLIFF|OBS|FAULT|WATCHDOG|ESTOP|BYPASS)/.test(r)) return 'danger';
-      if (/SLOW|SEARCH/.test(r)) return 'warn';
+      if (/SLOW|SEARCH|SENTRY:PERSON/.test(r)) return 'warn';
       return '';
     }
 
-    const modeNames = {idle: 'Idle', manual: 'Manual', autonomous: 'Auto AI', follow: 'Follow', gps_follow: 'To phone'};
+    const modeNames = {idle: 'Idle', manual: 'Manual', autonomous: 'Auto AI', follow: 'Follow', gps_follow: 'To phone', sentry: 'Sentry'};
     phoneLink.innerHTML = `Phone beacon <a href="https://${esc(location.hostname)}:8443/phone" target="_blank" style="color:var(--accent);text-decoration:none;">https://${esc(location.hostname)}:8443/phone</a>`;
 
     const camImg = document.getElementById('camImg');
@@ -729,6 +733,7 @@ _DASHBOARD_HTML = """<!doctype html>
         btnAuto.classList.toggle('active', d.mode === 'autonomous');
         btnFollow.classList.toggle('active', d.mode === 'follow');
         btnGps.classList.toggle('active', d.mode === 'gps_follow');
+        btnSentry.classList.toggle('active', d.mode === 'sentry');
 
         const th = d.thermal || {};
         thermalVal.textContent = th.temp_c != null ? `${Math.round(th.temp_c)}°C${th.throttled ? ' · cooling' : ''}` : '--';
@@ -800,10 +805,19 @@ _DASHBOARD_HTML = """<!doctype html>
         ).join(''))) chatBox.scrollTop = chatBox.scrollHeight;
 
         const mus = d.music || {};
+        const qSuffix = mus.queue_len ? ` (+${mus.queue_len})` : '';
         musicStatus.textContent = mus.playing
-          ? `${mus.paused ? 'Paused' : 'Playing'}: ${(mus.title || '').slice(0, 24)}`
-          : 'Idle';
+          ? `${mus.paused ? 'Paused' : 'Playing'}: ${(mus.title || '').slice(0, 22)}${qSuffix}`
+          : (mus.queue_len ? `Queued: ${mus.queue_len}` : 'Idle');
         musicStatus.dataset.tone = mus.playing ? (mus.paused ? '' : 'ok') : '';
+        chatModePill.style.display = d.chat_mode ? '' : 'none';
+        if (d.timers > 0) {
+          timersPill.style.display = '';
+          timersPill.textContent = `${d.timers} timer${d.timers > 1 ? 's' : ''}`;
+          timersPill.dataset.tone = 'warn';
+        } else {
+          timersPill.style.display = 'none';
+        }
         syncWebMusic(mus);
         camRotPill.textContent = `${d.camera_rotation ?? 0}°${d.camera_flip_h ? ' · mirrored' : ''}`;
         const tut = d.tutor || {};

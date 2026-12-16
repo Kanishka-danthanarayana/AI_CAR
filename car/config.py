@@ -215,6 +215,10 @@ class CarSettings:
         return Path(__file__).resolve().parent.parent / "config" / "ai.json"
 
     @property
+    def memory_path(self) -> Path:
+        return Path(__file__).resolve().parent.parent / "config" / "bee_memory.json"
+
+    @property
     def yt_dlp_bin(self) -> str:
         venv_bin = Path(__file__).resolve().parent.parent / ".venv" / "bin" / "yt-dlp"
         return str(venv_bin) if venv_bin.exists() else "yt-dlp"

@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+from collections import deque
 from typing import Any, Optional
 
 from car.config import detect_alsa_card
@@ -46,6 +47,8 @@ class MusicPlayer:
         self._paused: bool = False
         self._tts_ducked: bool = False
         self._paused_pos_s: float = 0.0
+        self._queue: deque[str] = deque(maxlen=25)
+        self._auto_next_busy: bool = False
 
     @property
     def available(self) -> bool:
@@ -71,7 +74,56 @@ class MusicPlayer:
                 "title": self._title if playing else None,
                 "generation": self._generation if playing else 0,
                 "volume": self._volume,
+                "queue_len": len(self._queue),
             }
+
+    @property
+    def current_title(self) -> Optional[str]:
+        with self._lock:
+            return self._title if self._stream_url else None
+
+    def enqueue(self, query: str) -> int:
+        clean = query.strip()
+        if not clean:
+            return len(self._queue)
+        with self._lock:
+            self._queue.append(clean)
+            return len(self._queue)
+
+    def pop_queued(self) -> Optional[str]:
+        with self._lock:
+            return self._queue.popleft() if self._queue else None
+
+    def list_queue(self) -> list[str]:
+        with self._lock:
+            return list(self._queue)
+
+    def clear_queue(self) -> None:
+        with self._lock:
+            self._queue.clear()
+
+    def poll_auto_next(self) -> Optional[tuple[bool, str]]:
+        """Advance to the next queued song when the current mpv track finishes naturally."""
+        with self._lock:
+            if (
+                self._stream_url is None
+                or self._paused
+                or self._tts_ducked
+                or self._auto_next_busy
+                or not self._queue
+                or self._proc is None
+            ):
+                return None
+            rc = self._proc.poll()
+            if rc is None:
+                return None
+            next_q = self._queue.popleft()
+            self._auto_next_busy = True
+        try:
+            return self.play(next_q)
+        finally:
+            with self._lock:
+                self._auto_next_busy = False
 
     def get_stream_info(self, generation: Optional[int] = None) -> Optional[tuple[str, dict[str, str], str, int]]:
         """Return `(url, headers, content_type, generation)` for the active web stream."""

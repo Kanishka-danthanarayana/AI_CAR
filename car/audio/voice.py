@@ -139,6 +139,8 @@ class VoiceIO:
         self._espeak = shutil.which("espeak-ng")
         self._audio_lock = threading.Lock()
         self._tts_lock = threading.Lock()
+        self._play_proc: Optional[subprocess.Popen[bytes]] = None
+        self._stop_event = threading.Event()
         self._output_listeners: list[Callable[[bytes], None]] = []
         self.piper_available = bool(
             self.piper_bin
@@ -166,12 +168,23 @@ class VoiceIO:
         """Receive a copy of every WAV clip at the moment it starts playing on the car speaker."""
         self._output_listeners.append(listener)
 
+    def stop_speaking(self) -> None:
+        """Immediately stop any active TTS playback or pending streamed sentences."""
+        self._stop_event.set()
+        proc = self._play_proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
     def play_wav_bytes(self, wav_bytes: bytes, blocking: bool = True) -> bool:
         """Play WAV audio. With blocking=False, skip (return False) if the speaker is busy."""
         if not self._aplay:
             return False
         if not self._audio_lock.acquire(blocking=blocking):
             return False
+        self._stop_event.clear()
         try:
             if self.on_speaking:
                 self.on_speaking(True)
@@ -180,8 +193,34 @@ class VoiceIO:
                     listener(wav_bytes)
                 except Exception as exc:
                     print(f"[WARN] Audio output listener failed: {exc}")
-            subprocess.run(self._aplay_cmd(), input=_resample_wav(wav_bytes, self.sample_rate), check=False)
+            pcm_wav = _resample_wav(wav_bytes, self.sample_rate)
+            proc = subprocess.Popen(
+                self._aplay_cmd(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self._play_proc = proc
+            assert proc.stdin is not None
+            try:
+                proc.stdin.write(pcm_wav)
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            while proc.poll() is None:
+                if self._stop_event.is_set():
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    break
+                try:
+                    proc.wait(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    pass
         finally:
+            self._play_proc = None
             if self.on_speaking:
                 self.on_speaking(False)
             self._audio_lock.release()
@@ -219,8 +258,9 @@ class VoiceIO:
         clean = text.strip()
         if not clean or not self._aplay:
             return
+        self._stop_event.clear()
         wav = self._synthesize(clean, outro=self.outro)
-        if wav:
+        if wav and not self._stop_event.is_set():
             self.play_wav_bytes(wav)
 
     def speak_stream(self, sentences: Iterable[str]) -> None:
@@ -229,13 +269,16 @@ class VoiceIO:
             for _ in sentences:
                 pass
             return
+        self._stop_event.clear()
         wavs: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=3)
 
         def synth() -> None:
             try:
                 for sentence in sentences:
+                    if self._stop_event.is_set():
+                        break
                     wav = self._synthesize(sentence, outro=False)
-                    if wav:
+                    if wav and not self._stop_event.is_set():
                         wavs.put(wav)
             except Exception as exc:
                 print(f"[WARN] Streaming speech failed: {exc}")
@@ -245,9 +288,11 @@ class VoiceIO:
         threading.Thread(target=synth, name="tts-stream", daemon=True).start()
         spoke = False
         while (wav := wavs.get()) is not None:
+            if self._stop_event.is_set():
+                continue
             self.play_wav_bytes(wav)
-            spoke = True
-        if spoke and self.style == "kitt" and self.outro:
+            spoke = not self._stop_event.is_set()
+        if spoke and self.style == "kitt" and self.outro and not self._stop_event.is_set():
             self.play_wav_bytes(outro_wav())
 
     def close(self) -> None:

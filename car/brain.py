@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import select
 import signal
 import sys
@@ -27,6 +28,7 @@ import numpy as np
 
 from car.ai.assistant import AssistantRouter
 from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply
+from car.ai.memory import BeeMemory, TimerManager
 from car.audio.music import MusicPlayer
 from car.audio.relay import AudioRelay
 from car.audio.stt import VoskListener, extract_wake_command
@@ -50,7 +52,10 @@ from car.vision.stream import CameraStreamServer
 
 
 def _chat_text(resp: AIResponse) -> str:
-    return resp.reply if resp.action == "none" else f"{resp.reply} [{resp.action.replace('_', ' ')}]"
+    acts = [a for a in (resp.action, *getattr(resp, "extra_actions", ())) if a and a != "none"]
+    if not acts:
+        return resp.reply
+    return f"{resp.reply} [{' + '.join(a.replace('_', ' ') for a in acts)}]"
 
 
 class AutonomousCar:
@@ -129,6 +134,9 @@ class AutonomousCar:
             "yolo_ms": None,
             "chat_log": [],
             "gps": {},
+            "timers": 0,
+            "chat_mode": False,
+            "memory_count": 0,
             "battery": {"voltage_v": None, "percent": None},
             "power": {"profile": self.settings.power_profile, "eco": False},
             "esp32": {"connected": False, "port": None, "safety": None},
@@ -149,11 +157,27 @@ class AutonomousCar:
             SmartHomeController(self.settings.smarthome_config_path) if self.settings.smarthome_enabled else None
         )
         self.lan_llm = self._init_lan_llm()
-        self.assistant = AssistantRouter(llm=None, music=self.music, smarthome=self.smarthome,
-                                         style=self.settings.voice_style, lan_llm=self.lan_llm)
+        self.memory = BeeMemory(self.settings.memory_path)
+        self.timers = TimerManager()
+        self.assistant = AssistantRouter(
+            llm=None,
+            music=self.music,
+            smarthome=self.smarthome,
+            style=self.settings.voice_style,
+            lan_llm=self.lan_llm,
+            memory=self.memory,
+            timers=self.timers,
+        )
         self._llm_busy = False
         self._yolo_paused = False
         self._wake_until: float = 0.0
+        self._chat_mode = False
+        self._chat_mode_until: float = 0.0
+        self._chat_mode_ttl_s: float = 90.0
+        self._snapshot_dir = self.settings.models_dir.parent / "snapshots"
+        self._last_low_batt_alert_t: float = 0.0
+        self._last_thermal_alert_t: float = 0.0
+        self._last_sentry_greet_t: float = 0.0
         self._running = True
 
     def _on_tts_speaking(self, speaking: bool) -> None:
@@ -417,20 +441,58 @@ class AutonomousCar:
     def _perception_summary(self) -> str:
         t = self._get_status()
         dets = t.get("detections", [])
-        labels = list(dict.fromkeys(d["label"] for d in dets[:4]))
-        seen = ", ".join(labels) if labels else "nothing"
+        seen_items: list[str] = []
+        for d in dets[:4]:
+            x = float(d.get("x", 0.0) or 0.0)
+            pos = "left" if x < -0.22 else ("right" if x > 0.22 else "center")
+            tag = f"{d['label']}@{pos}"
+            if tag not in seen_items:
+                seen_items.append(tag)
+        seen = ", ".join(seen_items) if seen_items else "nothing"
         front = t.get("front_mm")
+        rear = t.get("rear_mm")
         ahead = f"{front / 10:.0f}cm" if front else "unknown"
+        rear_str = f", rear {rear / 10:.0f}cm" if rear else ""
         batt = t.get("battery") or {}
         batt_str = f", batt {batt['percent']}% ({batt['voltage_v']:.1f}V)" if batt.get("percent") is not None else ""
         th = t.get("thermal") or {}
         temp_str = f", SoC {th['temp_c']:.0f}C" if th.get("temp_c") is not None else ""
+        mus = t.get("music") or {}
+        mus_str = ""
+        if mus.get("playing"):
+            mus_str = f", music {'paused' if mus.get('paused') else 'playing'}: {(mus.get('title') or 'track')[:28]}"
+        t_cnt = self.timers.active_count()
+        t_str = f", {t_cnt} timers" if t_cnt else ""
+        now_str = datetime.now().strftime("%I:%M %p, %a %b %d").lstrip("0")
         esp = t.get("esp32") or {}
-        esp_str = f"on {esp.get('port')}" if esp.get("connected") else "not plugged yet"
+        esp_str = f"on {esp.get('port')}" if esp.get("connected") else "offline"
         return (
-            f"sees {seen}; front {ahead}; door {'open' if t['door_open'] else 'closed'}; "
-            f"mode {t['mode']}{batt_str}{temp_str}; ESP32-D {esp_str}"
+            f"time {now_str}; sees {seen}; front {ahead}{rear_str}; "
+            f"door {'open' if t['door_open'] else 'closed'}; mode {t['mode']}"
+            f"{batt_str}{temp_str}{mus_str}{t_str}; ESP32-D {esp_str}"
         )
+
+    def _save_snapshot(self) -> Optional[str]:
+        frame = self.camera.get_frame() if self.camera is not None else None
+        if frame is None:
+            return None
+        try:
+            self._snapshot_dir.mkdir(parents=True, exist_ok=True)
+            out = self._snapshot_dir / f"snap_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+            cv2.imwrite(str(out), frame)
+            return out.name
+        except Exception as exc:
+            print(f"[WARN] Snapshot failed: {exc}")
+            return None
+
+    def _announce_event(self, who: str, text: str, beep_hz: Optional[float] = None) -> None:
+        self.power.note_activity()
+        with self._state_lock:
+            self._chat_log.append({"role": "assistant", "who": who, "text": text})
+        if beep_hz is not None:
+            self.voice.beep_async(beep_hz, 0.14)
+        if self.voice.available and not self._llm_busy and not self._ai_busy:
+            threading.Thread(target=self.voice.speak, args=(text,), daemon=True).start()
 
     _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
     _PROMPT_MAX_AGE_S = 15.0
@@ -448,10 +510,21 @@ class AutonomousCar:
             if cmd is not None:
                 print(f"[VOICE] {who}: {raw_text!r} -> {cmd!r}", flush=True)
             now_t = time.monotonic()
+            chat_active = self._chat_mode and (now_t <= self._chat_mode_until)
+            if self._chat_mode and not chat_active:
+                self._chat_mode = False
             if cmd is None:
                 if now_t <= self._wake_until:
                     self._wake_until = 0.0
                     cmd = clean
+                elif chat_active:
+                    self._chat_mode_until = now_t + self._chat_mode_ttl_s
+                    cmd = clean
+                elif (self._llm_busy or self._ai_busy) and re.search(
+                    r"\b(?:stop talking|be quiet|shut up|quiet)\b", clean, re.I
+                ):
+                    self.voice.stop_speaking()
+                    return
                 elif cur_mode != "idle":
                     fast_safety = fast_reply(clean, self.settings.voice_style)
                     if fast_safety is not None and fast_safety.action == "idle":
@@ -462,7 +535,10 @@ class AutonomousCar:
                     return
             else:
                 self._wake_until = 0.0
+                if chat_active:
+                    self._chat_mode_until = now_t + self._chat_mode_ttl_s
             if not cmd:
+                self.voice.stop_speaking()
                 self.power.note_activity()
                 self._wake_until = now_t + self._WAKE_WINDOW_S
                 with self._state_lock:
@@ -472,6 +548,8 @@ class AutonomousCar:
                     threading.Thread(target=self.voice.speak, args=("Yes, I'm listening.",), daemon=True).start()
                 return
             clean = cmd
+        # Interrupt active TTS cleanly on accepted voice/text command
+        self.voice.stop_speaking()
         self.power.note_activity()
         fast_mus = self.assistant.try_fast_music_control(clean, car_mode=cur_mode)
         if fast_mus is not None:
@@ -490,13 +568,19 @@ class AutonomousCar:
                     self._chat_log.append({"role": "user", "who": who, "text": raw_text})
                     self._chat_log.append({"role": "assistant", "who": "Car (fast)", "text": _chat_text(fast)})
                 self._log_conversation(who, clean, "fast", fast.reply, fast.action)
-                self._apply_ai_action(fast.action, fast.mood)
+                self._apply_ai_action(fast.action, fast.mood, fast.extra_actions)
                 if not self._ai_busy and self.voice.available:
                     threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
                 return
-            is_music_play = self.assistant._parse_music_command(clean, advance=False) is not None
+            is_fast_local = (
+                self.assistant._parse_music_command(clean, advance=False) is not None
+                or bool(re.search(
+                    r"\b(?:timer|remind|remember|forget|queue|favou?rite|time|date|snapshot|photo|picture|chat\s+mode|light|fan|sentry)\b",
+                    clean, re.I,
+                ))
+            )
             # Speech heard while starting up or while busy is not queued: it would be answered late, out of context
-            if (self.llm is None and not is_music_play) or self._ai_busy or not self._ai_queue.empty():
+            if (self.llm is None and not is_fast_local) or self._ai_busy or not self._ai_queue.empty():
                 why = "still starting up" if self.llm is None else "busy answering, say it again after"
                 with self._state_lock:
                     self._chat_log.append({"role": "user", "who": who, "text": f"{raw_text}  (ignored: {why})"})
@@ -568,7 +652,7 @@ class AutonomousCar:
         if resp.stream is not None:
             self._speak_streaming_reply(resp, tag, who, text)
             return
-        self._apply_ai_action(resp.action, resp.mood)
+        self._apply_ai_action(resp.action, resp.mood, resp.extra_actions)
         self._log_conversation(who, text, resp.source, resp.reply, resp.action)
         with self._state_lock:
             self._chat_log.append({"role": "assistant", "who": tag, "text": _chat_text(resp)})
@@ -607,36 +691,68 @@ class AutonomousCar:
         self._log_conversation(who, user_text, resp.source, resp.reply, resp.action)
         with self._state_lock:
             entry["text"] = _chat_text(resp)
-        self._apply_ai_action(resp.action, resp.mood)
+        self._apply_ai_action(resp.action, resp.mood, resp.extra_actions)
 
-    def _apply_ai_action(self, action: str, mood: Optional[str]) -> None:
-        if action in ("idle", "manual", "autonomous", "follow", "gps_follow"):
-            self._handle_api_command("mode", {"mode": action})
-        elif action == "open_door":
-            self._handle_api_command("door", {"action": "open"})
-        elif action == "close_door":
-            self._handle_api_command("door", {"action": "close"})
-        elif action == "turn_left":
-            self._handle_api_command("jog", {"throttle": 0.35, "steer": -0.9, "hold_ms": 600})
-        elif action == "turn_right":
-            self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.9, "hold_ms": 600})
-        elif action == "forward":
-            self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.0, "hold_ms": 1000})
-        elif action == "backward":
-            self._handle_api_command("jog", {"throttle": -0.3, "steer": 0.0, "hold_ms": 1000})
-        elif action == "beep":
-            self._handle_api_command("beep", {})
-        elif action == "eco_mode":
-            self._handle_api_command("power", {"profile": "eco"})
-        elif action == "perf_mode":
-            self._handle_api_command("power", {"profile": "performance"})
+    def _apply_ai_action(self, action: str, mood: Optional[str], extra_actions: tuple[str, ...] = ()) -> None:
+        actions: list[str] = []
+        for a in (action, *extra_actions):
+            if a and a != "none" and a not in actions:
+                actions.append(a)
+        for act in actions:
+            if act in ("idle", "manual", "autonomous", "follow", "gps_follow", "sentry"):
+                self._handle_api_command("mode", {"mode": act})
+            elif act == "open_door":
+                self._handle_api_command("door", {"action": "open"})
+            elif act == "close_door":
+                self._handle_api_command("door", {"action": "close"})
+            elif act == "turn_left":
+                self._handle_api_command("jog", {"throttle": 0.35, "steer": -0.9, "hold_ms": 600})
+            elif act == "turn_right":
+                self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.9, "hold_ms": 600})
+            elif act == "forward":
+                self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.0, "hold_ms": 1000})
+            elif act == "backward":
+                self._handle_api_command("jog", {"throttle": -0.3, "steer": 0.0, "hold_ms": 1000})
+            elif act == "beep":
+                self._handle_api_command("beep", {})
+            elif act == "eco_mode":
+                self._handle_api_command("power", {"profile": "eco"})
+            elif act == "perf_mode":
+                self._handle_api_command("power", {"profile": "performance"})
+            elif act == "chat_on":
+                with self._state_lock:
+                    self._chat_mode = True
+                    self._chat_mode_until = time.monotonic() + self._chat_mode_ttl_s
+            elif act == "chat_off":
+                with self._state_lock:
+                    self._chat_mode = False
+                    self._chat_mode_until = 0.0
+            elif act == "snapshot":
+                self._save_snapshot()
+            elif act == "music_pause":
+                self.music.pause()
+            elif act == "music_resume":
+                self.music.resume()
+            elif act == "music_stop":
+                self.music.stop()
+            elif act == "music_next":
+                nxt = self.music.pop_queued()
+                if nxt:
+                    self.music.play(nxt)
+            elif act == "music_vol_up":
+                self.music.adjust_volume(15)
+            elif act == "music_vol_down":
+                self.music.adjust_volume(-15)
+            elif act in ("light_on", "light_off", "fan_on", "fan_off") and self.smarthome is not None:
+                dev = "light" if act.startswith("light") else "fan"
+                self.smarthome.set_power(dev, act.endswith("_on"))
         if mood:
             self._handle_api_command("mood", {"mood": mood})
 
     def _handle_api_command(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
         if action == "mode":
             mode = str(data.get("mode", "idle")).lower()
-            if mode not in ("idle", "manual", "autonomous", "follow", "gps_follow"):
+            if mode not in ("idle", "manual", "autonomous", "follow", "gps_follow", "sentry"):
                 return {"ok": False, "error": "invalid mode"}
             with self._state_lock:
                 self._mode = mode
@@ -770,6 +886,12 @@ class AutonomousCar:
                 self._submit_ai_prompt("stop practice", who="PC")
             return {"ok": True}
 
+        if action == "snapshot":
+            name = self._save_snapshot()
+            if name is None:
+                return {"ok": False, "error": "camera offline"}
+            return {"ok": True, "file": name}
+
         if action == "camera_transform":
             if self.camera is None:
                 return {"ok": False, "error": "camera offline"}
@@ -815,6 +937,9 @@ class AutonomousCar:
         period = 1.0 / self.settings.safety_poll_hz
         recover_until = 0.0
         recover_steer = 0.7
+        last_front_stuck_mm: Optional[int] = None
+        stuck_since = time.monotonic()
+        last_auto_next_t = 0.0
         no_gps = GpsFix(False, None, None, 0.0, None, 0, 0.0)
         self.safety.heartbeat()
         self.safety.start_watchdog(self._watchdog_stop)
@@ -828,6 +953,19 @@ class AutonomousCar:
             if self.thermal.update(hot) and self.vision_worker is not None:
                 state = "HOT: pausing YOLO" if self.thermal.throttled else "cool: resuming YOLO"
                 print(f"[THERMAL] {state} (SoC {hot:.1f} C)")
+
+            # Check due reminders/timers and advance queued songs
+            for label in self.timers.pop_due():
+                msg = f"Time's up! {label}." if label != "Timer" else "Time's up! Your timer finished."
+                self._announce_event("Car (timer)", msg, beep_hz=880.0)
+            if t0 - last_auto_next_t >= 0.8:
+                last_auto_next_t = t0
+                played = self.music.poll_auto_next()
+                if played is not None:
+                    _ok, _title = played
+                    if _ok:
+                        with self._state_lock:
+                            self._chat_log.append({"role": "assistant", "who": "Car (music)", "text": f"Playing next queued song: {_title}."})
 
             in_eco = self.power.update(
                 self._mode,
@@ -878,6 +1016,7 @@ class AutonomousCar:
                 "heading_deg": compass_deg,
             }
 
+            gaze_x: Optional[float] = None
             if mode == "manual":
                 req_thr = jog_thr if jog_active else 0.0
                 steer = jog_str if jog_active else 0.0
@@ -994,6 +1133,27 @@ class AutonomousCar:
                 reason = decision.reason
                 mood = decision.mood
 
+            elif mode == "sentry":
+                steer = 0.0
+                applied_thr = 0.0
+                if self.motor is not None:
+                    self.motor.coast()
+                decision = self.safety.evaluate(0.0, tof)
+                people = [d for d in dets if d.label == "person" and d.confidence >= 0.45]
+                if people:
+                    target = max(people, key=lambda d: d.area_ratio)
+                    gaze_x = max(-1.0, min(1.0, float(target.center_x_norm)))
+                    reason = "SENTRY:PERSON"
+                    mood = "alert"
+                    if t0 - self._last_sentry_greet_t >= 60.0:
+                        self._last_sentry_greet_t = t0
+                        self._save_snapshot()
+                        self._announce_event("Car (sentry)", "Hello! I spotted someone nearby.", beep_hz=988.0)
+                else:
+                    gaze_x = 0.0
+                    reason = "SENTRY:WATCH"
+                    mood = manual_mood or "listening"
+
             else:
                 steer = 0.0
                 applied_thr = 0.0
@@ -1003,6 +1163,27 @@ class AutonomousCar:
                 reason = decision.reason if decision.reason != "OK" else "IDLE"
                 mood = manual_mood or ("sleeping" if reason == "IDLE" else decision.mood)
 
+            # Anti-stuck recovery for autonomous/gps_follow when forward throttle stalls near an object
+            if mode in ("autonomous", "gps_follow") and applied_thr > 0.18 and t0 >= recover_until:
+                if tof.min_front_mm is not None and tof.min_front_mm < 900:
+                    if last_front_stuck_mm is not None and abs(tof.min_front_mm - last_front_stuck_mm) <= 10:
+                        if t0 - stuck_since >= 1.8:
+                            recover_steer = -0.85 if (tof.front_left_mm or 999) < (tof.front_right_mm or 999) else 0.85
+                            recover_until = t0 + 0.65
+                            stuck_since = t0
+                    else:
+                        last_front_stuck_mm = tof.min_front_mm
+                        stuck_since = t0
+                else:
+                    last_front_stuck_mm = None
+                    stuck_since = t0
+            else:
+                last_front_stuck_mm = None
+                stuck_since = t0
+
+            if gaze_x is None:
+                gaze_x = steer
+
             if self.esp32 is not None:
                 blk = 55 if in_eco else (235 if mood in ("speaking", "alert", "cliff_panic") else 200)
                 esp_req_thr = (jog_thr if (mode == "manual" and jog_active and jog_bypass) else applied_thr)
@@ -1011,7 +1192,7 @@ class AutonomousCar:
                     steer=steer,
                     door_open=door_open,
                     mood=mood,
-                    gaze_x=steer,
+                    gaze_x=gaze_x,
                     bypass_safety=(mode == "manual" and jog_bypass),
                     backlight=blk,
                     eco=in_eco,
@@ -1028,11 +1209,23 @@ class AutonomousCar:
                 c_str = "--" if tof.cliff_mm is None else f"{tof.cliff_mm}mm"
                 self.face.render(
                     mood=mood,
-                    gaze_x=steer,
+                    gaze_x=gaze_x,
                     status_text=f"F:{f_str} C:{c_str} {reason}",
                 )
 
             esp_t = self.esp32.latest() if (self.esp32 is not None and self.esp32.connected) else None
+            batt_pct = esp_t.batt_pct if esp_t is not None else None
+            if batt_pct is not None and batt_pct <= 18 and t0 - self._last_low_batt_alert_t >= 180.0:
+                self._last_low_batt_alert_t = t0
+                self._announce_event("Car (alert)", f"Heads up, battery is low at {batt_pct} percent.", beep_hz=440.0)
+            if hot is not None and hot >= 78.0 and t0 - self._last_thermal_alert_t >= 180.0:
+                self._last_thermal_alert_t = t0
+                self._announce_event(
+                    "Car (alert)",
+                    f"I'm running hot at {hot:.0f} degrees Celsius, slowing vision down to cool.",
+                    beep_hz=440.0,
+                )
+
             with self._state_lock:
                 self._telemetry = {
                     "mode": mode,
@@ -1059,6 +1252,9 @@ class AutonomousCar:
                     "chat_log": chat_copy,
                     "gps": gps_info,
                     "music": self.music.status(),
+                    "timers": self.timers.active_count(),
+                    "chat_mode": self._chat_mode and (t0 <= self._chat_mode_until),
+                    "memory_count": len(self.memory.list_facts()),
                     "tutor": {"active": self.assistant.tutor_active, "topic": self.assistant.tutor_topic},
                     "smarthome": self.smarthome.list_devices() if self.smarthome is not None else None,
                     "camera_rotation": self.camera.rotation_deg if self.camera else 0,

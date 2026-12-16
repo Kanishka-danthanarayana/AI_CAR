@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from car.ai.assistant import AssistantRouter
+from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import search_web_text
 from car.audio.music import MusicPlayer
 from car.audio.stt import VoskListener, _collapse_repeat, extract_wake_command
@@ -81,6 +82,62 @@ def main() -> None:
     assert extract_wake_command("I will go get my shoes") is None
     assert extract_wake_command("Be careful around the table") is None
     assert extract_wake_command("Let it be") is None
+
+    # Verify BeeMemory, TimerManager, queue/favorites, phonetic cleanup, and compound intents
+    import tempfile
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mem_file = Path(tmp) / "bee_memory.json"
+        mem = BeeMemory(mem_file)
+        timers = TimerManager()
+        smart_router = AssistantRouter(llm=None, music=music, smarthome=sh, memory=mem, timers=timers)
+
+        # Memory roundtrip via router + reload
+        r_mem = smart_router.handle("remember my name is Kanishka", "mode=idle")
+        assert r_mem.source == "memory"
+        assert "my name is Kanishka" in mem.list_facts()
+        mem2 = BeeMemory(mem_file)
+        assert "my name is Kanishka" in mem2.list_facts()
+        r_recall = smart_router.handle("what did you remember about me?", "mode=idle")
+        assert "Kanishka" in r_recall.reply
+
+        # Timers & reminders
+        assert parse_timer_command("set a 5 minute timer for coffee") == ("add", 300.0, "coffee")
+        r_tm = smart_router.handle("set a 1 second timer for stretch", "mode=idle")
+        assert r_tm.source == "timer" and timers.active_count() == 1
+        time.sleep(1.1)
+        assert timers.pop_due() == ["stretch"]
+        assert timers.active_count() == 0
+
+        # Music queue & phonetic cleanup
+        assert smart_router._clean_song_query("kazun kalharis") == "Kasun Kalhara"
+        assert smart_router._clean_song_query("clarence wijewardana") == "Clarence Wijewardena"
+        r_q1 = smart_router.handle("queue believer", "mode=idle")
+        assert "position 1" in r_q1.reply and music.list_queue() == ["believer"]
+        assert music.pop_queued() == "believer" and music.list_queue() == []
+
+        # Favorites empty prompt check & forgetting memory
+        r_fav_empty = smart_router.handle("play my favorites", "mode=idle")
+        assert "haven't saved any favorite songs yet" in r_fav_empty.reply
+        mem.add_favorite("Coldplay Viva La Vida")
+        assert "Favorite songs: Coldplay Viva La Vida" in mem.prompt_context()
+        assert mem.forget("Kanishka") == 1
+
+        # Instant clock / date, sentry, chat mode, snapshot, and compound commands
+        r_time = smart_router.handle("what time is it", "mode=idle")
+        assert r_time.source == "assistant" and (":" in r_time.reply)
+        r_date = smart_router.handle("what day is today", "mode=idle")
+        assert r_date.source == "assistant" and "Today is" in r_date.reply
+        assert smart_router.handle("sentry mode", "mode=idle").action == "sentry"
+        assert smart_router.handle("let's chat", "mode=idle").action == "chat_on"
+        assert smart_router.handle("stop chatting", "mode=idle").action == "chat_off"
+        assert smart_router.handle("take a photo", "mode=idle").action == "snapshot"
+
+        r_comp = smart_router.handle("open the door and follow me", "mode=idle")
+        assert r_comp.action == "open_door" and r_comp.extra_actions == ("follow",)
+        r_comp_pause = smart_router.handle("turn on fan and close the door", "mode=idle")
+        assert r_comp_pause.action == "close_door"
 
     web_res = search_web_text("Orange Pi Zero 3W")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")

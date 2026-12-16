@@ -80,32 +80,38 @@ class AIResponse:
     mood: Optional[str] = None
     source: str = "rule"
     stream: Optional[ReplyStream] = None  # set when the reply is spoken while it is being generated
+    extra_actions: tuple[str, ...] = ()
 
 
 _SYSTEM_PROMPT = (
-    "You are BUMBLE, the driver's super smart, funny best friend hanging out in this "
-    "Orange Pi Zero 3W 6GB + ESP32-D car (YOLO11n camera, dual VL53L0X sensors, ST7789 face, DRV8833 motor, "
+    "You are Bee, the driver's super smart, funny best friend hanging out in this "
+    "Orange Pi Zero 3W 6GB + ESP32-D car (YOLO11n camera, 6x VL53L0X corner/cliff sensors, ST7789 face, DRV8833 motor, "
     "servos, I2S voice, GPS, Wi-Fi). "
     "Talk casually and warmly like a real best friend—everyday words, contractions, playful jokes, zero stiff or formal tone. "
     "Match length to the question: 1-2 chill sentences for casual chat, 3-5 smart easy-to-follow sentences when explaining something deep. "
-    "No markdown, lists, or emojis. Only quote live numbers when given Sensor readings. "
-    "For move/mode commands end with <action:NAME> from: "
-    "idle, manual, autonomous, follow, gps_follow, open_door, close_door, turn_left, turn_right, forward, backward, beep, eco_mode, perf_mode."
+    "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
+    "For car or smart actions end with <action:NAME> from: "
+    "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, turn_left, turn_right, "
+    "forward, backward, beep, eco_mode, perf_mode, snapshot, music_pause, music_resume, music_stop, music_next, light_on, light_off, fan_on, fan_off."
 )
 
 _SENSOR_TOPICS = re.compile(
     r"\b(see|seeing|look|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
-    r"door|mode|status|surround\w*|road|path|safe|clear|cliff|edge|object|person|people|where|battery|power|temp|temperature|esp32|cpu|ram)\b"
+    r"door|mode|status|surround\w*|road|path|safe|clear|cliff|edge|object|person|people|where|battery|power|temp|temperature|esp32|cpu|ram|"
+    r"time|date|day|song|music|playing|timer|timers|name|remember|favorite)\b"
 )
-_HISTORY_TURNS = 3
-_HISTORY_TTL_S = 180.0
+_HISTORY_TURNS = 6
+_HISTORY_TTL_S = 600.0
 
 _KITT_PERSONA = " Vibe: laid-back best buddy who happens to be ridiculously smart and cracks jokes easily."
 
-_ALLOWED_ACTIONS = frozenset(
-    {"none", "idle", "manual", "autonomous", "follow", "gps_follow", "open_door", "close_door", "turn_left", "turn_right",
-     "forward", "backward", "beep", "eco_mode", "perf_mode"}
-)
+_ALLOWED_ACTIONS = frozenset({
+    "none", "idle", "manual", "autonomous", "follow", "gps_follow", "sentry",
+    "open_door", "close_door", "turn_left", "turn_right", "forward", "backward",
+    "beep", "eco_mode", "perf_mode", "snapshot",
+    "music_pause", "music_resume", "music_stop", "music_next",
+    "light_on", "light_off", "fan_on", "fan_off", "chat_on", "chat_off",
+})
 _ALLOWED_MOODS = frozenset({"happy", "curious", "alert", "listening", "speaking", "sleeping"})
 
 
@@ -124,7 +130,7 @@ class LocalLLMBrain:
     def __init__(
         self,
         model_path: str | Path,
-        n_ctx: int = 768,
+        n_ctx: int = 1536,
         n_threads: int = 2,
         n_threads_batch: int = 2,
         cache_bytes: int = 32 << 20,
@@ -218,7 +224,13 @@ class LocalLLMBrain:
                      on_done: Optional[Callable[[str], None]] = None) -> ReplyStream:
         return ReplyStream(self.complete_stream(prompt, max_tokens, temperature), on_done)
 
-    def respond(self, user_text: str, perception_summary: str) -> AIResponse:
+    def record_turn(self, user_text: str, reply: str) -> None:
+        """Store any non-LLM assistant turn in short-term memory for seamless follow-up chat."""
+        if user_text.strip() and reply.strip():
+            self._history.append((user_text.strip(), reply.strip()))
+            self._history_t = time.monotonic()
+
+    def respond(self, user_text: str, perception_summary: str, memory_context: str = "") -> AIResponse:
         fast = fast_reply(user_text, self.style)
         if fast is not None:
             return fast
@@ -236,9 +248,12 @@ class LocalLLMBrain:
         hist = "".join(
             f"<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>\n" for u, a in self._history
         )
-        user_msg = user_text
+        ctx_parts: list[str] = []
+        if memory_context:
+            ctx_parts.append(memory_context)
         if _SENSOR_TOPICS.search(user_text.lower()):
-            user_msg = f"(Sensor readings: {perception_summary})\n{user_text}"
+            ctx_parts.append(f"Live status: {perception_summary}")
+        user_msg = f"({' | '.join(ctx_parts)})\n{user_text}" if ctx_parts else user_text
         prompt = (
             (_chat_prefix(self._system) + _EXAMPLE_TURN)
             + hist
@@ -270,6 +285,7 @@ _REPLIES = {
     "autonomous": ("Switching to self-driving mode!", "Engaging autonomous mode. Scanning the area now."),
     "follow": ("Follow mode on! I'll follow you.", "Follow mode engaged. I'll stay right behind you."),
     "gps_follow": ("Driving toward your phone GPS coordinates!", "Locking onto your phone's position. I'm on my way."),
+    "sentry": ("Sentry guard mode on. Watching the room now.", "Sentry mode active. I'll keep an eye out."),
     "open_door": ("Opening the door.", "Of course. Opening the door."),
     "close_door": ("Closing the door.", "Closing the door. All secure."),
     "forward": ("Moving forward.", "Moving forward."),
@@ -324,6 +340,8 @@ def match_intent(low: str) -> Optional[str]:
         return "backward"
     if re.search(r"\b(beep|honk|horn)\b", low):
         return "beep"
+    if re.search(r"\b(sentry|watch|guard|patrol)\s+(mode|room|area)?\b", low):
+        return "idle" if mode_off else "sentry"
     if re.search(r"\b(eco|power\s*sav\w*|battery\s*sav\w*|low\s*power)\b", low):
         return "eco_mode"
     if re.search(r"\b(performance|full\s*power|turbo|auto\s*power)\s*(mode)?\b", low):
@@ -347,12 +365,19 @@ class LanLLMClient:
     def configured(self) -> bool:
         return bool(self.url)
 
-    def try_stream_respond(self, user_text: str, perception_summary: str) -> Optional[AIResponse]:
+    def record_turn(self, user_text: str, reply: str) -> None:
+        if user_text.strip() and reply.strip():
+            self._history.append((user_text.strip(), reply.strip()))
+
+    def try_stream_respond(self, user_text: str, perception_summary: str, memory_context: str = "") -> Optional[AIResponse]:
         if not self.url:
             return None
-        user_msg = user_text
+        ctx_parts: list[str] = []
+        if memory_context:
+            ctx_parts.append(memory_context)
         if _SENSOR_TOPICS.search(user_text.lower()):
-            user_msg = f"(Sensor readings: {perception_summary})\n{user_text}"
+            ctx_parts.append(f"Live status: {perception_summary}")
+        user_msg = f"({' | '.join(ctx_parts)})\n{user_text}" if ctx_parts else user_text
         messages = [{"role": "system", "content": self._system}]
         for u, a in self._history:
             messages.append({"role": "user", "content": u})
