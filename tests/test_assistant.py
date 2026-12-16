@@ -139,6 +139,50 @@ def main() -> None:
         r_comp_pause = smart_router.handle("turn on fan and close the door", "mode=idle")
         assert r_comp_pause.action == "close_door"
 
+        # Verify MusicPlayer local Range proxy forwards headers and byte ranges cleanly
+        import http.server
+        import threading
+        import urllib.request
+
+        payload = b"BEE-AUDIO-TEST-0123456789"
+        seen_ua: list[str] = []
+
+        class _StubAudio(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                seen_ua.append(self.headers.get("User-Agent", ""))
+                rng = self.headers.get("Range")
+                if rng == "bytes=0-3":
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes 0-3/{len(payload)}")
+                    self.send_header("Content-Length", "4")
+                    self.end_headers()
+                    self.wfile.write(payload[:4])
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StubAudio)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        try:
+            proxy_port = music._ensure_proxy_port()
+            with music._lock:
+                music._generation = 99
+                music._stream_url = f"http://127.0.0.1:{stub.server_port}/track.m4a"
+                music._stream_headers = {"User-Agent": "BeeTestUA/1.0"}
+                music._content_type = "audio/mp4"
+            req = urllib.request.Request(f"http://127.0.0.1:{proxy_port}/?gen=99", headers={"Range": "bytes=0-3"})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                assert resp.status == 206 and resp.read() == b"BEE-"
+            assert seen_ua == ["BeeTestUA/1.0"]
+        finally:
+            music.stop()
+            stub.shutdown()
+            stub.server_close()
+
     web_res = search_web_text("Orange Pi Zero 3W")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")
     assert web_res is not None and len(web_res) > 20

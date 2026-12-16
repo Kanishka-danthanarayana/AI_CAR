@@ -9,7 +9,11 @@ import socket
 import subprocess
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 from collections import deque
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
 from car.config import detect_alsa_card
@@ -49,6 +53,9 @@ class MusicPlayer:
         self._paused_pos_s: float = 0.0
         self._queue: deque[str] = deque(maxlen=25)
         self._auto_next_busy: bool = False
+        self._proxy_lock = threading.Lock()
+        self._proxy_server: Optional[ThreadingHTTPServer] = None
+        self._proxy_port: int = 0
 
     @property
     def available(self) -> bool:
@@ -148,16 +155,92 @@ class MusicPlayer:
         except Exception:
             return None
 
-    def _spawn_mpv(self, stream_url: str, volume: int, start_s: float = 0.0) -> Optional[subprocess.Popen[bytes]]:
+    def _ensure_proxy_port(self) -> int:
+        """Start an internal loopback HTTP Range proxy so mpv avoids ffmpeg 403 errors on CDN URLs."""
+        with self._proxy_lock:
+            if self._proxy_server is not None and self._proxy_port > 0:
+                return self._proxy_port
+            player = self
+
+            class _ProxyHandler(BaseHTTPRequestHandler):
+                def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                    return
+
+                def do_GET(self) -> None:  # noqa: N802
+                    query = self.path.split("?", 1)[1] if "?" in self.path else ""
+                    params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+                    try:
+                        gen = int(params["gen"]) if "gen" in params else None
+                    except ValueError:
+                        gen = None
+                    info = player.get_stream_info(gen)
+                    if info is None:
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                        return
+                    url, headers, content_type, active_gen = info
+                    req_hdrs = dict(headers)
+                    range_hdr = self.headers.get("Range")
+                    if range_hdr:
+                        req_hdrs["Range"] = range_hdr
+                    req = urllib.request.Request(url, headers=req_hdrs)
+                    try:
+                        resp = urllib.request.urlopen(req, timeout=15)
+                    except urllib.error.HTTPError as err:
+                        self.send_error(err.code)
+                        return
+                    except Exception:
+                        self.send_error(HTTPStatus.BAD_GATEWAY)
+                        return
+                    try:
+                        self.send_response(resp.status)
+                        self.send_header("Content-Type", content_type)
+                        self.send_header("Accept-Ranges", resp.headers.get("Accept-Ranges", "bytes"))
+                        for h in ("Content-Length", "Content-Range"):
+                            val = resp.headers.get(h)
+                            if val:
+                                self.send_header(h, val)
+                        self.end_headers()
+                        while True:
+                            if player.get_stream_info(active_gen) is None:
+                                break
+                            chunk = resp.read(32 * 1024)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    finally:
+                        resp.close()
+
+            ThreadingHTTPServer.allow_reuse_address = True
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
+            self._proxy_server = srv
+            self._proxy_port = int(srv.server_address[1])
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            return self._proxy_port
+
+    def _spawn_mpv(
+        self,
+        stream_url: str,
+        volume: int,
+        start_s: float = 0.0,
+        generation: int = 0,
+        headers: Optional[dict[str, str]] = None,
+    ) -> Optional[subprocess.Popen[bytes]]:
         if not shutil.which("mpv"):
             return None
         try:
             os.unlink(_IPC_SOCK)
         except OSError:
             pass
+        target = stream_url
+        if generation > 0 and stream_url.startswith(("http://", "https://")):
+            port = self._ensure_proxy_port()
+            target = f"http://127.0.0.1:{port}/?gen={generation}"
         cmd = [
             "mpv",
             "--no-video",
+            "--no-ytdl",
             "--really-quiet",
             f"--volume={volume}",
             f"--input-ipc-server={_IPC_SOCK}",
@@ -167,7 +250,7 @@ class MusicPlayer:
         if self.alsa_device:
             # The I2S card is clock-locked to the always-on 16 kHz mic, so play at that rate
             cmd += [f"--audio-device=alsa/{self.alsa_device}", "--audio-samplerate=16000", "--audio-channels=stereo"]
-        cmd.append(stream_url)
+        cmd.append(target)
         return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     @staticmethod
@@ -224,7 +307,13 @@ class MusicPlayer:
             vol = self._volume
             start_s = self._paused_pos_s
             ducked = self._tts_ducked
-            proc = None if ducked else self._spawn_mpv(url, vol, start_s=start_s)
+            proc = None if ducked else self._spawn_mpv(
+                url,
+                vol,
+                start_s=start_s,
+                generation=self._generation,
+                headers=self._stream_headers,
+            )
             self._proc = proc
         return True, "Resuming."
 
@@ -241,7 +330,13 @@ class MusicPlayer:
                     return
                 self._tts_ducked = False
                 if self._stream_url and not self._paused and (self._proc is None or self._proc.poll() is not None):
-                    self._proc = self._spawn_mpv(self._stream_url, self._volume, start_s=self._paused_pos_s)
+                    self._proc = self._spawn_mpv(
+                        self._stream_url,
+                        self._volume,
+                        start_s=self._paused_pos_s,
+                        generation=self._generation,
+                        headers=self._stream_headers,
+                    )
         if proc_to_kill is not None:
             self._kill_proc(proc_to_kill)
 
@@ -317,7 +412,13 @@ class MusicPlayer:
                 self._content_type = content_type
                 self._paused = False
                 self._paused_pos_s = 0.0
-                self._proc = None if self._tts_ducked else self._spawn_mpv(stream_url, self._volume, start_s=0.0)
+                self._proc = None if self._tts_ducked else self._spawn_mpv(
+                    stream_url,
+                    self._volume,
+                    start_s=0.0,
+                    generation=self._generation,
+                    headers=stream_headers,
+                )
         return True, title
 
     def stop(self) -> None:
