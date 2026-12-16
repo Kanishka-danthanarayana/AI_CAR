@@ -145,7 +145,7 @@ class CameraStream:
                     self._latest_t = time.monotonic()
                     self._seq += 1
                 if self._low_power:
-                    time.sleep(0.32)
+                    time.sleep(0.12)
             else:
                 failures += 1
                 if failures >= 100:

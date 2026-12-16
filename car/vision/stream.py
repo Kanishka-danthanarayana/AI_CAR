@@ -732,11 +732,23 @@ _DASHBOARD_HTML = """<!doctype html>
 
     const camImg = document.getElementById('camImg');
     const camWrap = document.getElementById('camWrap');
+    let camRetryTimer = null, wasDisconnected = false;
+    function reconnectCam(delayMs = 0) {
+      if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; }
+      const go = () => { camRetryTimer = null; camImg.src = '/stream.mjpg?t=' + Date.now(); };
+      if (delayMs > 0) camRetryTimer = setTimeout(go, delayMs); else go();
+    }
     camImg.addEventListener('error', () => {
       camWrap.classList.add('nosignal');
-      setTimeout(() => { camImg.src = '/stream.mjpg?t=' + Date.now(); }, 3000);
+      reconnectCam(2000);
     });
-    camImg.addEventListener('load', () => camWrap.classList.remove('nosignal'));
+    camImg.addEventListener('load', () => {
+      camWrap.classList.remove('nosignal');
+      if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reconnectCam(50);
+    });
 
     let refreshBusy = false, curUiVer = null;
     async function refresh() {
@@ -749,6 +761,7 @@ _DASHBOARD_HTML = """<!doctype html>
           if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
           curUiVer = d.ui_ver;
         }
+        if (wasDisconnected) { wasDisconnected = false; reconnectCam(100); }
         document.getElementById('connDot').className = 'dot';
         document.getElementById('connText').textContent = 'Online';
 
@@ -860,6 +873,7 @@ _DASHBOARD_HTML = """<!doctype html>
           `</span>`
         ).join('') : '<span class="hint" style="text-align:left;">No smart home devices configured.</span>');
       } catch (e) {
+        wasDisconnected = true;
         document.getElementById('connDot').className = 'dot off';
         document.getElementById('connText').textContent = 'Disconnected';
       } finally {
@@ -1557,9 +1571,9 @@ class CameraStreamServer:
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME")
                 self.end_headers()
                 try:
-                    # Small send buffer: a slow Wi-Fi link skips frames instead of queueing seconds of video
-                    # ahead of the laptop mic and API requests
+                    # Small send buffer + write timeout so dead sockets drop fast without stalling
                     self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * 1024)
+                    self.connection.settimeout(5.0)
                 except OSError:
                     pass
                 bc = parent._broadcaster
