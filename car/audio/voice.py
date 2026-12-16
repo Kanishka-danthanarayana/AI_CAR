@@ -23,63 +23,6 @@ from car.audio.kitt import kitt_render, outro_wav
 from car.config import detect_alsa_card
 
 
-class _KokoroServer:
-    """Expressive offline neural TTS using Kokoro-82M INT8 ONNX pinned to 2 big cores."""
-
-    def __init__(
-        self,
-        model_path: Path,
-        voices_path: Path,
-        voice: str = "am_michael",
-        speed: float = 1.05,
-    ) -> None:
-        import onnxruntime as ort
-        from kokoro_onnx import Kokoro
-
-        self.voice = voice
-        self.speed = float(speed)
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = 2
-        so.inter_op_num_threads = 1
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        sess = ort.InferenceSession(str(model_path), sess_options=so, providers=["CPUExecutionProvider"])
-        self._kokoro = Kokoro.from_session(sess, str(voices_path))
-        self._cache: dict[str, bytes] = {}
-
-    def set_voice(self, voice: str) -> None:
-        clean = voice.strip()
-        if clean and clean != self.voice:
-            self.voice = clean
-            self._cache.clear()
-
-    def synthesize(self, text: str) -> Optional[bytes]:
-        key = " ".join(text.split())
-        if not key:
-            return None
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
-        samples, sr = self._kokoro.create(key, voice=self.voice, speed=self.speed, lang="en-us")
-        if len(samples) == 0:
-            return None
-        pcm16 = np.clip(samples * 32767.0, -32768, 32767).astype("<i2")
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(int(sr))
-            wf.writeframes(pcm16.tobytes())
-        wav = buf.getvalue()
-        if len(key) <= 60:
-            if len(self._cache) >= 32:
-                self._cache.pop(next(iter(self._cache)))
-            self._cache[key] = wav
-        return wav
-
-    def close(self) -> None:
-        self._cache.clear()
-
-
 class _PiperServer:
     """Keeps one Piper process loaded so each utterance skips the ~2 s model load."""
 
@@ -238,10 +181,6 @@ class VoiceIO:
         on_speaking: Optional[Callable[[bool], None]] = None,
         style: str = "default",
         outro: bool = False,
-        kokoro_model: Optional[str | Path] = None,
-        kokoro_voices: Optional[str | Path] = None,
-        kokoro_voice: str = "am_michael",
-        kokoro_speed: float = 1.05,
     ) -> None:
         self.sample_rate = sample_rate
         self.style = style
@@ -249,8 +188,6 @@ class VoiceIO:
         self.alsa_device: Optional[str] = detect_alsa_card(card_name)
         self.piper_bin = Path(piper_bin) if piper_bin else None
         self.piper_model = Path(piper_model) if piper_model else None
-        self.kokoro_model = Path(kokoro_model) if kokoro_model else None
-        self.kokoro_voices = Path(kokoro_voices) if kokoro_voices else None
         self.on_speaking = on_speaking
         self._aplay = shutil.which("aplay")
         self._espeak = shutil.which("espeak-ng")
@@ -271,51 +208,10 @@ class VoiceIO:
             and self.piper_model.exists()
         )
         self._piper: Optional[_PiperServer] = None
-        self._kokoro: Optional[_KokoroServer] = None
-        self.kokoro_available = False
-        if (
-            self.kokoro_model is not None
-            and self.kokoro_voices is not None
-            and self.kokoro_model.exists()
-            and self.kokoro_voices.exists()
-        ):
-            try:
-                self._kokoro = _KokoroServer(
-                    self.kokoro_model,
-                    self.kokoro_voices,
-                    voice=kokoro_voice,
-                    speed=kokoro_speed,
-                )
-                self.kokoro_available = True
-                print(f"Offline voice engine active: Kokoro-82M INT8 ({kokoro_voice}).")
-                threading.Thread(target=self._prewarm, daemon=True).start()
-            except Exception as exc:
-                print(f"[WARN] Kokoro TTS unavailable, falling back to Piper: {exc}")
-                self._kokoro = None
-        if self._kokoro is None and self.piper_available:
+        if self.piper_available:
             assert self.piper_bin is not None and self.piper_model is not None
             extra = ("--length_scale", "1.08", "--sentence_silence", "0.25") if style == "kitt" else ()
             self._piper = _PiperServer(self.piper_bin, self.piper_model, extra)
-
-    @staticmethod
-    def _pin_big_cores() -> None:
-        try:
-            avail = os.sched_getaffinity(0)
-            big = {c for c in (6, 7) if c in avail}
-            if big:
-                os.sched_setaffinity(0, big)
-        except OSError:
-            pass
-
-    def _prewarm(self) -> None:
-        self._pin_big_cores()
-        for phrase in ("Yes, I'm listening.", "Paused.", "Resuming."):
-            try:
-                with self._tts_lock:
-                    if self._kokoro is not None:
-                        self._kokoro.synthesize(phrase)
-            except Exception:
-                break
 
     @property
     def available(self) -> bool:
@@ -499,16 +395,7 @@ class VoiceIO:
     def _synthesize(self, text: str, outro: bool) -> Optional[bytes]:
         wav: Optional[bytes] = None
         with self._tts_lock:
-            if self._kokoro is not None:
-                try:
-                    wav = self._kokoro.synthesize(text)
-                except Exception as exc:
-                    print(f"[WARN] Kokoro synthesis failed, falling back to Piper: {exc}")
-            if wav is None and self._piper is None and self.piper_available:
-                assert self.piper_bin is not None and self.piper_model is not None
-                extra = ("--length_scale", "1.08", "--sentence_silence", "0.25") if self.style == "kitt" else ()
-                self._piper = _PiperServer(self.piper_bin, self.piper_model, extra)
-            if wav is None and self._piper is not None:
+            if self._piper is not None:
                 wav = self._piper.synthesize(text)
             if wav is None and self._espeak:
                 tts = subprocess.run(
@@ -523,7 +410,7 @@ class VoiceIO:
         return wav
 
     def speak(self, text: str) -> None:
-        """Offline expressive speech synthesis via Kokoro-82M (with Piper / espeak-ng fallback)."""
+        """Offline speech synthesis via Piper neural TTS (or espeak-ng fallback)."""
         clean = text.strip()
         if not clean or not self._aplay:
             return
@@ -542,7 +429,6 @@ class VoiceIO:
         wavs: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=3)
 
         def synth() -> None:
-            self._pin_big_cores()
             try:
                 for sentence in sentences:
                     if self._stop_event.is_set():
@@ -566,9 +452,6 @@ class VoiceIO:
             self.play_wav_bytes(outro_wav())
 
     def close(self) -> None:
-        if self._kokoro is not None:
-            self._kokoro.close()
-            self._kokoro = None
         if self._piper is not None:
             self._piper.close()
             self._piper = None

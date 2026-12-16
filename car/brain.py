@@ -149,10 +149,6 @@ class AutonomousCar:
             on_speaking=self._on_tts_speaking,
             style=self.settings.voice_style,
             outro=self.settings.kitt_outro,
-            kokoro_model=self.settings.kokoro_model,
-            kokoro_voices=self.settings.kokoro_voices,
-            kokoro_voice=self.settings.kokoro_voice,
-            kokoro_speed=self.settings.kokoro_speed,
         )
         self.audio_relay = AudioRelay()
         self.voice.add_output_listener(self.audio_relay.publish)
@@ -419,7 +415,6 @@ class AutonomousCar:
             "Qwen2.5": self.llm is not None and self.llm.available,
             "Vosk STT": self.stt is not None,
             "Whisper STT": self.stt is not None and self.stt.whisper_active,
-            "Kokoro TTS": self.voice.kokoro_available,
             "Piper TTS": self.voice.piper_available,
             "GPS": self.gps is not None,
             "Compass": self.compass is not None,
