@@ -168,7 +168,7 @@
     <div class="diagram-layout">
       <div class="diagram-card">
         <div class="svg-wrap">
-          <svg id="schematic" viewBox="0 0 1630 980" xmlns="http://www.w3.org/2000/svg"></svg>
+          <svg id="schematic" viewBox="0 0 1640 1100" xmlns="http://www.w3.org/2000/svg"></svg>
         </div>
       </div>
 
@@ -412,13 +412,18 @@ const MODULES = [
            {id:"ch0", label:"SD0/SC0 (CH0 FC)", side:"right"}, {id:"ch1", label:"SD1/SC1 (CH1 Cliff)", side:"right"},
            {id:"ch2", label:"SD2/SC2 (CH2 FL)", side:"right"}, {id:"ch3", label:"SD3/SC3 (CH3 FR)", side:"right"},
            {id:"ch4", label:"SD4/SC4 (CH4 RL)", side:"right"}, {id:"ch5", label:"SD5/SC5 (CH5 RR)", side:"right"} ] },
-  { id:"tof_front", cat:"tof", x:1388, y:718, w:230, h:142, color:COLORS["I2C"], title:"Front 4× VL53L0X (0x29)", sub:"Stop <160mm · Cliff >115mm",
-    pins:[ {id:"vcc", label:"VCC (3.3V Bus)", side:"left"}, {id:"gnd", label:"GND (Return)", side:"left"},
-           {id:"fc", label:"CH0: Front Center", side:"left"}, {id:"cliff", label:"CH1: Under-Chin Cliff ↓", side:"left"},
-           {id:"fl", label:"CH2: Front-Left Corner", side:"left"}, {id:"fr", label:"CH3: Front-Right Corner", side:"left"} ] },
-  { id:"tof_rear", cat:"tof", x:1388, y:872, w:230, h:98, color:COLORS["I2C"], title:"Rear 2× VL53L0X (0x29)", sub:"Reverse Stop <160mm · Slow <320mm",
-    pins:[ {id:"vcc", label:"VCC (3.3V Bus)", side:"left"}, {id:"gnd", label:"GND (Return)", side:"left"},
-           {id:"rl", label:"CH4: Rear-Left Corner", side:"left"}, {id:"rr", label:"CH5: Rear-Right Corner", side:"left"} ] }
+  { id:"tof0", cat:"tof", x:1388, y:492, w:232, h:92, color:COLORS["I2C"], title:"VL53L0X #1 · Front-Center", sub:"TCA CH0 · 0x29 · Stop <160mm",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH0)", side:"left"} ] },
+  { id:"tof1", cat:"tof", x:1388, y:592, w:232, h:92, color:COLORS["I2C"], title:"VL53L0X #2 · Cliff ↓", sub:"TCA CH1 · 0x29 · Drop >115mm",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH1)", side:"left"} ] },
+  { id:"tof2", cat:"tof", x:1388, y:692, w:232, h:92, color:COLORS["I2C"], title:"VL53L0X #3 · Front-Left", sub:"TCA CH2 · 0x29 · ~28° Left",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH2)", side:"left"} ] },
+  { id:"tof3", cat:"tof", x:1388, y:792, w:232, h:92, color:COLORS["I2C"], title:"VL53L0X #4 · Front-Right", sub:"TCA CH3 · 0x29 · ~28° Right",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH3)", side:"left"} ] },
+  { id:"tof4", cat:"tof", x:1388, y:892, w:232, h:92, color:COLORS["I2C"], title:"VL53L0X #5 · Rear-Left", sub:"TCA CH4 · 0x29 · Rev Stop",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH4)", side:"left"} ] },
+  { id:"tof5", cat:"tof", x:1388, y:992, w:232, h:92, color:COLORS["I2C"], title:"VL53L0X #6 · Rear-Right", sub:"TCA CH5 · 0x29 · Rev Stop",
+    pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH5)", side:"left"} ] }
 ];
 
 const CONNECTIONS = [
@@ -458,20 +463,31 @@ const CONNECTIONS = [
   { cat:"display", type:"SPI",  from:"esp.gpio4",  to:"st7789.rst",  fromTxt:"ESP32-D GPIO4", toTxt:"ST7789 RES/RST", note:"Hardware reset" },
   { cat:"display", type:"SPI",  from:"esp.gpio15", to:"st7789.blk",  fromTxt:"ESP32-D GPIO15 (PWM)", toTxt:"ST7789 BLK", note:"Auto-dims in Eco sleep mode" },
 
-  { cat:"tof", type:"3.3V", from:"st7789.vcc",   to:"tca9548.vcc",   fromTxt:"ST7789 3.3V", toTxt:"TCA9548A VIN (3.3V)", note:"Shared 3.3V tap for Mux" },
-  { cat:"tof", type:"GND",  from:"st7789.gnd",   to:"tca9548.gnd",   fromTxt:"ST7789 GND",  toTxt:"TCA9548A GND",       note:"Shared GND tap for Mux" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio21",   to:"tca9548.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"TCA9548A SDA", note:"Master I2C SDA @ 400 kHz (0x70)" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio22",   to:"tca9548.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"TCA9548A SCL", note:"Master I2C SCL @ 400 kHz (0x70)" },
-  { cat:"tof", type:"3.3V", from:"tca9548.vcc_out", to:"tof_front.vcc", fromTxt:"TCA9548A 3.3V", toTxt:"Front 4× VL53L0X VCC", note:"3.3V power daisy-chain to front ToFs" },
-  { cat:"tof", type:"GND",  from:"tca9548.gnd_out", to:"tof_front.gnd", fromTxt:"TCA9548A GND",  toTxt:"Front 4× VL53L0X GND", note:"GND return daisy-chain to front ToFs" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch0",  to:"tof_front.fc",  fromTxt:"TCA9548A SD0/SC0", toTxt:"CH0 Front-Center VL53L0X", note:"Forward center distance (0x29)" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch1",  to:"tof_front.cliff", fromTxt:"TCA9548A SD1/SC1", toTxt:"CH1 Cliff ↓ VL53L0X", note:"Downward drop-off sensor (>115mm stop)" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch2",  to:"tof_front.fl",  fromTxt:"TCA9548A SD2/SC2", toTxt:"CH2 Front-Left VL53L0X", note:"Left corner (~28° out) + auto-steer" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch3",  to:"tof_front.fr",  fromTxt:"TCA9548A SD3/SC3", toTxt:"CH3 Front-Right VL53L0X", note:"Right corner (~28° out) + auto-steer" },
-  { cat:"tof", type:"3.3V", from:"tof_front.vcc", to:"tof_rear.vcc", fromTxt:"Front ToF 3.3V", toTxt:"Rear 2× VL53L0X VCC", note:"3.3V trunk to rear bumper ToFs" },
-  { cat:"tof", type:"GND",  from:"tof_front.gnd", to:"tof_rear.gnd", fromTxt:"Front ToF GND",  toTxt:"Rear 2× VL53L0X GND", note:"GND return from rear bumper ToFs" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch4",  to:"tof_rear.rl",   fromTxt:"TCA9548A SD4/SC4", toTxt:"CH4 Rear-Left VL53L0X", note:"Rear-left corner reverse braking" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch5",  to:"tof_rear.rr",   fromTxt:"TCA9548A SD5/SC5", toTxt:"CH5 Rear-Right VL53L0X", note:"Rear-right corner reverse braking" },
+  { cat:"tof", type:"3.3V", from:"st7789.vcc",      to:"tca9548.vcc",  fromTxt:"ST7789 3.3V",         toTxt:"TCA9548A VIN (3.3V)",        note:"Shared 3.3V tap for Mux" },
+  { cat:"tof", type:"GND",  from:"st7789.gnd",      to:"tca9548.gnd",  fromTxt:"ST7789 GND",          toTxt:"TCA9548A GND",               note:"Shared GND tap for Mux" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio21",      to:"tca9548.sda",  fromTxt:"ESP32-D GPIO21 (SDA)",toTxt:"TCA9548A SDA",               note:"Master I2C SDA @ 400 kHz (0x70)" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio22",      to:"tca9548.scl",  fromTxt:"ESP32-D GPIO22 (SCL)",toTxt:"TCA9548A SCL",               note:"Master I2C SCL @ 400 kHz (0x70)" },
+
+  { cat:"tof", type:"3.3V", from:"tca9548.vcc_out", to:"tof0.vcc",     fromTxt:"TCA9548A 3.3V",       toTxt:"VL53L0X #1 (FC) VCC",        note:"3.3V trunk to ToF array" },
+  { cat:"tof", type:"3.3V", from:"tof0.vcc",        to:"tof1.vcc",     fromTxt:"VL53L0X #1 3.3V",     toTxt:"VL53L0X #2 (Cliff) VCC",     note:"3.3V daisy-chain jumper" },
+  { cat:"tof", type:"3.3V", from:"tof1.vcc",        to:"tof2.vcc",     fromTxt:"VL53L0X #2 3.3V",     toTxt:"VL53L0X #3 (FL) VCC",        note:"3.3V daisy-chain jumper" },
+  { cat:"tof", type:"3.3V", from:"tof2.vcc",        to:"tof3.vcc",     fromTxt:"VL53L0X #3 3.3V",     toTxt:"VL53L0X #4 (FR) VCC",        note:"3.3V daisy-chain jumper" },
+  { cat:"tof", type:"3.3V", from:"tof3.vcc",        to:"tof4.vcc",     fromTxt:"VL53L0X #4 3.3V",     toTxt:"VL53L0X #5 (RL) VCC",        note:"3.3V trunk to rear-left ToF" },
+  { cat:"tof", type:"3.3V", from:"tof4.vcc",        to:"tof5.vcc",     fromTxt:"VL53L0X #5 3.3V",     toTxt:"VL53L0X #6 (RR) VCC",        note:"3.3V jumper to rear-right ToF" },
+
+  { cat:"tof", type:"GND",  from:"tca9548.gnd_out", to:"tof0.gnd",     fromTxt:"TCA9548A GND",        toTxt:"VL53L0X #1 (FC) GND",        note:"GND return from ToF array" },
+  { cat:"tof", type:"GND",  from:"tof0.gnd",        to:"tof1.gnd",     fromTxt:"VL53L0X #1 GND",      toTxt:"VL53L0X #2 (Cliff) GND",     note:"GND daisy-chain jumper" },
+  { cat:"tof", type:"GND",  from:"tof1.gnd",        to:"tof2.gnd",     fromTxt:"VL53L0X #2 GND",      toTxt:"VL53L0X #3 (FL) GND",        note:"GND daisy-chain jumper" },
+  { cat:"tof", type:"GND",  from:"tof2.gnd",        to:"tof3.gnd",     fromTxt:"VL53L0X #3 GND",      toTxt:"VL53L0X #4 (FR) GND",        note:"GND daisy-chain jumper" },
+  { cat:"tof", type:"GND",  from:"tof3.gnd",        to:"tof4.gnd",     fromTxt:"VL53L0X #4 GND",      toTxt:"VL53L0X #5 (RL) GND",        note:"GND return from rear-left ToF" },
+  { cat:"tof", type:"GND",  from:"tof4.gnd",        to:"tof5.gnd",     fromTxt:"VL53L0X #5 GND",      toTxt:"VL53L0X #6 (RR) GND",        note:"GND jumper from rear-right ToF" },
+
+  { cat:"tof", type:"I2C",  from:"tca9548.ch0",     to:"tof0.bus",     fromTxt:"TCA9548A SD0/SC0",    toTxt:"VL53L0X #1 (Front-Center)",  note:"Channel 0 I2C (0x29, forward center)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch1",     to:"tof1.bus",     fromTxt:"TCA9548A SD1/SC1",    toTxt:"VL53L0X #2 (Cliff ↓)",       note:"Channel 1 I2C (0x29, >115mm drop)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch2",     to:"tof2.bus",     fromTxt:"TCA9548A SD2/SC2",    toTxt:"VL53L0X #3 (Front-Left)",    note:"Channel 2 I2C (0x29, ~28° left + steer)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch3",     to:"tof3.bus",     fromTxt:"TCA9548A SD3/SC3",    toTxt:"VL53L0X #4 (Front-Right)",   note:"Channel 3 I2C (0x29, ~28° right + steer)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch4",     to:"tof4.bus",     fromTxt:"TCA9548A SD4/SC4",    toTxt:"VL53L0X #5 (Rear-Left)",     note:"Channel 4 I2C (0x29, reverse safety)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch5",     to:"tof5.bus",     fromTxt:"TCA9548A SD5/SC5",    toTxt:"VL53L0X #6 (Rear-Right)",    note:"Channel 5 I2C (0x29, reverse safety)" },
 
   // Motor & Servos
   { cat:"motion", type:"PWM", from:"esp.gpio32",  to:"drv8833.in1",   fromTxt:"ESP32-D GPIO32", toTxt:"DRV8833 IN1", note:"20 kHz Forward PWM" },
