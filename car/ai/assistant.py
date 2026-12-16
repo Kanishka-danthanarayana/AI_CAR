@@ -475,18 +475,17 @@ class AssistantRouter:
                 else "Keep it crisp: 1-2 short casual spoken sentences (under 30 words)."
             )
             prompt = (
-                "<|im_start|>system\nYou are Bee, this smart AI Audi RS7 car chatting casually out loud ('I', 'my') like a funny buddy. "
-                "Turn the background facts into relaxed, spoken conversation—NEVER quote or paraphrase Wikipedia's encyclopedia style. "
-                f"Start with a casual reaction when natural. {len_rule}{mem_line}<|im_end|>\n"
-                "<|im_start|>user\nFacts: Mount Fuji is an active stratovolcano located on the island of Honshu in Japan, standing at 3,776 meters tall, renowned for its symmetrical cone.\n"
-                "Ask: tell me about Mount Fuji<|im_end|>\n"
-                "<|im_start|>assistant\nOh nice, Mount Fuji is Japan's iconic giant volcano—almost four thousand meters high with that super clean snow-capped cone!<|im_end|>\n"
-                f"<|im_start|>user\nFacts: {web_ctx}\nAsk: {query}<|im_end|>\n<|im_start|>assistant\n"
+                "<|im_start|>system\nYou are Bee, this smart AI Audi RS7 car chatting out loud in first person ('I', 'my') like a witty buddy. "
+                "Rephrase the web facts in your own casual spoken words—NEVER copy formal encyclopedia phrasing like 'officially known as', 'located in', or brochure talk. "
+                f"No lists or markdown. {len_rule}{mem_line}<|im_end|>\n"
+                "<|im_start|>user\nWeb results: Mount Fuji is an active stratovolcano in Japan standing 3,776 meters tall.\nQuestion: tell me about Mount Fuji<|im_end|>\n"
+                "<|im_start|>assistant\nOh, Mount Fuji is Japan's iconic volcano—nearly four thousand meters tall and seriously cool looking!<|im_end|>\n"
+                f"<|im_start|>user\nWeb results: {web_ctx}\nQuestion: {query}<|im_end|>\n<|im_start|>assistant\n"
             )
             stream = self.llm.stream_reply(
                 prompt,
-                max_tokens=(120 if detail else 70),
-                temperature=0.75,
+                max_tokens=(125 if detail else 75),
+                temperature=0.6,
                 on_done=lambda r: self._record_turn(query, r),
             )
             return AIResponse("", action="none", mood="speaking", source="web+qwen", stream=stream)
