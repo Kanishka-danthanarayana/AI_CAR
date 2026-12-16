@@ -214,6 +214,25 @@ class VisionAIWorker:
         with self._lock:
             return list(self._detections), self._infer_ms
 
+    def detect_now(self) -> list[Detection]:
+        """Run one immediate detection pass on the latest frame (used when asked about vision)."""
+        if not self.detector.available:
+            return []
+        frame = self._get_frame()
+        if frame is None:
+            return []
+        t0 = time.monotonic()
+        try:
+            dets = self.detector.detect(frame)
+        except Exception as exc:
+            print(f"[WARN] YOLO on-demand detect failed: {exc}")
+            return []
+        ms = round((time.monotonic() - t0) * 1000.0, 1)
+        with self._lock:
+            self._detections = dets
+            self._infer_ms = ms
+        return list(dets)
+
     def stop(self) -> None:
         self._running = False
         if self._thread is not None:

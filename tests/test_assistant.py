@@ -271,6 +271,7 @@ def main() -> None:
     cam_fake._yolo_paused = False
     cam_fake._vis_frame = None
     cam_fake._vis_estimate = None
+    cam_fake.vision_worker = None
     cam_fake.timers = _TM()
     class _Cam:
         connected = True
@@ -279,7 +280,7 @@ def main() -> None:
     cam_fake.camera = _Cam()
     cam_fake._free_path = lambda f: VisionEstimate(0.0, 0.9, 0.1, 0.1, 0.1)
     summary = cam_fake._perception_summary()
-    assert "camera LIVE" in summary and "bright" in summary and "no recognized objects" in summary
+    assert "camera LIVE" in summary and "bright" in summary and "no YOLO-recognized objects" in summary
 
     print("All assistant tests passed!")
 

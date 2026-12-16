@@ -438,36 +438,42 @@ class AutonomousCar:
         with self._state_lock:
             return dict(self._telemetry)
 
-    def _perception_summary(self) -> str:
+    def _perception_summary(self, refresh_vision: bool = False) -> str:
         t = self._get_status()
-        dets = t.get("detections", [])
+        vw = getattr(self, "vision_worker", None)
         seen_items: list[str] = []
-        for d in dets[:4]:
-            x = float(d.get("x", 0.0) or 0.0)
-            pos = "left" if x < -0.22 else ("right" if x > 0.22 else "center")
-            tag = f"{d['label']}@{pos}"
-            if tag not in seen_items:
-                seen_items.append(tag)
+        if vw is not None:
+            raw_dets = vw.detect_now() if refresh_vision else vw.latest()[0]
+            for d in raw_dets[:5]:
+                x = float(getattr(d, "center_x_norm", 0.0) or 0.0)
+                pos = "on the left" if x < -0.22 else ("on the right" if x > 0.22 else "in front")
+                conf_pct = int(round(float(getattr(d, "confidence", 0.0)) * 100))
+                tag = f"{d.label} ({conf_pct}%, {pos})"
+                if tag not in seen_items:
+                    seen_items.append(tag)
+        else:
+            for d in t.get("detections", [])[:5]:
+                x = float(d.get("x", 0.0) or 0.0)
+                pos = "on the left" if x < -0.22 else ("on the right" if x > 0.22 else "in front")
+                tag = f"{d['label']} ({pos})"
+                if tag not in seen_items:
+                    seen_items.append(tag)
         th = t.get("thermal") or {}
         cam_ok = self.camera is not None and self.camera.connected
         if cam_ok:
             frame = self.camera.get_frame()  # type: ignore[union-attr]
-            yolo_state = (
-                "YOLO paused to cool" if th.get("throttled")
-                else ("YOLO paused" if self._yolo_paused else "YOLO active")
-            )
             scene_bits: list[str] = []
             if frame is not None and frame.size > 0:
                 luma = float(frame[::16, ::16].mean())
                 light = "very dark" if luma < 35 else ("dimly lit" if luma < 85 else ("bright" if luma >= 165 else "well-lit"))
-                vis = self._free_path(frame)
-                view = "plain/open view" if vis.clear_score >= 0.65 else ("some shapes/clutter" if vis.clear_score >= 0.35 else "close surface/obstacle")
-                scene_bits.extend([light, view])
-            scene_bits.append(yolo_state)
+                scene_bits.append(light)
             if seen_items:
-                scene_bits.append(f"objects: {', '.join(seen_items)}")
+                scene_bits.append(f"clearly sees {', '.join(seen_items)}")
             else:
-                scene_bits.append("no recognized objects in frame")
+                vis = self._free_path(frame) if frame is not None and frame.size > 0 else None
+                if vis is not None and vis.clear_score < 0.35:
+                    scene_bits.append("close surface or clutter")
+                scene_bits.append("no YOLO-recognized objects")
             cam_str = f"camera LIVE ({', '.join(scene_bits)})"
         else:
             cam_str = "camera offline"
@@ -690,8 +696,13 @@ class AutonomousCar:
             started.wait(timeout=0.1)
 
     def _answer_prompt(self, text: str, who: str = "User") -> None:
+        need_vision = bool(re.search(r"\b(?:see|seeing|look|describe|camera|view|object|person|people|front|around)\b", text, re.I))
         try:
-            resp = self.assistant.handle(text, self._perception_summary(), on_status=self._emit_search_note)
+            resp = self.assistant.handle(
+                text,
+                self._perception_summary(refresh_vision=need_vision),
+                on_status=self._emit_search_note,
+            )
         except Exception as exc:
             print(f"[WARN] Assistant failed: {exc}")
             with self._state_lock:
