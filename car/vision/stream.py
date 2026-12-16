@@ -41,65 +41,69 @@ _DASHBOARD_HTML = """<!doctype html>
       --shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 10px 30px rgba(0,0,0,0.25);
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; background: var(--bg); color: var(--text); }
+    html, body { margin: 0; background: var(--bg); color: var(--text); height: 100dvh; overflow: hidden; }
     body {
       font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-      font-size: 14px; -webkit-font-smoothing: antialiased; min-height: 100vh;
+      font-size: 13px; -webkit-font-smoothing: antialiased; display: flex; flex-direction: column;
     }
     .num { font-variant-numeric: tabular-nums; }
 
     /* Top bar */
     .topbar {
-      position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 16px;
-      padding: 12px 22px; background: rgba(11,13,17,0.86); backdrop-filter: blur(10px);
+      flex: none; z-index: 10; display: flex; align-items: center; gap: 10px;
+      padding: 7px 14px; background: rgba(11,13,17,0.92); backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+    .brand { display: flex; align-items: center; gap: 9px; margin-right: auto; }
     .logo {
-      width: 34px; height: 34px; border-radius: 10px; background: var(--accent);
-      display: grid; place-items: center; font-weight: 800; font-size: 13px; color: #fff; letter-spacing: 0.02em;
+      width: 28px; height: 28px; border-radius: 8px; background: var(--accent);
+      display: grid; place-items: center; font-weight: 800; font-size: 12px; color: #fff; letter-spacing: 0.02em;
     }
-    .brand h1 { font-size: 15px; margin: 0; font-weight: 700; letter-spacing: 0.01em; }
-    .brand small { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
-    .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .brand h1 { font-size: 13.5px; margin: 0; font-weight: 700; letter-spacing: 0.01em; line-height: 1.1; }
+    .brand small { display: block; color: var(--muted); font-size: 11px; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .pill {
-      display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
-      font-size: 12px; font-weight: 600; background: var(--card); border: 1px solid var(--border); color: var(--text);
+      display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 600; background: var(--card); border: 1px solid var(--border); color: var(--text);
       white-space: nowrap;
     }
     .pill .k { color: var(--muted); font-weight: 500; }
     .pill[data-tone="ok"] { background: var(--ok-soft); border-color: rgba(34,197,94,0.35); color: #86efac; }
     .pill[data-tone="warn"] { background: var(--warn-soft); border-color: rgba(245,165,36,0.35); color: #fcd27a; }
     .pill[data-tone="danger"] { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(34,197,94,0.18); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(34,197,94,0.18); }
     .dot.off { background: var(--danger); box-shadow: 0 0 0 3px rgba(239,68,68,0.18); }
     .estop-top {
       border: none; background: var(--danger); color: #fff; font-weight: 800; letter-spacing: 0.06em;
-      padding: 10px 18px; border-radius: 10px; font-size: 12px; cursor: pointer;
-      box-shadow: 0 0 0 1px rgba(255,255,255,0.08) inset, 0 6px 18px rgba(239,68,68,0.28);
+      padding: 7px 14px; border-radius: 8px; font-size: 11.5px; cursor: pointer;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.08) inset, 0 4px 14px rgba(239,68,68,0.28);
     }
     .estop-top:hover { background: #f25a5a; }
     .estop-top:active { transform: translateY(1px); }
 
-    /* Layout */
-    main { padding: 18px 22px 28px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); max-width: 1500px; margin: 0 auto; }
-    .span-8 { grid-column: span 8; } .span-4 { grid-column: span 4; }
-    .telemetry { grid-column: span 12; display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
-    @media (max-width: 1180px) { .span-8, .span-4 { grid-column: span 12; } .telemetry { grid-template-columns: 1fr; } }
-    @media (max-width: 760px) { main { padding: 12px; } .topbar { flex-wrap: wrap; padding: 10px 12px; } }
+    /* Single-screen cockpit layout */
+    main {
+      flex: 1; min-height: 0; width: 100%; max-width: 1720px; margin: 0 auto; padding: 8px 12px 10px;
+      display: grid; gap: 8px; grid-template-columns: repeat(12, 1fr); grid-template-rows: minmax(0, 1.38fr) minmax(0, 1fr);
+    }
+    .span-5 { grid-column: span 5; } .span-4 { grid-column: span 4; } .span-3 { grid-column: span 3; }
+    .telemetry { display: contents; }
 
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); min-width: 0; }
-    .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-    .card-head h2 { font-size: 13px; margin: 0; font-weight: 700; letter-spacing: 0.01em; }
-    .card-head .sub { color: var(--muted); font-size: 12px; }
-    .card-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-    .label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--faint); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px;
+      box-shadow: var(--shadow); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; flex: none; }
+    .card-head h2 { font-size: 12.5px; margin: 0; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+    .card-head .sub { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-head .right { margin-left: auto; display: flex; gap: 5px; align-items: center; flex-wrap: nowrap; }
+    .label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
 
     /* Buttons */
     button { font: inherit; cursor: pointer; user-select: none; touch-action: none; }
     .btn {
-      border: 1px solid var(--border2); background: var(--card2); color: var(--text); border-radius: var(--radius-sm);
-      padding: 9px 14px; font-weight: 600; font-size: 13px; transition: background .12s, border-color .12s, color .12s;
+      border: 1px solid var(--border2); background: var(--card2); color: var(--text); border-radius: 8px;
+      padding: 6px 10px; font-weight: 600; font-size: 12px; transition: background .12s, border-color .12s, color .12s; white-space: nowrap;
     }
     .btn:hover { background: #222834; border-color: #3a4252; }
     .btn:active { transform: translateY(1px); }
@@ -107,118 +111,121 @@ _DASHBOARD_HTML = """<!doctype html>
     .btn.primary:hover { background: var(--accent2); border-color: var(--accent2); }
     .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
     .btn.ghost:hover { background: var(--card2); color: var(--text); }
-    .btn.sm { padding: 6px 10px; font-size: 12px; }
+    .btn.sm { padding: 4px 8px; font-size: 11px; }
     .btn.danger { background: var(--danger-soft); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
 
     /* Camera */
     .cam {
-      position: relative; border-radius: 12px; overflow: hidden; background: #07080a;
-      border: 1px solid var(--border); aspect-ratio: 16 / 9;
+      position: relative; border-radius: 10px; overflow: hidden; background: #07080a;
+      border: 1px solid var(--border); flex: 1; min-height: 0;
     }
     .cam img { width: 100%; height: 100%; display: block; object-fit: contain; }
     .cam .empty { position: absolute; inset: 0; display: none; place-items: center; text-align: center; color: var(--muted); }
     .cam.nosignal .empty { display: grid; }
     .cam.nosignal img { visibility: hidden; }
-    .cam .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
-    .hud { position: absolute; left: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
-    .hud.top { top: 12px; } .hud.bottom { bottom: 12px; }
+    .cam .empty b { display: block; color: var(--text); font-size: 14px; margin-bottom: 3px; }
+    .hud { position: absolute; left: 8px; right: 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+    .hud.top { top: 8px; } .hud.bottom { bottom: 8px; }
     .hud .tag {
       background: rgba(10,12,16,0.72); backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,0.08);
-      color: var(--text); font-size: 11.5px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+      color: var(--text); font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
     }
-    .hud .live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); margin-right: 6px; vertical-align: 1px; }
+    .hud .live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); margin-right: 5px; vertical-align: 1px; }
     .hud .spacer { margin-left: auto; }
-    .det { display: flex; gap: 6px; flex-wrap: wrap; }
-    .cam-tools { display: flex; gap: 8px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
+    .det { display: flex; gap: 5px; flex-wrap: wrap; }
 
     /* Chips (hardware, detections, devices) */
-    .chipset { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chipset { display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; min-height: 0; align-content: flex-start; }
     .hw {
-      display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500;
-      padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--field); color: var(--muted);
+      display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 500;
+      padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--field); color: var(--muted);
     }
-    .hw::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+    .hw::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
     .hw.on { color: var(--text); } .hw.on::before { background: var(--ok); }
     .hw.off::before { background: var(--warn); }
-    .det .hw { background: rgba(10,12,16,0.72); border-color: rgba(255,255,255,0.08); backdrop-filter: blur(6px); }
-    .hw .mini { border: 1px solid var(--border2); background: var(--card2); color: var(--text); border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+    .det .hw { background: rgba(10,12,16,0.72); border-color: rgba(255,255,255,0.08); backdrop-filter: blur(6px); font-size: 11px; }
+    .hw .mini { border: 1px solid var(--border2); background: var(--card2); color: var(--text); border-radius: 5px; padding: 1px 6px; font-size: 10px; font-weight: 600; }
     .hw .mini:hover { border-color: var(--accent); }
 
     /* Stats */
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
-    .stat { background: var(--field); border: 1px solid var(--border); border-radius: 11px; padding: 12px 13px; min-width: 0; }
-    .stat .k { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
-    .stat .v { font-size: 17px; font-weight: 700; margin-top: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .stat .v.small { font-size: 13.5px; }
+    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+    .stats.cols-3 { grid-template-columns: repeat(3, 1fr); }
+    .stat { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; min-width: 0; }
+    .stat .k { font-size: 9.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint); }
+    .stat .v { font-size: 13.5px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat .v.small { font-size: 11.5px; }
     .stat .v[data-tone="warn"] { color: var(--warn); } .stat .v[data-tone="danger"] { color: var(--danger); }
-    .bar { height: 5px; border-radius: 99px; background: #1d222c; margin-top: 10px; overflow: hidden; }
+    .bar { height: 3px; border-radius: 99px; background: #1d222c; margin-top: 4px; overflow: hidden; }
     .bar > i { display: block; height: 100%; background: var(--accent); width: 0%; border-radius: 99px; transition: width .2s ease; }
 
     /* Drive panel */
-    .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--border); border-radius: 11px; }
+    .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 3px; background: var(--field); border: 1px solid var(--border); border-radius: 9px; flex: none; }
     .seg button {
-      border: none; background: transparent; color: var(--muted); padding: 9px 6px; border-radius: 8px;
-      font-size: 12.5px; font-weight: 600; transition: background .12s, color .12s;
+      border: none; background: transparent; color: var(--muted); padding: 5px 3px; border-radius: 6px;
+      font-size: 11px; font-weight: 600; transition: background .12s, color .12s; white-space: nowrap;
     }
     .seg button:hover { color: var(--text); background: var(--card2); }
-    .seg button.active { background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(76,141,255,0.3); }
-    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 300px; margin: 18px auto 8px; }
+    .seg button.active { background: var(--accent); color: #fff; box-shadow: 0 3px 10px rgba(76,141,255,0.3); }
+    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; max-width: 186px; width: 100%; margin: 6px auto 4px; flex: none; }
     .jog-btn {
-      aspect-ratio: 1 / 1; border: 1px solid var(--border2); background: var(--card2); color: var(--text);
-      border-radius: 14px; font-size: 22px; line-height: 1; display: grid; place-items: center; gap: 2px;
+      height: 34px; border: 1px solid var(--border2); background: var(--card2); color: var(--text);
+      border-radius: 9px; font-size: 16px; line-height: 1; display: grid; place-items: center; gap: 0;
       transition: background .08s, border-color .08s, transform .08s;
     }
-    .jog-btn small { font-size: 10px; color: var(--faint); font-weight: 700; letter-spacing: 0.06em; }
+    .jog-btn small { font-size: 8.5px; color: var(--faint); font-weight: 700; letter-spacing: 0.05em; }
     .jog-btn:hover { border-color: #3a4252; }
-    .jog-btn.pressed { background: var(--accent); border-color: var(--accent2); color: #fff; transform: scale(0.97); box-shadow: 0 6px 20px rgba(76,141,255,0.35); }
+    .jog-btn.pressed { background: var(--accent); border-color: var(--accent2); color: #fff; transform: scale(0.97); box-shadow: 0 4px 14px rgba(76,141,255,0.35); }
     .jog-btn.pressed small { color: rgba(255,255,255,0.8); }
-    .jog-btn.stop { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; font-size: 13px; font-weight: 800; letter-spacing: 0.08em; }
+    .jog-btn.stop { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; }
     .jog-btn.stop:hover { background: rgba(239,68,68,0.22); }
-    .hint { font-size: 12px; color: var(--muted); text-align: center; }
-    kbd { font-family: inherit; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border2); background: var(--card2); color: var(--text); }
-    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .row + .row { margin-top: 12px; }
-    .divider { height: 1px; background: var(--border); margin: 16px 0; }
+    .hint { font-size: 10.5px; color: var(--muted); text-align: center; flex: none; }
+    kbd { font-family: inherit; font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border2); background: var(--card2); color: var(--text); }
+    .row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; flex: none; }
+    .row + .row { margin-top: 6px; }
+    .divider { height: 1px; background: var(--border); margin: 6px 0; flex: none; }
 
-    input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 120px; height: 5px; border-radius: 99px; background: #1d222c; outline: none; }
-    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); cursor: pointer; }
-    input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 4px solid var(--accent); cursor: pointer; }
-    input[type=range]::-moz-range-progress { background: var(--accent); height: 5px; border-radius: 99px; }
-    .switch { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12.5px; cursor: pointer; user-select: none; }
+    input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 70px; height: 4px; border-radius: 99px; background: #1d222c; outline: none; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); cursor: pointer; }
+    input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); cursor: pointer; }
+    input[type=range]::-moz-range-progress { background: var(--accent); height: 4px; border-radius: 99px; }
+    .switch { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; cursor: pointer; user-select: none; }
     .switch input { display: none; }
-    .switch .track { width: 34px; height: 20px; border-radius: 99px; background: #232935; border: 1px solid var(--border2); position: relative; transition: background .15s; }
-    .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+    .switch .track { width: 30px; height: 17px; border-radius: 99px; background: #232935; border: 1px solid var(--border2); position: relative; transition: background .15s; flex: none; }
+    .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
     .switch input:checked + .track { background: var(--warn-soft); border-color: rgba(245,165,36,0.5); }
-    .switch input:checked + .track::after { transform: translateX(14px); background: var(--warn); }
+    .switch input:checked + .track::after { transform: translateX(13px); background: var(--warn); }
 
     input[type=text], select {
-      background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: var(--radius-sm);
-      padding: 9px 12px; font: inherit; font-size: 13px; outline: none; transition: border-color .12s, box-shadow .12s; min-width: 0;
+      background: var(--field); color: var(--text); border: 1px solid var(--border2); border-radius: 8px;
+      padding: 6px 9px; font: inherit; font-size: 12px; outline: none; transition: border-color .12s, box-shadow .12s; min-width: 0;
     }
-    input[type=text]:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    input[type=text]:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
     input::placeholder { color: var(--faint); }
     select { cursor: pointer; }
     .grow { flex: 1; }
 
     /* Assistant */
     .chat-box {
-      background: var(--field); border: 1px solid var(--border); border-radius: 12px; padding: 14px; height: 260px;
-      overflow-y: auto; display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.45;
+      background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
+      flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.38;
     }
     .chat-box:empty::before { content: "Ask the car anything. Replies appear here."; color: var(--faint); margin: auto; }
-    .msg-u, .msg-a { max-width: 82%; padding: 9px 13px; border-radius: 14px; }
-    .msg-u { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 5px; }
-    .msg-a { align-self: flex-start; background: var(--card2); border: 1px solid var(--border); border-bottom-left-radius: 5px; }
-    .msg-u b, .msg-a b { display: block; font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin-bottom: 2px; }
-    .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
-    @media (max-width: 900px) { .tools { grid-template-columns: 1fr; } }
-    .tool { background: var(--field); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
-    .tool .row { margin-top: 8px; }
-    .tool-head { display: flex; align-items: center; gap: 8px; }
-    .tool-head .pill { margin-left: auto; padding: 3px 9px; font-size: 11px; }
+    .msg-u, .msg-a { max-width: 86%; padding: 6px 10px; border-radius: 11px; }
+    .msg-u { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+    .msg-a { align-self: flex-start; background: var(--card2); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .msg-u b, .msg-a b { display: block; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin-bottom: 1px; }
+    .tools { display: grid; grid-template-columns: 1.35fr 1fr; gap: 6px; margin-top: 6px; flex: none; }
+    .tool { background: var(--field); border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; }
+    .tool .row { margin-top: 5px; }
+    .tool-head { display: flex; align-items: center; gap: 6px; }
+    .tool-head .pill { margin-left: auto; padding: 2px 7px; font-size: 10.5px; }
+
     /* Live car top view */
-    .carview { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #0d1016; }
-    .carview svg { display: block; width: 100%; height: auto; max-height: 340px; }
+    .carview {
+      position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: #0d1016;
+      flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    }
+    .carview svg { display: block; height: 100%; width: auto; max-width: 100%; }
     .svgtxt { fill: #c9d1e0; font-size: 10px; font-weight: 700; font-family: inherit; }
     #carBody { transform-origin: 130px 155px; transition: transform .35s ease; }
     .wheel rect { fill: #0a0c10; stroke: #3a4252; stroke-width: 1.2; }
@@ -233,16 +240,29 @@ _DASHBOARD_HTML = """<!doctype html>
     @keyframes blink { 50% { fill: #3a2a10; } }
     .carview.alert #bodyShell { stroke: var(--danger); animation: alertPulse .6s ease-in-out infinite alternate; }
     @keyframes alertPulse { to { stroke-width: 4; } }
-    .car-banner { position: absolute; left: 10px; right: 10px; bottom: 34px; display: none; text-align: center; padding: 6px 10px;
-      border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--danger-soft); border: 1px solid rgba(239,68,68,0.45); color: #fca5a5; }
+    .car-banner { position: absolute; left: 8px; right: 8px; bottom: 26px; display: none; text-align: center; padding: 4px 8px;
+      border-radius: 999px; font-size: 10.5px; font-weight: 700; background: var(--danger-soft); border: 1px solid rgba(239,68,68,0.45); color: #fca5a5; }
     .carview.alert .car-banner { display: block; }
-    .carstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
-    .carstats > div { background: var(--field); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
-    .carstats .k { display: block; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
-    .carstats b { font-size: 14px; }
-    .modules { margin-top: 12px; }
-    .modules summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    .carstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px; flex: none; }
+    .carstats > div { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 4px 7px; }
+    .carstats .k { display: block; font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); }
+    .carstats b { font-size: 12px; }
+    .modules-lbl { font-size: 9.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); margin: 6px 0 4px; flex: none; }
+
+    /* Responsive fallback on small screens / phones */
+    @media (max-width: 1024px) {
+      html, body { height: auto; overflow-y: auto; }
+      .topbar { position: sticky; top: 0; flex-wrap: wrap; }
+      main { flex: none; grid-template-columns: 1fr; grid-template-rows: auto; padding: 10px; }
+      .span-5, .span-4, .span-3 { grid-column: span 1; }
+      .cam { aspect-ratio: 16 / 9; min-height: 200px; }
+      .chat-box { height: 220px; flex: none; }
+      .tools { grid-template-columns: 1fr; }
+      .carview svg { width: 100%; height: auto; max-height: 260px; }
+      .jog-btn { aspect-ratio: 1 / 1; height: auto; }
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-thumb { background: #2a303c; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
     ::-webkit-scrollbar-track { background: transparent; }
   </style>
@@ -266,12 +286,12 @@ _DASHBOARD_HTML = """<!doctype html>
   </header>
 
   <main>
-    <!-- Camera -->
-    <section class="card span-8">
+    <!-- Top Row: Camera (4) | Bee Assistant (5) | Drive (3) -->
+    <section class="card span-4">
       <div class="card-head">
-        <h2>Live camera</h2><span class="sub">YOLO object detection</span>
+        <h2>Live camera</h2><span class="sub">YOLO vision</span>
         <div class="right">
-          <button class="btn sm" onclick="postApi('/api/camera_transform', {rotate_step:90})">Rotate 90°</button>
+          <button class="btn sm" onclick="postApi('/api/camera_transform', {rotate_step:90})">90°</button>
           <button class="btn sm" onclick="postApi('/api/camera_transform', {toggle_flip_h:true})">Mirror</button>
           <button class="btn sm" onclick="postApi('/api/snapshot', {})" title="Save snapshot photo on car">Snap</button>
         </div>
@@ -287,15 +307,63 @@ _DASHBOARD_HTML = """<!doctype html>
       </div>
     </section>
 
-    <!-- Drive -->
-    <section class="card span-4">
-      <div class="card-head"><h2>Drive</h2><span class="sub">Modes and manual jog</span></div>
+    <section class="card span-5">
+      <div class="card-head">
+        <h2>Bee assistant</h2>
+        <div class="right">
+          <span class="pill" id="timersPill" style="display:none;"></span>
+          <span class="pill" id="chatModePill" style="display:none;cursor:pointer;" onclick="postApi('/api/chat',{text:'stop chatting'})" title="Click to return to Bee wake-word mode" data-tone="ok">Chat: On</span>
+          <button class="btn sm" id="spkBtn" onclick="toggleLaptopSpeaker()" title="Play the car's voice on this laptop too">Laptop speaker: Off</button>
+          <button class="btn sm" id="micBtn" onclick="toggleLaptopMic()" title="Talk to the car through this laptop's microphone">Laptop mic: Off</button>
+        </div>
+      </div>
+      <div class="chat-box" id="chatBox"></div>
+      <div class="row" style="margin-top:6px;">
+        <input id="chatText" type="text" class="grow" placeholder="Ask Bee, &quot;play ...&quot;, &quot;practice English&quot;, &quot;follow me&quot;..." onkeydown="if(event.key==='Enter')sendChat()" />
+        <button class="btn primary" onclick="sendChat()">Ask</button>
+        <button class="btn" onclick="speakText()">Speak</button>
+      </div>
+      <div class="tools">
+        <div class="tool">
+          <div class="tool-head"><span class="label">Music</span><span class="pill" id="musicStatus">Idle</span></div>
+          <div class="row">
+            <input id="songText" type="text" class="grow" placeholder="Song..." onkeydown="if(event.key==='Enter')playSong()" />
+            <button class="btn sm" onclick="playSong()">Play</button>
+            <button class="btn sm ghost" id="musicPauseBtn" onclick="postApi('/api/music', {action:'toggle_pause'})" disabled>Pause</button>
+            <button class="btn sm ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
+          </div>
+          <div class="row" style="margin-top:4px;gap:6px;">
+            <span class="sub" style="min-width:22px;">Vol</span>
+            <input id="musicVolSlider" type="range" min="0" max="100" value="80" class="grow" oninput="setMusicVolume(this.value, false)" onchange="setMusicVolume(this.value, true)" />
+            <span class="sub" id="musicVolTxt" style="min-width:30px;text-align:right;">80%</span>
+          </div>
+          <div id="musicBarWrap" style="display:none;margin-top:4px;">
+            <div class="row" style="gap:6px;align-items:center;">
+              <audio id="webMusicAudio" controls preload="auto" style="flex:1;min-width:110px;height:28px;"></audio>
+              <button id="playPcBtn" class="btn sm primary" style="display:none;" onclick="forcePlayPcMusic()">&#9654; PC</button>
+            </div>
+            <div id="musicHint" class="hint" style="display:none;margin-top:2px;text-align:left;color:#fbbf24;"></div>
+          </div>
+        </div>
+        <div class="tool">
+          <div class="tool-head"><span class="label">Teacher</span><span class="pill" id="tutorStatus">Off</span></div>
+          <div class="row">
+            <input id="tutorText" type="text" class="grow" placeholder="English, Python..." />
+            <button class="btn sm" onclick="startTutor()">Start</button>
+            <button class="btn sm ghost" onclick="postApi('/api/tutor', {topic:''})">End</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card span-3">
+      <div class="card-head"><h2>Drive</h2><span class="sub">Modes &amp; jog</span></div>
       <div class="seg">
         <button id="btnIdle" onclick="setMode('idle')">Idle</button>
         <button id="btnManual" onclick="setMode('manual')">Manual</button>
         <button id="btnAuto" onclick="setMode('autonomous')">Auto AI</button>
         <button id="btnFollow" onclick="setMode('follow')">Follow</button>
-        <button id="btnGps" onclick="setMode('gps_follow')">To phone</button>
+        <button id="btnGps" onclick="setMode('gps_follow')">Phone</button>
         <button id="btnSentry" onclick="setMode('sentry')">Sentry</button>
         <button onclick="sendEstop()" style="color:#fca5a5;">E-Stop</button>
       </div>
@@ -311,37 +379,37 @@ _DASHBOARD_HTML = """<!doctype html>
         <button class="jog-btn" data-t="-1" data-s="0">&#8595;<small>S</small></button>
         <button class="jog-btn" data-t="-1" data-s="0.8">&#8600;</button>
       </div>
-      <div class="hint">Hold a button or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to drive · <kbd>Space</kbd> stop · <kbd>O</kbd> door</div>
+      <div class="hint"><kbd>WASD</kbd> drive · <kbd>Space</kbd> stop · <kbd>O</kbd> door</div>
 
       <div class="divider"></div>
       <div class="row">
         <span class="label">Speed</span>
         <input id="speedSlider" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" />
-        <b id="speedLbl" class="num" style="width:42px;text-align:right;">55%</b>
+        <b id="speedLbl" class="num" style="width:36px;text-align:right;font-size:12px;">55%</b>
       </div>
       <div class="row">
-        <label class="switch"><input id="safetyBypass" type="checkbox" /><span class="track"></span>Bypass distance-sensor stop</label>
+        <label class="switch"><input id="safetyBypass" type="checkbox" /><span class="track"></span>Bypass ToF safety</label>
       </div>
       <div class="divider"></div>
       <div class="row">
-        <button class="btn" onclick="postApi('/api/door', {action:'toggle'})">Door</button>
-        <button class="btn" onclick="postApi('/api/jog', {throttle:0, steer:0, hold_ms:300})">Center</button>
-        <button class="btn" onclick="postApi('/api/beep', {})">Beep</button>
+        <button class="btn sm" onclick="postApi('/api/door', {action:'toggle'})">Door</button>
+        <button class="btn sm" onclick="postApi('/api/jog', {throttle:0, steer:0, hold_ms:300})">Center</button>
+        <button class="btn sm" onclick="postApi('/api/beep', {})">Beep</button>
         <select id="moodSel" class="grow" onchange="postApi('/api/mood', {mood:this.value})">
-          <option value="happy">Mood: Happy</option>
-          <option value="curious">Mood: Curious</option>
-          <option value="alert">Mood: Alert</option>
-          <option value="listening">Mood: Listening</option>
-          <option value="speaking">Mood: Speaking</option>
-          <option value="sleeping">Mood: Sleeping</option>
+          <option value="happy">Happy</option>
+          <option value="curious">Curious</option>
+          <option value="alert">Alert</option>
+          <option value="listening">Listening</option>
+          <option value="speaking">Speaking</option>
+          <option value="sleeping">Sleeping</option>
         </select>
       </div>
     </section>
 
-    <!-- Telemetry -->
+    <!-- Bottom Row: Sensors (3) | System & Modules (3) | GPS (3) | Audi RS7 (3) -->
     <div class="telemetry">
-      <section class="card">
-        <div class="card-head"><h2>Sensors</h2><span class="sub">Distance and motion</span></div>
+      <section class="card span-3">
+        <div class="card-head"><h2>Sensors</h2><span class="sub">Distance &amp; motion</span></div>
         <div class="stats">
           <div class="stat"><div class="k">Front</div><div class="v" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
           <div class="stat"><div class="k">Cliff</div><div class="v" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
@@ -354,9 +422,9 @@ _DASHBOARD_HTML = """<!doctype html>
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head"><h2>System</h2><span class="sub">Orange Pi health</span></div>
-        <div class="stats">
+      <section class="card span-3">
+        <div class="card-head"><h2>System &amp; hardware</h2><span class="sub">Orange Pi</span></div>
+        <div class="stats cols-3">
           <div class="stat"><div class="k">CPU</div><div class="v" id="cpuPct">--</div><div class="bar"><i id="cpuBar"></i></div></div>
           <div class="stat"><div class="k">CPU / NPU</div><div class="v small" id="temps">--</div></div>
           <div class="stat"><div class="k">Memory</div><div class="v small" id="ramVal">--</div><div class="bar"><i id="ramBar"></i></div></div>
@@ -364,9 +432,15 @@ _DASHBOARD_HTML = """<!doctype html>
           <div class="stat"><div class="k">Wi-Fi</div><div class="v small" id="wifiVal">--</div></div>
           <div class="stat"><div class="k">Uptime</div><div class="v small" id="uptimeVal">--</div></div>
         </div>
+        <div class="modules-lbl">Modules &amp; AI</div>
+        <div class="chipset" id="hwGrid"></div>
+        <div id="homeSection" style="margin-top:6px;">
+          <div class="modules-lbl" style="margin-top:0;">Smart home</div>
+          <div class="chipset" id="homeDevices"></div>
+        </div>
       </section>
 
-      <section class="card">
+      <section class="card span-3">
         <div class="card-head"><h2>GPS homing</h2><span class="sub" id="phoneLink">Phone beacon</span></div>
         <div class="stats">
           <div class="stat"><div class="k">Car fix</div><div class="v small" id="carGps">--</div></div>
@@ -374,68 +448,16 @@ _DASHBOARD_HTML = """<!doctype html>
           <div class="stat"><div class="k">Distance</div><div class="v small" id="gpsDist">--</div></div>
           <div class="stat"><div class="k">Heading</div><div class="v small" id="gpsHdg">--</div></div>
         </div>
-        <div class="row" style="margin-top:12px;">
+        <div class="row" style="margin-top:8px;">
           <input id="wpLat" type="text" placeholder="Latitude" class="grow" />
           <input id="wpLon" type="text" placeholder="Longitude" class="grow" />
-          <button class="btn primary" onclick="setManualWaypoint()">Set target</button>
+          <button class="btn sm primary" onclick="setManualWaypoint()">Set</button>
         </div>
       </section>
-    </div>
 
-    <!-- Assistant -->
-    <section class="card span-8">
-      <div class="card-head">
-        <h2>Bee assistant</h2><span class="sub">Memory, timers, music queue, tutor &amp; search</span>
-        <div class="right">
-          <span class="pill" id="timersPill" style="display:none;"></span>
-          <span class="pill" id="chatModePill" style="display:none;cursor:pointer;" onclick="postApi('/api/chat',{text:'stop chatting'})" title="Click to return to Bee wake-word mode" data-tone="ok">Chat: On</span>
-          <button class="btn sm" id="spkBtn" onclick="toggleLaptopSpeaker()" title="Play the car's voice on this laptop too">Laptop speaker: Off</button>
-          <button class="btn sm" id="micBtn" onclick="toggleLaptopMic()" title="Talk to the car through this laptop's microphone">Laptop mic: Off</button>
-        </div>
-      </div>
-      <div class="chat-box" id="chatBox"></div>
-      <div class="row" style="margin-top:12px;">
-        <input id="chatText" type="text" class="grow" placeholder="Ask anything, &quot;play ...&quot;, &quot;practice English&quot;, &quot;turn on driving mode&quot;..." onkeydown="if(event.key==='Enter')sendChat()" />
-        <button class="btn primary" onclick="sendChat()">Ask</button>
-        <button class="btn" onclick="speakText()">Speak</button>
-      </div>
-      <div class="tools">
-        <div class="tool">
-          <div class="tool-head"><span class="label">Music</span><span class="pill" id="musicStatus">Idle</span></div>
-          <div class="row">
-            <input id="songText" type="text" class="grow" placeholder="Song name..." onkeydown="if(event.key==='Enter')playSong()" />
-            <button class="btn" onclick="playSong()">Play</button>
-            <button class="btn ghost" id="musicPauseBtn" onclick="postApi('/api/music', {action:'toggle_pause'})" disabled>Pause</button>
-            <button class="btn ghost" onclick="postApi('/api/music', {action:'stop'})">Stop</button>
-          </div>
-          <div class="row" style="margin-top:8px;gap:8px;">
-            <span class="sub" style="min-width:44px;">Vol</span>
-            <input id="musicVolSlider" type="range" min="0" max="100" value="80" class="grow" oninput="setMusicVolume(this.value, false)" onchange="setMusicVolume(this.value, true)" />
-            <span class="sub" id="musicVolTxt" style="min-width:36px;text-align:right;">80%</span>
-          </div>
-          <div id="musicBarWrap" style="display:none;margin-top:8px;">
-            <div class="row" style="gap:8px;align-items:center;">
-              <audio id="webMusicAudio" controls preload="auto" style="flex:1;min-width:140px;height:34px;"></audio>
-              <button id="playPcBtn" class="btn sm primary" style="display:none;white-space:nowrap;" onclick="forcePlayPcMusic()">&#9654; Play on PC</button>
-            </div>
-            <div id="musicHint" class="hint" style="display:none;margin-top:4px;text-align:left;color:#fbbf24;"></div>
-          </div>
-        </div>
-        <div class="tool">
-          <div class="tool-head"><span class="label">Teacher</span><span class="pill" id="tutorStatus">Off</span></div>
-          <div class="row">
-            <input id="tutorText" type="text" class="grow" placeholder="Topic: English, Python, Math..." />
-            <button class="btn" onclick="startTutor()">Start</button>
-            <button class="btn ghost" onclick="postApi('/api/tutor', {topic:''})">End</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Live car -->
-    <section class="card span-4">
-      <div class="card-head"><h2>1:18 Audi RS7</h2><span class="sub" id="carCaption">Top view</span></div>
-      <div class="carview" id="carView">
+      <section class="card span-3">
+        <div class="card-head"><h2>1:18 Audi RS7</h2><span class="sub" id="carCaption">Top view</span></div>
+        <div class="carview" id="carView">
         <svg viewBox="0 0 260 300" aria-label="Live top view of the car">
           <defs>
             <linearGradient id="bodyGrad" x1="0" x2="1">
@@ -541,18 +563,13 @@ _DASHBOARD_HTML = """<!doctype html>
         </svg>
         <div class="car-banner" id="carBanner"></div>
       </div>
-      <div class="carstats">
-        <div><span class="k">Speed</span><b id="cvSpeed" class="num">0%</b></div>
-        <div><span class="k">Steering</span><b id="cvSteer" class="num">Straight</b></div>
-        <div><span class="k">Gear</span><b id="cvGear">P</b></div>
-      </div>
-      <details class="modules"><summary>Modules and AI models</summary><div class="chipset" id="hwGrid"></div></details>
-      <div id="homeSection">
-        <div class="divider"></div>
-        <div class="card-head" style="margin-bottom:10px;"><h2>Smart home</h2></div>
-        <div class="chipset" id="homeDevices"></div>
-      </div>
-    </section>
+        <div class="carstats">
+          <div><span class="k">Speed</span><b id="cvSpeed" class="num">0%</b></div>
+          <div><span class="k">Steering</span><b id="cvSteer" class="num">Straight</b></div>
+          <div><span class="k">Gear</span><b id="cvGear">P</b></div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script>
