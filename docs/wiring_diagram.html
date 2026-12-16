@@ -110,16 +110,6 @@
     .scroll { max-height: 540px; overflow-y: auto; }
     input[type="checkbox"] { width: 15px; height: 15px; accent-color: #22c55e; cursor: pointer; }
     code { background: #0a101b; padding: 1px 5px; border-radius: 4px; color: #bae6fd; font-size: 0.76rem; }
-
-    .rs7-card { background: var(--panel); border: 1px solid #1e3a5f; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-    .rs7-hdr { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; }
-    .rs7-hdr h2 { margin: 0; font-size: 1rem; color: #38bdf8; }
-    .rs7-hdr span { font-size: 0.78rem; color: var(--muted); }
-    .rs7-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; align-items: start; }
-    @media (max-width: 1320px) { .rs7-grid { grid-template-columns: 1fr; } }
-    .rs7-svg-box { background: #070c16; border: 1px solid var(--border); border-radius: 12px; padding: 10px; overflow-x: auto; }
-    .rs7-svg-box svg { min-width: 780px; }
-    .rs7-tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
   </style>
 </head>
 <body>
@@ -172,6 +162,7 @@
       <div class="warn"><b>3. Verify 4.2V Before Plugging Servos:</b> Adjust the Mini360 Buck to <b>4.2V</b> with a multimeter before connecting DRV8833 <code>VM</code> or the two GS-1502 servos.</div>
       <div class="warn"><b>4. Battery Divider Check (Max 3.3V):</b> Use <b>100 kΩ</b> (LiPo+ → <code>GPIO34</code>) and <b>47 kΩ</b> (<code>GPIO34</code> → <code>GND</code>) + <code>0.1 µF</code> cap. At 8.4V full charge, <code>GPIO34</code> sees <b>2.69V</b> (safe!).</div>
       <div class="tip"><b>5. Enable UART7 on Orange Pi:</b> Ensure <code>uart7</code> is in <code>/boot/orangepiEnv.txt</code> overlays and reboot so <code>/dev/ttyAS7</code> / <code>/dev/ttyS7</code> activates at 921600 baud.</div>
+      <div class="tip"><b>6. 6× VL53L0X via TCA9548A (0x70):</b> Wire all 6 sensors on <code>CH0–CH5</code> keeping their default <code>0x29</code> address (no <code>XSHUT</code> juggling; leave <code>GPIO25/26</code> free).</div>
     </div>
 
     <div class="diagram-layout">
@@ -288,256 +279,6 @@
         </div>
       </div>
     </div>
-
-    <div class="rs7-card" id="rs7Placement">
-      <div class="rs7-hdr">
-        <h2>1:18 Audi RS7 Sportback — Space-Saving Electronic Parts Placement</h2>
-        <span>~275 × 115 × 78 mm chassis envelope · 50/50 weight balance · Low-CG LiPo floorpan · Acoustic mic/speaker isolation</span>
-      </div>
-
-      <div class="rs7-grid">
-        <div class="rs7-svg-box">
-          <svg viewBox="0 0 980 540" aria-label="1:18 Audi RS7 electronic components packaging diagram">
-            <defs>
-              <linearGradient id="rs7Shell" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#111c2d"/>
-                <stop offset="50%" stop-color="#16243a"/>
-                <stop offset="100%" stop-color="#0f1827"/>
-              </linearGradient>
-              <linearGradient id="rs7Glass" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#0c1a2e" stop-opacity="0.92"/>
-                <stop offset="100%" stop-color="#142742" stop-opacity="0.88"/>
-              </linearGradient>
-            </defs>
-
-            <!-- TOP-DOWN HEADER -->
-            <text x="20" y="22" fill="#93c5fd" font-size="13" font-weight="700">A. TOP-DOWN PACKAGING VIEW (FRONT NOSE LEFT → REAR FASTBACK TRUNK RIGHT)</text>
-            <text x="690" y="22" fill="#64748b" font-size="11">Length ~275mm · Width ~115mm</text>
-
-            <!-- Zone bands behind car -->
-            <rect x="35"  y="36" width="165" height="276" rx="8" fill="#0b1322" stroke="#1e293b" stroke-dasharray="4,4"/>
-            <rect x="206" y="36" width="185" height="276" rx="8" fill="#0b1322" stroke="#1e293b" stroke-dasharray="4,4"/>
-            <rect x="397" y="36" width="235" height="276" rx="8" fill="#0b1322" stroke="#1e293b" stroke-dasharray="4,4"/>
-            <rect x="638" y="36" width="310" height="276" rx="8" fill="#0b1322" stroke="#1e293b" stroke-dasharray="4,4"/>
-
-            <text x="117" y="54" text-anchor="middle" fill="#67e8f9" font-size="10.5" font-weight="700">1. NOSE &amp; SPLITTER</text>
-            <text x="298" y="54" text-anchor="middle" fill="#c4b5fd" font-size="10.5" font-weight="700">2. DASH &amp; FRONT AXLE</text>
-            <text x="514" y="54" text-anchor="middle" fill="#5eead4" font-size="10.5" font-weight="700">3. CABIN &amp; FLOORPAN TUNNEL</text>
-            <text x="793" y="54" text-anchor="middle" fill="#a5b4fc" font-size="10.5" font-weight="700">4. FASTBACK HATCH &amp; REAR AXLE</text>
-
-            <!-- Wheels -->
-            <rect x="198" y="66"  width="96" height="26" rx="7" fill="#0a0f18" stroke="#475569" stroke-width="1.6"/>
-            <rect x="198" y="278" width="96" height="26" rx="7" fill="#0a0f18" stroke="#475569" stroke-width="1.6"/>
-            <rect x="705" y="66"  width="96" height="26" rx="7" fill="#0a0f18" stroke="#475569" stroke-width="1.6"/>
-            <rect x="705" y="278" width="96" height="26" rx="7" fill="#0a0f18" stroke="#475569" stroke-width="1.6"/>
-
-            <!-- 1:18 Audi RS7 Sportback Silhouette (horizontal) -->
-            <path d="M 52,185
-                     C 52,132 76,102 128,94
-                     L 185,87
-                     Q 246,72 308,87
-                     L 678,86
-                     Q 748,70 818,86
-                     L 892,94
-                     C 928,104 940,136 940,185
-                     C 940,234 928,266 892,276
-                     L 818,284
-                     Q 748,300 678,284
-                     L 308,283
-                     Q 246,298 185,283
-                     L 128,276
-                     C 76,268 52,238 52,185 Z"
-                  fill="url(#rs7Shell)" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.72"/>
-
-            <!-- Side Mirrors & Glasshouse outline -->
-            <polygon points="315,82 342,68 352,78 330,90" fill="#1e293b" stroke="#64748b"/>
-            <polygon points="315,288 342,302 352,292 330,280" fill="#1e293b" stroke="#64748b"/>
-            <path d="M 278,116 Q 305,104 370,104 L 748,107 Q 815,112 855,134 L 855,236 Q 815,258 748,263 L 370,266 Q 305,266 278,254 Z"
-                  fill="url(#rs7Glass)" stroke="#334155" stroke-width="1.5"/>
-
-            <!-- Harness routing lines inside car -->
-            <path d="M 122,185 L 495,185 L 718,162" fill="none" stroke="#14b8a6" stroke-width="2" stroke-dasharray="5,4" opacity="0.75"/>
-            <path d="M 185,248 L 560,248 L 765,245" fill="none" stroke="#ef4444" stroke-width="2.2" stroke-dasharray="6,3" opacity="0.7"/>
-            <path d="M 385,118 L 690,118" fill="none" stroke="#ec4899" stroke-width="2" stroke-dasharray="4,4" opacity="0.75"/>
-
-            <!-- ZONE 1 COMPONENTS -->
-            <rect x="58" y="156" width="54" height="58" rx="6" fill="#082f49" stroke="#06b6d4" stroke-width="1.8"/>
-            <text x="85" y="179" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-weight="700">Front</text>
-            <text x="85" y="191" text-anchor="middle" fill="#e0f2fe" font-size="9.2" font-weight="700">L/C/R</text>
-            <text x="85" y="203" text-anchor="middle" fill="#67e8f9" font-size="8">3× ToF</text>
-
-            <rect x="64" y="220" width="76" height="36" rx="5" fill="#082f49" stroke="#06b6d4" stroke-width="1.6" stroke-dasharray="3,2"/>
-            <text x="102" y="236" text-anchor="middle" fill="#cffafe" font-size="9" font-weight="700">Cliff ToF ↓</text>
-            <text x="102" y="248" text-anchor="middle" fill="#67e8f9" font-size="8">Under Chin</text>
-
-            <rect x="122" y="106" width="76" height="40" rx="5" fill="#0b1f33" stroke="#06b6d4" stroke-dasharray="3,2"/>
-            <text x="160" y="124" text-anchor="middle" fill="#a5f3fc" font-size="8.6" font-weight="700">TCA9548A</text>
-            <text x="160" y="136" text-anchor="middle" fill="#67e8f9" font-size="7.6">0x70 6-Ch</text>
-
-            <!-- ZONE 2 COMPONENTS -->
-            <rect x="214" y="156" width="66" height="58" rx="6" fill="#0c2a18" stroke="#22c55e" stroke-width="1.8"/>
-            <text x="247" y="179" text-anchor="middle" fill="#dcfce7" font-size="9.5" font-weight="700">Steer</text>
-            <text x="247" y="191" text-anchor="middle" fill="#dcfce7" font-size="9.5" font-weight="700">GS-1502</text>
-            <text x="247" y="203" text-anchor="middle" fill="#86efac" font-size="8">Tie-Rod</text>
-
-            <rect x="288" y="114" width="66" height="44" rx="6" fill="#0b2245" stroke="#3b82f6" stroke-width="1.8"/>
-            <text x="321" y="133" text-anchor="middle" fill="#dbeafe" font-size="9.2" font-weight="700">1080P Cam</text>
-            <text x="321" y="146" text-anchor="middle" fill="#93c5fd" font-size="8">Upper Glass</text>
-
-            <rect x="292" y="164" width="76" height="60" rx="6" fill="#24103a" stroke="#a855f7" stroke-width="1.8"/>
-            <text x="330" y="186" text-anchor="middle" fill="#f3e8ff" font-size="9.5" font-weight="700">ST7789</text>
-            <text x="330" y="198" text-anchor="middle" fill="#f3e8ff" font-size="9.2" font-weight="700">1.3" IPS</text>
-            <text x="330" y="211" text-anchor="middle" fill="#d8b4fe" font-size="8">Dash / Face</text>
-
-            <rect x="332" y="229" width="56" height="32" rx="5" fill="#3a0d27" stroke="#ec4899" stroke-width="1.6"/>
-            <text x="360" y="244" text-anchor="middle" fill="#fce7f3" font-size="8.8" font-weight="700">INMP441</text>
-            <text x="360" y="254" text-anchor="middle" fill="#f9a8d4" font-size="7.6">A-Pillar Roof</text>
-
-            <!-- ZONE 3 COMPONENTS -->
-            <rect x="415" y="162" width="175" height="68" rx="8" fill="#330b16" stroke="#f43f5e" stroke-width="1.8"/>
-            <text x="502" y="188" text-anchor="middle" fill="#ffe4e6" font-size="10.5" font-weight="700">2S 7.4V LiPo Battery</text>
-            <text x="502" y="202" text-anchor="middle" fill="#fda4af" font-size="8.6">Flat along center floorpan tunnel (Low CG)</text>
-
-            <rect x="452" y="114" width="112" height="44" rx="6" fill="#082828" stroke="#14b8a6" stroke-width="1.8"/>
-            <text x="508" y="133" text-anchor="middle" fill="#ccfbf1" font-size="10" font-weight="700">ESP32-D Brain</text>
-            <text x="508" y="146" text-anchor="middle" fill="#5eead4" font-size="8">Mid-Cabin Shelf</text>
-
-            <rect x="412" y="236" width="120" height="30" rx="5" fill="#350c0c" stroke="#ef4444" stroke-width="1.6"/>
-            <text x="472" y="250" text-anchor="middle" fill="#fee2e2" font-size="8.4" font-weight="700">5V + 4.2V Bucks + ADC</text>
-            <text x="472" y="261" text-anchor="middle" fill="#fde047" font-size="7.3">Left Rail Power Cluster</text>
-
-            <rect x="542" y="236" width="82" height="30" rx="5" fill="#0c2a18" stroke="#22c55e" stroke-width="1.6"/>
-            <text x="583" y="249" text-anchor="middle" fill="#dcfce7" font-size="8.8" font-weight="700">Door Servo</text>
-            <text x="583" y="260" text-anchor="middle" fill="#86efac" font-size="7.5">Right B-Pillar</text>
-
-            <!-- ZONE 4 COMPONENTS -->
-            <rect x="650" y="112" width="165" height="90" rx="8" fill="#172047" stroke="#818cf8" stroke-width="2"/>
-            <text x="732" y="139" text-anchor="middle" fill="#e0e7ff" font-size="10.5" font-weight="700">Orange Pi Zero 3W 6GB</text>
-            <text x="732" y="155" text-anchor="middle" fill="#a5b4fc" font-size="8.8">+ Cooling Fan (Rear Hatch)</text>
-            <text x="732" y="170" text-anchor="middle" fill="#93c5fd" font-size="8">USB-C OTG fwd · UART7 fwd</text>
-            <text x="732" y="183" text-anchor="middle" fill="#67e8f9" font-size="7.8">Spacious trunk · top ventilation</text>
-
-            <rect x="650" y="210" width="94" height="54" rx="6" fill="#0c2a18" stroke="#22c55e" stroke-width="1.7"/>
-            <text x="697" y="231" text-anchor="middle" fill="#dcfce7" font-size="9.5" font-weight="700">DRV8833</text>
-            <text x="697" y="244" text-anchor="middle" fill="#86efac" font-size="8">Near Gearbox</text>
-
-            <rect x="752" y="214" width="64" height="46" rx="6" fill="#182230" stroke="#cbd5e1" stroke-width="1.7"/>
-            <text x="784" y="235" text-anchor="middle" fill="#f1f5f9" font-size="9.2" font-weight="700">614 Motor</text>
-            <text x="784" y="248" text-anchor="middle" fill="#94a3b8" font-size="7.8">Rear Axle</text>
-
-            <rect x="826" y="138" width="90" height="72" rx="7" fill="#3a0d27" stroke="#ec4899" stroke-width="1.7"/>
-            <text x="871" y="162" text-anchor="middle" fill="#fce7f3" font-size="9.2" font-weight="700">MAX98357A</text>
-            <text x="871" y="175" text-anchor="middle" fill="#fce7f3" font-size="9.2" font-weight="700">+ Speaker</text>
-            <text x="871" y="190" text-anchor="middle" fill="#f9a8d4" font-size="7.8">Rear Trunk</text>
-            <text x="871" y="201" text-anchor="middle" fill="#f9a8d4" font-size="7.8">Pocket</text>
-
-            <!-- SIDE PROFILE CUTAWAY -->
-            <line x1="20" y1="332" x2="960" y2="332" stroke="#1e293b" stroke-width="1.5"/>
-            <text x="20" y="354" fill="#93c5fd" font-size="13" font-weight="700">B. SIDE-PROFILE Z-STACKING (VERTICAL CLEARANCE &amp; ACOUSTIC SEPARATION)</text>
-
-            <!-- Floor line -->
-            <line x1="40" y1="518" x2="945" y2="518" stroke="#334155" stroke-width="2" stroke-dasharray="6,4"/>
-            <text x="42" y="532" fill="#64748b" font-size="10">Ground / Desk Surface (~10–14mm chassis ride height)</text>
-
-            <!-- RS7 Side Silhouette -->
-            <path d="M 62,486
-                     L 64,458
-                     C 76,438 148,428 248,424
-                     L 365,378
-                     C 442,366 565,368 688,386
-                     L 888,420
-                     C 918,428 932,452 930,486
-                     Z"
-                  fill="url(#rs7Shell)" stroke="#38bdf8" stroke-width="1.8" stroke-opacity="0.7"/>
-
-            <!-- Side wheels -->
-            <circle cx="235" cy="488" r="30" fill="#090d16" stroke="#64748b" stroke-width="2.5"/>
-            <circle cx="235" cy="488" r="14" fill="#1e293b" stroke="#475569"/>
-            <circle cx="755" cy="488" r="30" fill="#090d16" stroke="#64748b" stroke-width="2.5"/>
-            <circle cx="755" cy="488" r="14" fill="#1e293b" stroke="#475569"/>
-
-            <!-- Z-Stack components inside side profile -->
-            <rect x="68"  y="450" width="50" height="22" rx="4" fill="#082f49" stroke="#06b6d4"/>
-            <text x="93"  y="464" text-anchor="middle" fill="#cffafe" font-size="8.5" font-weight="700">Front ToF</text>
-
-            <rect x="86"  y="476" width="60" height="16" rx="4" fill="#082f49" stroke="#06b6d4" stroke-dasharray="3,2"/>
-            <text x="116" y="487" text-anchor="middle" fill="#67e8f9" font-size="7.8">Cliff ↓ ToF</text>
-
-            <rect x="275" y="400" width="62" height="24" rx="4" fill="#0b2245" stroke="#3b82f6"/>
-            <text x="306" y="415" text-anchor="middle" fill="#dbeafe" font-size="8.2" font-weight="700">1080P Cam</text>
-
-            <rect x="305" y="430" width="64" height="32" rx="4" fill="#24103a" stroke="#a855f7"/>
-            <text x="337" y="444" text-anchor="middle" fill="#f3e8ff" font-size="8.5" font-weight="700">ST7789</text>
-            <text x="337" y="456" text-anchor="middle" fill="#d8b4fe" font-size="7.5">Dash Angled</text>
-
-            <rect x="378" y="378" width="66" height="22" rx="4" fill="#3a0d27" stroke="#ec4899"/>
-            <text x="411" y="392" text-anchor="middle" fill="#fce7f3" font-size="8.2" font-weight="700">Roof Mic ↗</text>
-
-            <!-- Bottom Deck: LiPo & Bucks -->
-            <rect x="380" y="466" width="215" height="24" rx="5" fill="#330b16" stroke="#f43f5e" stroke-width="1.6"/>
-            <text x="487" y="481" text-anchor="middle" fill="#ffe4e6" font-size="9" font-weight="700">2S LiPo + 5V/4.2V Bucks (Floorpan)</text>
-
-            <!-- Mid Deck: ESP32-D -->
-            <rect x="435" y="426" width="128" height="30" rx="5" fill="#082828" stroke="#14b8a6" stroke-width="1.6"/>
-            <text x="499" y="445" text-anchor="middle" fill="#ccfbf1" font-size="9" font-weight="700">ESP32-D (Mid Shelf)</text>
-
-            <!-- Rear Deck: Pi Zero 3W + Trunk Speaker + Axle Motor -->
-            <rect x="612" y="398" width="168" height="38" rx="6" fill="#172047" stroke="#818cf8" stroke-width="1.7"/>
-            <text x="696" y="415" text-anchor="middle" fill="#e0e7ff" font-size="9" font-weight="700">Orange Pi Zero 3W + Fan</text>
-            <text x="696" y="427" text-anchor="middle" fill="#a5b4fc" font-size="7.8">Rear Parcel Deck (Vented)</text>
-
-            <rect x="652" y="454" width="68" height="24" rx="4" fill="#0c2a18" stroke="#22c55e"/>
-            <text x="686" y="469" text-anchor="middle" fill="#dcfce7" font-size="8.2" font-weight="700">DRV8833</text>
-
-            <rect x="815" y="432" width="96" height="38" rx="5" fill="#3a0d27" stroke="#ec4899"/>
-            <text x="863" y="448" text-anchor="middle" fill="#fce7f3" font-size="8.5" font-weight="700">MAX98357A</text>
-            <text x="863" y="461" text-anchor="middle" fill="#f9a8d4" font-size="7.8">+ Speaker ↘</text>
-          </svg>
-        </div>
-
-        <div class="table-card" style="padding:12px;">
-          <h2 style="margin-bottom:8px;"><span>Zone-by-Zone Packaging Guide</span></h2>
-          <div class="scroll" style="max-height:460px;">
-            <table>
-              <thead><tr><th>Zone</th><th>Parts Mounted</th><th>Best Placement &amp; Wire Routing</th></tr></thead>
-              <tbody>
-                <tr>
-                  <td><span class="badge" style="background:var(--i2c)">1. Front &amp; Corners</span></td>
-                  <td><code>TCA9548A (0x70)</code><br><code>Front L/C/R + Cliff</code><br><code>Rear L/R VL53L0X</code></td>
-                  <td>Connect <code>TCA9548A</code> on ESP32-D <code>GPIO21/22</code>: <code>CH0</code> Front Center, <code>CH1</code> Under-Chin Cliff, <code>CH2/3</code> Front L/R corners (~28° out), <code>CH4/5</code> Rear L/R bumper corners (reverse stop). All 6 modules stay at <code>0x29</code> (legacy 2-ToF <code>XSHUT GPIO25/26</code> fallback still works automatically).</td>
-                </tr>
-                <tr>
-                  <td><span class="badge" style="background:var(--spi)">2. Dash &amp; Glass</span></td>
-                  <td><code>1.3" ST7789</code><br><code>1080P USB Cam</code><br><code>GS-1502 Steer</code><br><code>INMP441 Mic</code></td>
-                  <td>Angle ST7789 face outward/up behind windshield cowl (shares front 3.3V/GND chain). Mount 1080P Cam at upper windshield center (single USB-C cable tucked along roof edge to Pi). Place INMP441 mic in front A-pillar/headliner isolated from rear speaker &amp; fan.</td>
-                </tr>
-                <tr>
-                  <td><span class="badge" style="background:var(--p7v4)">3. Belly &amp; Cabin</span></td>
-                  <td><code>2S 7.4V LiPo</code><br><code>5V Buck</code> + <code>Mini360 4.2V</code><br><code>100k/47k ADC</code><br><code>ESP32-D</code><br><code>Door Servo</code></td>
-                  <td>Flat 2S LiPo in central floorpan tunnel with BOTH <code>5V Buck</code> and <code>Mini360 4.2V Buck</code> + <code>ADC divider</code> right beside it on the left sill—cuts high-current LiPo &amp; motor/servo leads to ~3–6 cm. Bridge ESP32-D above LiPo in center console. Door servo at right B-pillar.</td>
-                </tr>
-                <tr>
-                  <td><span class="badge" style="background:var(--wifi)">4. Rear Hatch</span></td>
-                  <td><code>Orange Pi Zero 3W</code><br><code>Cooling Fan</code><br><code>MAX98357A + Spk</code></td>
-                  <td>Sportback rear deck gives wide flat room for Orange Pi Zero 3W 6GB + heatsink/fan—cut tiny vents under rear hatch glass for cool airflow during Whisper/Qwen runs. Keep MAX98357A + speaker in rear trunk corner away from front roof mic.</td>
-                </tr>
-                <tr>
-                  <td><span class="badge" style="background:var(--pwm)">5. Rear Bumper &amp; Axle</span></td>
-                  <td><code>DRV8833</code> · <code>614 Motor</code><br><code>Rear L/R VL53L0X</code></td>
-                  <td>Mount DRV8833 immediately ahead of rear differential gearbox; ultra-short thick motor leads cut EMI spikes. Angle Rear L/R ToFs (~20° out) in rear bumper corners wired forward to <code>TCA9548A CH4/5</code>.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div class="rs7-tips">
-        <div class="tip"><b>EMI &amp; Harness Separation:</b> Route <code>7.4V / 5V / 4.2V</code> power leads along the <b>left chassis rail</b> and run <code>I2S0</code> mic audio + <code>I2C / VSPI / UART7</code> signals along the <b>center/right upper spine</b>.</div>
-        <div class="tip"><b>Zero-Slack Interconnects:</b> With ESP32-D in the center cabin and Pi Zero 3W directly behind it on the rear shelf, the 3-wire <code>UART7</code> bridge (Pins 16/18/20) is only ~4–5 cm long—rock-solid at <code>921600 baud</code>.</div>
-        <div class="warn"><b>Cooling + Acoustic Rule:</b> Leave ~4 mm airspace above the Orange Pi heatsink under the rear glass and point the cooling fan away from the front-roof <code>INMP441</code> mic so Whisper STT hears clean speech.</div>
-      </div>
-    </div>
   </div>
 
 <script>
@@ -599,8 +340,8 @@ const ESP_PINS_TABLE = [
   { gpio:"GPIO34 (ADC1)", bus:"ADC",  to:"100k/47k LiPo Voltage Divider Midpoint" },
   { gpio:"GPIO21 (SDA)",  bus:"I2C",  to:"TCA9548A SDA (0x70, 400 kHz)" },
   { gpio:"GPIO22 (SCL)",  bus:"I2C",  to:"TCA9548A SCL (0x70, 400 kHz)" },
-  { gpio:"GPIO25",        bus:"I2C",  to:"Optional Legacy Front XSHUT (0x30 fallback)" },
-  { gpio:"GPIO26",        bus:"I2C",  to:"Optional Legacy Cliff XSHUT (0x31 fallback)" },
+  { gpio:"GPIO25",        bus:"FREE", to:"Unused with TCA9548A (legacy Front XSHUT)" },
+  { gpio:"GPIO26",        bus:"FREE", to:"Unused with TCA9548A (legacy Cliff XSHUT)" },
   { gpio:"GPIO18 (SCK)",  bus:"SPI",  to:"ST7789 SCL / SCK (VSPI)" },
   { gpio:"GPIO23 (MOSI)", bus:"SPI",  to:"ST7789 SDA / MOSI (VSPI)" },
   { gpio:"GPIO5 (CS)",    bus:"SPI",  to:"ST7789 CS (leave open if no CS pin)" },
@@ -664,15 +405,20 @@ const MODULES = [
            {id:"cs", label:"CS (GPIO5)", side:"left"}, {id:"dc", label:"DC (GPIO2)", side:"left"},
            {id:"rst", label:"RES/RST (GPIO4)", side:"left"}, {id:"blk", label:"BLK PWM (GPIO15)", side:"left"},
            {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"} ] },
-  { id:"tca9548", cat:"tof", x:1100, y:776, w:245, h:152, color:COLORS["I2C"], title:"TCA9548A I2C Mux (0x70)", sub:"All VL53L0X stay 0x29 · 0 extra XSHUT",
+  { id:"tca9548", cat:"tof", x:1095, y:768, w:245, h:202, color:COLORS["I2C"], title:"TCA9548A I2C Mux (0x70)", sub:"All 6 VL53L0X at 0x29 · 0 extra XSHUT",
     pins:[ {id:"vcc", label:"VIN (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
            {id:"sda", label:"SDA (GPIO21)", side:"left"}, {id:"scl", label:"SCL (GPIO22)", side:"left"},
-           {id:"ch03", label:"SD0-3 / SC0-3 (Front + Cliff)", side:"right"},
-           {id:"ch45", label:"SD4-5 / SC4-5 (Rear L / R)", side:"right"} ] },
-  { id:"tof_front", cat:"tof", x:1388, y:742, w:225, h:105, color:COLORS["I2C"], title:"Front 4× VL53L0X (0x29)", sub:"CH0 FC · CH1 Cliff · CH2 FL · CH3 FR",
-    pins:[ {id:"bus", label:"Mux CH0–CH3 + 3.3V/GND", side:"left"} ] },
-  { id:"tof_rear", cat:"tof", x:1388, y:862, w:225, h:92, color:COLORS["I2C"], title:"Rear 2× VL53L0X (0x29)", sub:"CH4 Rear-L · CH5 Rear-R · Rev Stop",
-    pins:[ {id:"bus", label:"Mux CH4–CH5 + 3.3V/GND", side:"left"} ] }
+           {id:"vcc_out", label:"3.3V Pass-Out", side:"right"}, {id:"gnd_out", label:"GND Pass-Out", side:"right"},
+           {id:"ch0", label:"SD0/SC0 (CH0 FC)", side:"right"}, {id:"ch1", label:"SD1/SC1 (CH1 Cliff)", side:"right"},
+           {id:"ch2", label:"SD2/SC2 (CH2 FL)", side:"right"}, {id:"ch3", label:"SD3/SC3 (CH3 FR)", side:"right"},
+           {id:"ch4", label:"SD4/SC4 (CH4 RL)", side:"right"}, {id:"ch5", label:"SD5/SC5 (CH5 RR)", side:"right"} ] },
+  { id:"tof_front", cat:"tof", x:1388, y:718, w:230, h:142, color:COLORS["I2C"], title:"Front 4× VL53L0X (0x29)", sub:"Stop <160mm · Cliff >115mm",
+    pins:[ {id:"vcc", label:"VCC (3.3V Bus)", side:"left"}, {id:"gnd", label:"GND (Return)", side:"left"},
+           {id:"fc", label:"CH0: Front Center", side:"left"}, {id:"cliff", label:"CH1: Under-Chin Cliff ↓", side:"left"},
+           {id:"fl", label:"CH2: Front-Left Corner", side:"left"}, {id:"fr", label:"CH3: Front-Right Corner", side:"left"} ] },
+  { id:"tof_rear", cat:"tof", x:1388, y:872, w:230, h:98, color:COLORS["I2C"], title:"Rear 2× VL53L0X (0x29)", sub:"Reverse Stop <160mm · Slow <320mm",
+    pins:[ {id:"vcc", label:"VCC (3.3V Bus)", side:"left"}, {id:"gnd", label:"GND (Return)", side:"left"},
+           {id:"rl", label:"CH4: Rear-Left Corner", side:"left"}, {id:"rr", label:"CH5: Rear-Right Corner", side:"left"} ] }
 ];
 
 const CONNECTIONS = [
@@ -712,12 +458,20 @@ const CONNECTIONS = [
   { cat:"display", type:"SPI",  from:"esp.gpio4",  to:"st7789.rst",  fromTxt:"ESP32-D GPIO4", toTxt:"ST7789 RES/RST", note:"Hardware reset" },
   { cat:"display", type:"SPI",  from:"esp.gpio15", to:"st7789.blk",  fromTxt:"ESP32-D GPIO15 (PWM)", toTxt:"ST7789 BLK", note:"Auto-dims in Eco sleep mode" },
 
-  { cat:"tof", type:"3.3V", from:"st7789.vcc", to:"tca9548.vcc",   fromTxt:"ST7789 3.3V", toTxt:"TCA9548A VIN (3.3V)", note:"Shared 3.3V tap (feeds mux + sensors)" },
-  { cat:"tof", type:"GND",  from:"st7789.gnd", to:"tca9548.gnd",   fromTxt:"ST7789 GND",  toTxt:"TCA9548A GND",       note:"Shared GND tap" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio21", to:"tca9548.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"TCA9548A SDA", note:"Master I2C SDA @ 400 kHz (0x70)" },
-  { cat:"tof", type:"I2C",  from:"esp.gpio22", to:"tca9548.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"TCA9548A SCL", note:"Master I2C SCL @ 400 kHz (0x70)" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch03", to:"tof_front.bus", fromTxt:"TCA9548A CH0–CH3", toTxt:"Front C/Cliff/L/R VL53L0X", note:"CH0 Front-C · CH1 Cliff · CH2 FL · CH3 FR" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch45", to:"tof_rear.bus",  fromTxt:"TCA9548A CH4–CH5", toTxt:"Rear L/R VL53L0X",          note:"CH4 Rear-L · CH5 Rear-R (reverse safety)" },
+  { cat:"tof", type:"3.3V", from:"st7789.vcc",   to:"tca9548.vcc",   fromTxt:"ST7789 3.3V", toTxt:"TCA9548A VIN (3.3V)", note:"Shared 3.3V tap for Mux" },
+  { cat:"tof", type:"GND",  from:"st7789.gnd",   to:"tca9548.gnd",   fromTxt:"ST7789 GND",  toTxt:"TCA9548A GND",       note:"Shared GND tap for Mux" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio21",   to:"tca9548.sda",   fromTxt:"ESP32-D GPIO21 (SDA)", toTxt:"TCA9548A SDA", note:"Master I2C SDA @ 400 kHz (0x70)" },
+  { cat:"tof", type:"I2C",  from:"esp.gpio22",   to:"tca9548.scl",   fromTxt:"ESP32-D GPIO22 (SCL)", toTxt:"TCA9548A SCL", note:"Master I2C SCL @ 400 kHz (0x70)" },
+  { cat:"tof", type:"3.3V", from:"tca9548.vcc_out", to:"tof_front.vcc", fromTxt:"TCA9548A 3.3V", toTxt:"Front 4× VL53L0X VCC", note:"3.3V power daisy-chain to front ToFs" },
+  { cat:"tof", type:"GND",  from:"tca9548.gnd_out", to:"tof_front.gnd", fromTxt:"TCA9548A GND",  toTxt:"Front 4× VL53L0X GND", note:"GND return daisy-chain to front ToFs" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch0",  to:"tof_front.fc",  fromTxt:"TCA9548A SD0/SC0", toTxt:"CH0 Front-Center VL53L0X", note:"Forward center distance (0x29)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch1",  to:"tof_front.cliff", fromTxt:"TCA9548A SD1/SC1", toTxt:"CH1 Cliff ↓ VL53L0X", note:"Downward drop-off sensor (>115mm stop)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch2",  to:"tof_front.fl",  fromTxt:"TCA9548A SD2/SC2", toTxt:"CH2 Front-Left VL53L0X", note:"Left corner (~28° out) + auto-steer" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch3",  to:"tof_front.fr",  fromTxt:"TCA9548A SD3/SC3", toTxt:"CH3 Front-Right VL53L0X", note:"Right corner (~28° out) + auto-steer" },
+  { cat:"tof", type:"3.3V", from:"tof_front.vcc", to:"tof_rear.vcc", fromTxt:"Front ToF 3.3V", toTxt:"Rear 2× VL53L0X VCC", note:"3.3V trunk to rear bumper ToFs" },
+  { cat:"tof", type:"GND",  from:"tof_front.gnd", to:"tof_rear.gnd", fromTxt:"Front ToF GND",  toTxt:"Rear 2× VL53L0X GND", note:"GND return from rear bumper ToFs" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch4",  to:"tof_rear.rl",   fromTxt:"TCA9548A SD4/SC4", toTxt:"CH4 Rear-Left VL53L0X", note:"Rear-left corner reverse braking" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch5",  to:"tof_rear.rr",   fromTxt:"TCA9548A SD5/SC5", toTxt:"CH5 Rear-Right VL53L0X", note:"Rear-right corner reverse braking" },
 
   // Motor & Servos
   { cat:"motion", type:"PWM", from:"esp.gpio32",  to:"drv8833.in1",   fromTxt:"ESP32-D GPIO32", toTxt:"DRV8833 IN1", note:"20 kHz Forward PWM" },
@@ -830,8 +584,8 @@ function buildEsp32() {
     { id:"gnd_r",  label:"GND OUT",        y: 766, type:"GND" },
     { id:"gpio21", label:"GPIO21 (SDA)",   y: 836, type:"I2C" },
     { id:"gpio22", label:"GPIO22 (SCL)",   y: 862, type:"I2C" },
-    { id:"gpio25", label:"GPIO25 (F-XSH)", y: 892, type:"I2C" },
-    { id:"gpio26", label:"GPIO26 (C-XSH)", y: 944, type:"I2C" }
+    { id:"gpio25", label:"GPIO25 (FREE)",  y: 892, type:"FREE" },
+    { id:"gpio26", label:"GPIO26 (FREE)",  y: 944, type:"FREE" }
   ];
 
   leftList.forEach(p => {
@@ -842,9 +596,9 @@ function buildEsp32() {
   });
 
   rightList.forEach(p => {
-    const col = COLORS[p.type] || "#94a3b8";
+    const col = p.type === "FREE" ? "#1b2436" : (COLORS[p.type] || "#94a3b8");
     el("circle", { cx: X + W, cy: p.y, r: 5.5, fill: col, stroke: "#070b12", "stroke-width": 1.4, class: "pin-dot" }, g);
-    el("text", { x: X + W - 11, y: p.y + 3.5, "text-anchor": "end", fill: "#e2e8f0", "font-size": 10.2, "font-family": "monospace" }, g).textContent = p.label;
+    el("text", { x: X + W - 11, y: p.y + 3.5, "text-anchor": "end", fill: p.type === "FREE" ? "#64748b" : "#e2e8f0", "font-size": 10.2, "font-family": "monospace" }, g).textContent = p.label;
     pinCoords[`esp.${p.id}`] = { x: X + W, y: p.y, side: "right", info: `ESP32-D ${p.label}` };
   });
 
