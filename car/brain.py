@@ -29,7 +29,7 @@ from car.ai.assistant import AssistantRouter
 from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply
 from car.audio.music import MusicPlayer
 from car.audio.relay import AudioRelay
-from car.audio.stt import VoskListener
+from car.audio.stt import VoskListener, extract_wake_command
 from car.audio.voice import VoiceIO
 from car.config import CarSettings, detect_i2c_bus, detect_spidev
 from car.display.face import FaceRenderer, ST7789Display
@@ -147,6 +147,7 @@ class AutonomousCar:
                                          style=self.settings.voice_style, lan_llm=self.lan_llm)
         self._llm_busy = False
         self._yolo_paused = False
+        self._wake_until: float = 0.0
         self._running = True
 
     def _on_tts_speaking(self, speaking: bool) -> None:
@@ -426,18 +427,49 @@ class AutonomousCar:
 
     _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
     _PROMPT_MAX_AGE_S = 15.0
+    _WAKE_WINDOW_S = 10.0
 
     def _submit_ai_prompt(self, text: str, who: str = "User") -> None:
         clean = text.strip()
         if not clean:
             return
-        self.power.note_activity()
+        raw_text = clean
         with self._state_lock:
             cur_mode = self._mode
+        if who in self._VOICE_SOURCES:
+            cmd = extract_wake_command(clean)
+            if cmd is not None:
+                print(f"[VOICE] {who}: {raw_text!r} -> {cmd!r}", flush=True)
+            now_t = time.monotonic()
+            if cmd is None:
+                if now_t <= self._wake_until:
+                    self._wake_until = 0.0
+                    cmd = clean
+                elif cur_mode != "idle":
+                    fast_safety = fast_reply(clean, self.settings.voice_style)
+                    if fast_safety is not None and fast_safety.action == "idle":
+                        cmd = clean
+                    else:
+                        return
+                else:
+                    return
+            else:
+                self._wake_until = 0.0
+            if not cmd:
+                self.power.note_activity()
+                self._wake_until = now_t + self._WAKE_WINDOW_S
+                with self._state_lock:
+                    self._chat_log.append({"role": "user", "who": who, "text": raw_text})
+                    self._chat_log.append({"role": "assistant", "who": "Car", "text": "Yes, I'm listening."})
+                if not self._ai_busy and self.voice.available:
+                    threading.Thread(target=self.voice.speak, args=("Yes, I'm listening.",), daemon=True).start()
+                return
+            clean = cmd
+        self.power.note_activity()
         fast_mus = self.assistant.try_fast_music_control(clean, car_mode=cur_mode)
         if fast_mus is not None:
             with self._state_lock:
-                self._chat_log.append({"role": "user", "who": who, "text": clean})
+                self._chat_log.append({"role": "user", "who": who, "text": raw_text})
                 self._chat_log.append({"role": "assistant", "who": "Car (music)", "text": _chat_text(fast_mus)})
             self._log_conversation(who, clean, "music", fast_mus.reply, fast_mus.action)
             if not self._ai_busy and self.voice.available:
@@ -448,7 +480,7 @@ class AutonomousCar:
             if fast is not None and (self._ai_busy or self.llm is None):
                 # Safety/drive commands must work even while the car is starting up or busy talking
                 with self._state_lock:
-                    self._chat_log.append({"role": "user", "who": who, "text": clean})
+                    self._chat_log.append({"role": "user", "who": who, "text": raw_text})
                     self._chat_log.append({"role": "assistant", "who": "Car (fast)", "text": _chat_text(fast)})
                 self._log_conversation(who, clean, "fast", fast.reply, fast.action)
                 self._apply_ai_action(fast.action, fast.mood)
@@ -460,10 +492,10 @@ class AutonomousCar:
             if (self.llm is None and not is_music_play) or self._ai_busy or not self._ai_queue.empty():
                 why = "still starting up" if self.llm is None else "busy answering, say it again after"
                 with self._state_lock:
-                    self._chat_log.append({"role": "user", "who": who, "text": f"{clean}  (ignored: {why})"})
+                    self._chat_log.append({"role": "user", "who": who, "text": f"{raw_text}  (ignored: {why})"})
                 return
         with self._state_lock:
-            self._chat_log.append({"role": "user", "who": who, "text": clean})
+            self._chat_log.append({"role": "user", "who": who, "text": raw_text})
         while True:
             try:
                 self._ai_queue.put_nowait((clean, who, time.monotonic()))

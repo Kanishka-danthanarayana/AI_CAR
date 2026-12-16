@@ -46,12 +46,41 @@ _WHISPER_HALLUCINATIONS = frozenset({
     "please subscribe", "thank you very much", "okay", "so",
 })
 _WHISPER_PROMPT = (
-    "Spoken English command or question for Bumble assistant: "
-    "Play a song, play another song, pause the song, resume the music, "
-    "stop the music, stop the song, next song, volume up, volume down, "
-    "open the door, close the door, follow me, turn on the light, "
-    "turn off the fan, what can you see, practice English."
+    "Spoken English command or question for assistant Bee: "
+    "Bee, hey Bee, okay Bee, Bee play a song, Bee play another song, "
+    "Bee pause the song, Bee resume the music, Bee stop the music, "
+    "Bee open the door, Bee close the door, Bee follow me, "
+    "Bee turn on the light, Bee turn off the fan, Bee what can you see."
 )
+
+_WAKE_GREETING = r"(?:hey|hi|hello|ok|okay|yo|dear)"
+_WAKE_PREFIX_RE = re.compile(
+    rf"^(?:"
+    rf"(?:{_WAKE_GREETING}\s*,?\s+)+(?:bee|bea|be|b)(?:\s*[,:;!?.]+\s*|\s+|$)"
+    rf"|(?:bee|bea)(?:['’]s)?(?:\s*[,:;!?.]+\s*|\s+|$)"
+    rf"|(?:be|b)\s*[,:;!?]+\s*"
+    rf")",
+    re.IGNORECASE,
+)
+_WAKE_SUFFIX_RE = re.compile(
+    rf"(?:\s*[,:;]+\s*(?:(?:{_WAKE_GREETING})\s*,?\s+)?(?:bee|bea|be|b)"
+    rf"|\s+(?:(?:{_WAKE_GREETING})\s*,?\s+)?(?:bee|bea))\s*[.!?,;:]*$",
+    re.IGNORECASE,
+)
+
+
+def extract_wake_command(text: str) -> Optional[str]:
+    """Return the command with wake word `Bee` stripped, or None if not addressed to Bee."""
+    clean = text.strip()
+    if not clean:
+        return None
+    m = _WAKE_PREFIX_RE.match(clean)
+    if m:
+        return clean[m.end():].strip(" ,:;")
+    m = _WAKE_SUFFIX_RE.search(clean)
+    if m:
+        return clean[:m.start()].strip(" ,:;")
+    return None
 
 
 class _PhraseStream:
@@ -217,20 +246,16 @@ class VoskListener:
                 language="en",
                 beam_size=2,
                 temperature=0.0,
-                vad_filter=True,
-                vad_parameters={
-                    "threshold": 0.35,
-                    "min_speech_duration_ms": 100,
-                    "min_silence_duration_ms": 350,
-                    "speech_pad_ms": 250,
-                },
+                vad_filter=False,
                 without_timestamps=True,
                 condition_on_previous_text=False,
                 initial_prompt=_WHISPER_PROMPT,
             )
-            # Keep genuine accented words while still dropping non-speech hallucinations
+            # Keep genuine accented words (and standalone wake calls) while dropping non-speech hallucinations
             text = " ".join(
-                seg.text for seg in segments if seg.no_speech_prob < 0.60 and seg.avg_logprob > -1.25
+                seg.text
+                for seg in segments
+                if seg.no_speech_prob < 0.60 and (seg.avg_logprob > -1.25 or extract_wake_command(seg.text) is not None)
             ).strip()
         except Exception as exc:
             print(f"[WARN] Whisper transcription failed: {exc}")

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from car.ai.assistant import AssistantRouter
 from car.ai.web_search import search_web_text
 from car.audio.music import MusicPlayer
-from car.audio.stt import VoskListener, _collapse_repeat
+from car.audio.stt import VoskListener, _collapse_repeat, extract_wake_command
 from car.smarthome.devices import SmartHomeController
 
 
@@ -69,6 +69,18 @@ def main() -> None:
     assert _collapse_repeat("stop moving, stop moving") == "stop moving"
     assert VoskListener._is_meaningful("Pause")
     assert not VoskListener._is_meaningful("uh")
+
+    # Verify Bee wake-word gate strips Bee/Bea/Hey B and ignores background chatter
+    assert extract_wake_command("Bee, play a song.") == "play a song."
+    assert extract_wake_command("Hey Bee pause the music!") == "pause the music!"
+    assert extract_wake_command("Okay B, open the door") == "open the door"
+    assert extract_wake_command("Pause the song, Bee.") == "Pause the song"
+    assert extract_wake_command("Bee") == ""
+    assert extract_wake_command("Hey Bee!") == ""
+    assert extract_wake_command("Play a song") is None
+    assert extract_wake_command("I will go get my shoes") is None
+    assert extract_wake_command("Be careful around the table") is None
+    assert extract_wake_command("Let it be") is None
 
     web_res = search_web_text("Orange Pi Zero 3W")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")

@@ -25,19 +25,19 @@ _MUSIC_STOP_RE = re.compile(
 )
 _MUSIC_STOP_MISHEAR_RE = re.compile(r"^stop\s+(?:this|the|that)\s+(?:all|home|on|one)(?:\s*,?\s+\w+)?$")
 _MUSIC_PAUSE_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you)\s*,?\s+)*"
     r"(?:pause|hold)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing|it|on|this\s+on))?"
-    r"(?:\s*,?\s+(?:please|bumble|car))?$"
+    r"(?:\s*,?\s+(?:please|bumble|bee|bea|car))?$"
 )
 _MUSIC_PAUSE_MISHEAR_RE = re.compile(r"^(?:ours|paws|pass|boss)\s+(?:the|this|that)\s+(?:song|music|track|on)$")
 _MUSIC_RESUME_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*"
     r"(?:resume|unpause|continue|keep\s+playing)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|it))?"
-    r"(?:\s*,?\s+(?:please|bumble|car))?$"
+    r"(?:\s*,?\s+(?:please|bumble|bee|bea|car))?$"
 )
 _MUSIC_NEXT_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?$"
-    r"|^(?:(?:hey|ok|okay|bumble|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different|different|new)\s+(?:song|music|track)$"
+    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?$"
+    r"|^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different|different|new)\s+(?:song|music|track)$"
 )
 _MUSIC_VOL_SET_RE = re.compile(
     r"(?:set\s+)?(?:the\s+)?(?:music\s+|song\s+)?volume(?:\s+(?:to|at))?\s+(\d{1,3})\s*%?"
@@ -51,7 +51,7 @@ _MUSIC_VOL_DOWN_RE = re.compile(
 _MUSIC_MUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:mute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_UNMUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:unmute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_PLAY_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
     r"(?:play(?:\s+me)?|switch\s+(?:to|song\s+to)|change\s+(?:song|music)?\s*to|put\s+on)"
     r"(?:\s+(?:another|different|some|good|next|new|the|any|a)\b)*\s*(.*)$"
 )
