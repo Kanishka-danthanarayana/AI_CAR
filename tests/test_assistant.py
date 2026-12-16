@@ -224,6 +224,26 @@ def main() -> None:
         assert wr2._should_search_web("who is your owner") is False
         assert wr2._should_search_web("what is your country") is False
 
+    # Verify CarController._announce_event speaks alerts even when _llm_busy / _ai_busy are True
+    from car.brain import AutonomousCar
+    spoken_alerts: list[str] = []
+    fake = object.__new__(AutonomousCar)
+    fake._state_lock = threading.Lock()
+    fake._chat_log = []
+    fake._llm_busy = True
+    fake._ai_busy = True
+    class _Pow:
+        def note_activity(self): pass
+    class _V:
+        available = True
+        def beep_async(self, hz, dur): pass
+        def speak(self, txt): spoken_alerts.append(txt)
+    fake.power = _Pow()
+    fake.voice = _V()
+    fake._announce_event("Car (alert)", "Test thermal alert", beep_hz=440.0)
+    time.sleep(0.05)
+    assert spoken_alerts == ["Test thermal alert"]
+
     print("All assistant tests passed!")
 
 

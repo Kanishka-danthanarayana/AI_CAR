@@ -491,7 +491,7 @@ class AutonomousCar:
             self._chat_log.append({"role": "assistant", "who": who, "text": text})
         if beep_hz is not None:
             self.voice.beep_async(beep_hz, 0.14)
-        if self.voice.available and not self._llm_busy and not self._ai_busy:
+        if self.voice.available:
             threading.Thread(target=self.voice.speak, args=(text,), daemon=True).start()
 
     _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
