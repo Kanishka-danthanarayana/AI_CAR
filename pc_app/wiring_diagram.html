@@ -279,6 +279,157 @@
         </div>
       </div>
     </div>
+
+    <div class="table-card" id="rs7TofPlacement">
+      <h2>
+        <span>1:18 Audi RS7 Sportback (C8) — Exact-Ratio Top View &amp; 6× VL53L0X ToF Placement</span>
+        <span style="font-size:0.76rem;font-weight:500;color:var(--muted)">1:18 Scale (5009×1950 mm → 278.3×108.3 mm · Wheelbase 162.7 mm · 25° ToF IR Cones)</span>
+      </h2>
+      <div style="background:#070c16;border:1px solid var(--border);border-radius:12px;padding:10px;overflow-x:auto;">
+        <svg viewBox="0 0 1120 560" style="min-width:860px;width:100%;height:auto;display:block;" aria-label="1:18 Audi RS7 exact proportions top view showing 6 VL53L0X ToF sensor placements">
+          <defs>
+            <linearGradient id="rs7TopBody" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#14233b"/>
+              <stop offset="50%" stop-color="#1c3052"/>
+              <stop offset="100%" stop-color="#111d32"/>
+            </linearGradient>
+            <linearGradient id="rs7TopGlass" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#0b182c" stop-opacity="0.95"/>
+              <stop offset="100%" stop-color="#142947" stop-opacity="0.9"/>
+            </linearGradient>
+            <radialGradient id="tofConeGrad" cx="0" cy="0.5" r="1">
+              <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.55"/>
+              <stop offset="100%" stop-color="#06b6d4" stop-opacity="0.06"/>
+            </radialGradient>
+          </defs>
+
+          <!-- Coordinate scale: 3 SVG px = 1 mm at 1:18 scale
+               Nose X=140, Front Axle X=292 (50.8mm), Rear Axle X=780 (213.5mm), Tail X=975 (278.3mm)
+               Body Y=117.5..442.5 (108.3mm), Mirrors Y=98..462 (117.7mm), Center Y=280 -->
+          <line x1="120" y1="280" x2="995" y2="280" stroke="#1e293b" stroke-width="1" stroke-dasharray="6,4"/>
+          <line x1="292" y1="90" x2="292" y2="480" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+          <line x1="780" y1="90" x2="780" y2="480" stroke="#1e293b" stroke-width="1" stroke-dasharray="3,4"/>
+
+          <!-- 25° ToF FOV Cones (drawn under bumper highlights) -->
+          <!-- #1 Front-Center (CH0): (142,280) straight forward -->
+          <polygon points="142,280 37,257 37,303" fill="#06b6d4" fill-opacity="0.24" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="4,3"/>
+          <!-- #3 Front-Left (CH2): (158,144) ~28° outward left -->
+          <polygon points="158,144 66,119 86,82" fill="#06b6d4" fill-opacity="0.24" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="4,3"/>
+          <!-- #4 Front-Right (CH3): (158,416) ~28° outward right -->
+          <polygon points="158,416 86,478 66,441" fill="#06b6d4" fill-opacity="0.24" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="4,3"/>
+          <!-- #5 Rear-Left (CH4): (955,152) ~22° outward rear-left -->
+          <polygon points="955,152 1044,137 1029,101" fill="#22c55e" fill-opacity="0.22" stroke="#4ade80" stroke-width="1.2" stroke-dasharray="4,3"/>
+          <!-- #6 Rear-Right (CH5): (955,408) ~22° outward rear-right -->
+          <polygon points="955,408 1029,459 1044,423" fill="#22c55e" fill-opacity="0.22" stroke="#4ade80" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+          <!-- 4 Wheels aligned on exact Front (X=292) & Rear (X=780) axles -->
+          <rect x="234" y="114" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+          <rect x="234" y="421" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+          <rect x="722" y="114" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+          <rect x="722" y="421" width="116" height="25" rx="7" fill="#0a0f18" stroke="#64748b" stroke-width="1.8"/>
+
+          <!-- Exact-Ratio 1:18 Audi RS7 Sportback (C8) Widebody Top Silhouette -->
+          <path d="M 140,280
+                   C 140,208 148,144 176,128
+                   L 222,120
+                   Q 292,107 362,120
+                   L 710,120
+                   Q 780,107 850,120
+                   L 928,128
+                   C 962,138 975,196 975,280
+                   C 975,364 962,422 928,432
+                   L 850,440
+                   Q 780,453 710,440
+                   L 362,440
+                   Q 292,453 222,440
+                   L 176,432
+                   C 148,416 140,352 140,280 Z"
+                fill="url(#rs7TopBody)" stroke="#38bdf8" stroke-width="2.2" stroke-opacity="0.82"/>
+
+          <!-- Side Mirrors (exact 117.7mm width span) -->
+          <polygon points="348,118 372,98 386,104 366,122" fill="#1e293b" stroke="#64748b" stroke-width="1.3"/>
+          <polygon points="348,442 372,462 386,456 366,438" fill="#1e293b" stroke="#64748b" stroke-width="1.3"/>
+
+          <!-- RS7 Hood Creases, Fastback Glasshouse & Rear Deck -->
+          <path d="M 176,225 L 330,178 M 176,335 L 330,382 M 192,280 L 325,280" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="1.3" fill="none"/>
+          <path d="M 335,172 Q 375,148 450,148 L 775,152 Q 852,162 894,200 L 894,360 Q 852,398 775,408 L 450,412 Q 375,412 335,388 Z"
+                fill="url(#rs7TopGlass)" stroke="#334155" stroke-width="1.6"/>
+          <!-- Windshield, Roof Glass & Fastback Rear Window lines -->
+          <path d="M 432,150 Q 412,280 432,410 M 725,154 Q 748,280 725,406" fill="none" stroke="#475569" stroke-width="1.3"/>
+          <!-- Matrix Headlights & Full-width Rear Lightbar -->
+          <path d="M 152,158 L 188,144 L 182,164 Z" fill="#93c5fd" fill-opacity="0.55"/>
+          <path d="M 152,402 L 188,416 L 182,396 Z" fill="#93c5fd" fill-opacity="0.55"/>
+          <path d="M 962,158 L 968,184 L 968,376 L 962,402" fill="none" stroke="#ef4444" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+
+          <!-- Subtle I2C mux routing reference to the 6 sensor positions -->
+          <rect x="214" y="264" width="54" height="32" rx="5" fill="#0b1f33" stroke="#06b6d4" stroke-width="1.4" stroke-dasharray="3,2"/>
+          <text x="241" y="279" text-anchor="middle" fill="#a5f3fc" font-size="8.2" font-weight="700">TCA9548A</text>
+          <text x="241" y="290" text-anchor="middle" fill="#67e8f9" font-size="7.5">0x70</text>
+          <path d="M 214,280 L 146,280 M 228,264 L 158,144 M 228,296 L 158,416 M 268,274 L 955,152 M 268,286 L 955,408"
+                fill="none" stroke="#06b6d4" stroke-width="1.1" stroke-dasharray="4,3" opacity="0.5"/>
+
+          <!-- 6 Individual VL53L0X Sensor Markers -->
+          <!-- #1 Front-Center (CH0) -->
+          <rect x="136" y="270" width="12" height="20" rx="2.5" fill="#06b6d4" stroke="#ecfeff" stroke-width="1.4"/>
+          <text x="84" y="246" text-anchor="middle" fill="#22d3ee" font-size="10.2" font-weight="700">#1 Front-Center (CH0)</text>
+          <text x="84" y="317" text-anchor="middle" fill="#94a3b8" font-size="9">Stop &lt;160mm · 0°</text>
+
+          <!-- #2 Cliff Downward (CH1) -->
+          <rect x="164" y="271" width="16" height="18" rx="3" fill="#082f49" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="3,2"/>
+          <circle cx="172" cy="280" r="3" fill="#fbbf24"/>
+          <line x1="172" y1="271" x2="196" y2="220" stroke="#fbbf24" stroke-width="1.1"/>
+          <text x="200" y="216" fill="#fde68a" font-size="10.2" font-weight="700">#2 Cliff ↓ (CH1)</text>
+          <text x="200" y="229" fill="#94a3b8" font-size="8.8">Under splitter · Drop &gt;115mm</text>
+
+          <!-- #3 Front-Left (CH2) -->
+          <g transform="translate(158,144) rotate(28)">
+            <rect x="-6" y="-9" width="12" height="18" rx="2.5" fill="#06b6d4" stroke="#ecfeff" stroke-width="1.4"/>
+          </g>
+          <text x="74" y="72" text-anchor="middle" fill="#22d3ee" font-size="10.2" font-weight="700">#3 Front-Left (CH2)</text>
+          <text x="74" y="85" text-anchor="middle" fill="#94a3b8" font-size="8.8">~28° Left Corner</text>
+
+          <!-- #4 Front-Right (CH3) -->
+          <g transform="translate(158,416) rotate(-28)">
+            <rect x="-6" y="-9" width="12" height="18" rx="2.5" fill="#06b6d4" stroke="#ecfeff" stroke-width="1.4"/>
+          </g>
+          <text x="74" y="494" text-anchor="middle" fill="#22d3ee" font-size="10.2" font-weight="700">#4 Front-Right (CH3)</text>
+          <text x="74" y="507" text-anchor="middle" fill="#94a3b8" font-size="8.8">~28° Right Corner</text>
+
+          <!-- #5 Rear-Left (CH4) -->
+          <g transform="translate(955,152) rotate(-22)">
+            <rect x="-6" y="-9" width="12" height="18" rx="2.5" fill="#22c55e" stroke="#ecfdf5" stroke-width="1.4"/>
+          </g>
+          <text x="1032" y="84" text-anchor="middle" fill="#4ade80" font-size="10.2" font-weight="700">#5 Rear-Left (CH4)</text>
+          <text x="1032" y="97" text-anchor="middle" fill="#94a3b8" font-size="8.8">~22° Rev Safety</text>
+
+          <!-- #6 Rear-Right (CH5) -->
+          <g transform="translate(955,408) rotate(22)">
+            <rect x="-6" y="-9" width="12" height="18" rx="2.5" fill="#22c55e" stroke="#ecfdf5" stroke-width="1.4"/>
+          </g>
+          <text x="1032" y="476" text-anchor="middle" fill="#4ade80" font-size="10.2" font-weight="700">#6 Rear-Right (CH5)</text>
+          <text x="1032" y="489" text-anchor="middle" fill="#94a3b8" font-size="8.8">~22° Rev Safety</text>
+
+          <!-- Exact 1:18 Scale Ratio Dimension Lines -->
+          <!-- Segment breakdown: Front Overhang / Wheelbase / Rear Overhang -->
+          <g stroke="#475569" stroke-width="1.2" fill="#94a3b8" font-size="9.5" text-anchor="middle">
+            <line x1="140" y1="455" x2="140" y2="542"/><line x1="292" y1="455" x2="292" y2="512"/>
+            <line x1="780" y1="455" x2="780" y2="512"/><line x1="975" y1="455" x2="975" y2="542"/>
+            <line x1="140" y1="498" x2="292" y2="498"/><line x1="292" y1="498" x2="780" y2="498"/><line x1="780" y1="498" x2="975" y2="498"/>
+            <text x="216" y="492" stroke="none">Front 50.8 mm (18.3%)</text>
+            <text x="536" y="492" stroke="none">Wheelbase 162.7 mm (58.5% · 2929 mm ÷ 18)</text>
+            <text x="877" y="492" stroke="none">Rear 64.7 mm (23.3%)</text>
+            <!-- Overall length -->
+            <line x1="140" y1="530" x2="975" y2="530" stroke="#64748b"/>
+            <rect x="442" y="520" width="232" height="18" fill="#070c16" stroke="none"/>
+            <text x="558" y="533" stroke="none" fill="#cbd5e1" font-weight="700">Total Length 278.3 mm (5009 mm ÷ 18)</text>
+            <!-- Width ratio on right -->
+            <line x1="990" y1="117.5" x2="1095" y2="117.5"/><line x1="990" y1="442.5" x2="1095" y2="442.5"/>
+            <line x1="1084" y1="117.5" x2="1084" y2="442.5" stroke="#64748b"/>
+            <text x="1096" y="280" stroke="none" fill="#cbd5e1" font-weight="700" transform="rotate(-90 1096 280)">Body Width 108.3 mm (1950 mm ÷ 18)</text>
+          </g>
+        </svg>
+      </div>
+    </div>
   </div>
 
 <script>
