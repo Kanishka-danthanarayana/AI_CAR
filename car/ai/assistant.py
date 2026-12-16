@@ -422,6 +422,7 @@ class AssistantRouter:
                      "what do you know about ")
         about_car = ("see", "can you", "do you", "are you", "you can", "your ", "yourself",
                      "around you", "in front", "orange pi", "esp32", "bee", "bumble",
+                     "this car", "car's", "producer", "creator", "made you", "origin",
                      "your battery", "my battery", "battery level", "save battery", "save you a battery",
                      "power mode", "sentry mode", "follow mode")
         if low.startswith("what do you know about ") and not any(

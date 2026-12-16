@@ -14,6 +14,8 @@ logs/
 # Device-local secrets & TLS certificates
 config/agent_token
 config/certs/
+config/bee_memory.json
+snapshots/
 
 # PlatformIO / IDE build artifacts
 esp32_firmware/.pio/

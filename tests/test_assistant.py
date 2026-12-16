@@ -219,6 +219,8 @@ def main() -> None:
         r_me = wr2.handle("what do you know about me?", "mode=idle")
         assert r_me.source == "memory"
         assert wr2._should_search_web("what is the mod we'll save you a battery") is False
+        assert wr2._should_search_web("who is the car's producer") is False
+        assert wr2._should_search_web("what is the car's origin") is False
 
     print("All assistant tests passed!")
 
