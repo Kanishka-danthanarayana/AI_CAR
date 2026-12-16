@@ -132,7 +132,7 @@ class CarSettings:
     camera_width: int = 640
     camera_height: int = 480
     camera_fps: int = 30
-    camera_rotation_deg: int = 270
+    camera_rotation_deg: int = 0
     camera_flip_h: bool = False
     alsa_card_name: str = "sndi2s0"
     voice_style: str = "kitt"        # "kitt" (Knight Rider style voice + personality) or "default"
