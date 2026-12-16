@@ -394,11 +394,11 @@ _DASHBOARD_HTML = """<!doctype html>
       <div class="divider"></div>
       <div class="row">
         <span class="label">Speed</span>
-        <input id="speedSlider" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" />
+        <input id="speedSlider" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" onchange="postApi('/api/speed', {percent: Number(this.value)})" />
         <b id="speedLbl" class="num" style="width:36px;text-align:right;font-size:12px;">55%</b>
       </div>
       <div class="row">
-        <label class="switch"><input id="safetyBypass" type="checkbox" /><span class="track"></span>Bypass ToF safety</label>
+        <label class="switch"><input id="safetyBypass" type="checkbox" onchange="postApi('/api/safety', {bypass: this.checked})" /><span class="track"></span>Bypass ToF safety</label>
       </div>
       <div class="divider"></div>
       <div class="row">
@@ -793,6 +793,17 @@ _DASHBOARD_HTML = """<!doctype html>
         const pLabel = curPowerProfile === 'performance' ? 'Perf' : (curPowerProfile === 'eco' ? 'Eco' : (pwr.eco ? 'Auto · Eco' : 'Auto'));
         powerVal.textContent = pLabel;
         powerPill.dataset.tone = pwr.eco ? 'ok' : (curPowerProfile === 'performance' ? 'warn' : '');
+        if (d.drive_speed != null && document.activeElement !== speedSlider) {
+          const pct = Math.round(Number(d.drive_speed) * 100);
+          speedSlider.value = pct;
+          speedLbl.textContent = pct + '%';
+        }
+        if (d.safety_bypass != null) {
+          safetyBypass.checked = !!d.safety_bypass;
+        }
+        if (d.mood && document.activeElement !== moodSel && [...moodSel.options].some(o => o.value === d.mood)) {
+          moodSel.value = d.mood;
+        }
 
         const g = d.gps || {};
         carGps.textContent = g.car_lat != null ? `${g.car_lat.toFixed(5)}, ${g.car_lon.toFixed(5)} (${g.sats ?? 0} sat)` : (g.has_fix === false ? 'No fix' : '--');

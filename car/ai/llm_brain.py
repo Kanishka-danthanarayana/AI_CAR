@@ -63,7 +63,7 @@ class ReplyStream:
         finally:
             tag = _ACTION_TAG.search(raw)
             action = tag.group(1).lower() if tag else "none"
-            self.action = action if action in _ALLOWED_ACTIONS else "none"
+            self.action = action if _is_allowed_action(action) else "none"
             cleaned = _clean_spoken(raw)
             if cleaned and cleaned[-1] not in ".!?" and re.search(r"[.!?]", cleaned):
                 last_end = max(cleaned.rfind("."), cleaned.rfind("!"), cleaned.rfind("?"))
@@ -93,13 +93,16 @@ _SYSTEM_PROMPT = (
     "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
     "When Live status shows 'camera LIVE' with objects, mention those exact objects and positions naturally; never invent unseen objects or say camera is offline. "
     "For car or smart actions end with <action:NAME> from: "
-    "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, turn_left, turn_right, "
-    "forward, backward, beep, eco_mode, perf_mode, snapshot, music_pause, music_resume, music_stop, music_next, light_on, light_off, fan_on, fan_off."
+    "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, toggle_door, "
+    "turn_left, turn_right, forward, backward, steer_center, speed_up, speed_down, speed:55, "
+    "auto_power, eco_mode, perf_mode, safety_on, safety_off, rotate_camera, flip_camera, snapshot, "
+    "mood:happy, mood:curious, mood:alert, mood:listening, mood:sleeping, beep, "
+    "music_pause, music_resume, music_stop, music_next, light_on, light_off, fan_on, fan_off."
 )
 
 _SENSOR_TOPICS = re.compile(
     r"\b(see|seeing|look|describe|view|lens|room|light|dark|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
-    r"door|mode|status|surround\w*|road|path|safe|clear|cliff|edge|object|person|people|where|battery|power|temp|temperature|esp32|cpu|ram|"
+    r"door|mode|status|surround\w*|road|path|safe|safety|clear|cliff|edge|object|person|people|where|battery|power|speed|temp|temperature|esp32|cpu|ram|"
     r"time|date|day|song|music|playing|timer|timers|name|remember|favorite|owner|producer|creator|country|origin|built|made)\b"
 )
 _HISTORY_TURNS = 6
@@ -109,12 +112,23 @@ _KITT_PERSONA = " Vibe: laid-back best buddy who happens to be ridiculously smar
 
 _ALLOWED_ACTIONS = frozenset({
     "none", "idle", "manual", "autonomous", "follow", "gps_follow", "sentry",
-    "open_door", "close_door", "turn_left", "turn_right", "forward", "backward",
-    "beep", "eco_mode", "perf_mode", "snapshot",
+    "open_door", "close_door", "toggle_door", "turn_left", "turn_right", "forward", "backward", "steer_center",
+    "speed_up", "speed_down", "auto_power", "eco_mode", "perf_mode", "safety_on", "safety_off",
+    "rotate_camera", "flip_camera", "snapshot", "beep",
     "music_pause", "music_resume", "music_stop", "music_next",
     "light_on", "light_off", "fan_on", "fan_off", "chat_on", "chat_off",
 })
 _ALLOWED_MOODS = frozenset({"happy", "curious", "alert", "listening", "speaking", "sleeping"})
+
+
+def _is_allowed_action(action: str) -> bool:
+    if action in _ALLOWED_ACTIONS:
+        return True
+    if action.startswith("speed:") and action[6:].isdigit():
+        return 20 <= int(action[6:]) <= 100
+    if action.startswith("mood:") and action[5:] in _ALLOWED_MOODS:
+        return True
+    return False
 
 
 _DETAIL_RE = re.compile(
@@ -333,17 +347,39 @@ _REPLIES = {
     "follow": ("Follow mode on! I'll follow you.", "Follow mode engaged. I'll stay right behind you."),
     "gps_follow": ("Driving toward your phone GPS coordinates!", "Locking onto your phone's position. I'm on my way."),
     "sentry": ("Sentry guard mode on. Watching the room now.", "Sentry mode active. I'll keep an eye out."),
-    "open_door": ("Opening the door.", "Of course. Opening the door."),
-    "close_door": ("Closing the door.", "Closing the door. All secure."),
+    "open_door": ("Opening the door.", "Of course. Opening my door."),
+    "close_door": ("Closing the door.", "Closing my door. All secure."),
+    "toggle_door": ("Toggling the door.", "Toggling my door."),
     "forward": ("Moving forward.", "Moving forward."),
     "backward": ("Backing up.", "Reversing now."),
     "turn_left": ("Turning left.", "Turning left."),
     "turn_right": ("Turning right.", "Turning right."),
+    "steer_center": ("Centering steering.", "Wheels centered straight ahead."),
+    "speed_up": ("Increasing driving speed.", "Stepping up my driving speed."),
+    "speed_down": ("Lowering driving speed.", "Slowing down my driving speed."),
     "beep": ("Beep beep!", "Sounding the horn."),
+    "auto_power": ("Switching to auto power mode.", "Balanced auto power mode engaged."),
     "eco_mode": ("Switching to eco power-saving mode.", "Engaging power-saving mode. Standby draw minimized."),
     "perf_mode": ("Switching to full performance mode.", "Full power engaged. All systems at peak readiness."),
+    "safety_on": ("ToF obstacle and cliff safety enabled.", "Safety shields up! Obstacle and cliff protection active."),
+    "safety_off": ("Bypassing ToF obstacle safety.", "Warning: ToF safety bypass enabled. Drive carefully."),
+    "rotate_camera": ("Rotating camera 90 degrees clockwise.", "Rotating my camera view 90 degrees."),
+    "flip_camera": ("Toggling camera mirror.", "Flipping my camera view."),
 }
 _MOODS = {"follow": "curious", "gps_follow": "curious"}
+
+
+def _reply_for_action(action: str, style: str = "default") -> tuple[str, str]:
+    if action in _REPLIES:
+        plain, kitt = _REPLIES[action]
+        return (kitt if style == "kitt" else plain), _MOODS.get(action, "happy")
+    if action.startswith("speed:"):
+        pct = action.split(":", 1)[1]
+        return f"Driving speed set to {pct}%.", "happy"
+    if action.startswith("mood:"):
+        m = action.split(":", 1)[1]
+        return f"Setting my face mood to {m}.", m
+    return "Done.", "happy"
 
 _pending_action: Optional[str] = None
 _pending_t = 0.0
@@ -357,9 +393,38 @@ def _normalize(text: str) -> str:
 
 def match_intent(low: str) -> Optional[str]:
     """Map a normalized sentence to a car action name, or None if it isn't a car command."""
+    if re.search(r"\bauto\s*(?:power|profile)\b|\b(?:balanced|normal|auto)\s+power(?:\s+mode)?\b|\bpower\s+(?:mode|profile)\s+auto\b", low):
+        return "auto_power"
     low = _AUTONOMOUS_ALIASES.sub("autonomous", low)
     mode_off = _MODE_OFF.search(low)
 
+    if re.search(r"\b(drive|driving|go|move)\s+faster\b|\bspeed\s+up\b|\b(increase|raise|boost)\s+(?:the\s+)?speed\b", low):
+        return "speed_up"
+    if re.search(r"\b(drive|driving|go|move)\s+slower\b|\bslow\s+down\b|\b(decrease|lower|reduce)\s+(?:the\s+)?speed\b", low):
+        return "speed_down"
+    m_spd = re.search(r"\b(?:set|change)?\s*(?:drive|driving|car)?\s*speed(?:\s+(?:to|at))?\s+(\d{1,3})\s*(?:percent|%)?", low)
+    if m_spd:
+        pct = max(20, min(100, int(m_spd.group(1))))
+        return f"speed:{pct}"
+    if re.search(r"\bhalf\s+speed\b", low):
+        return "speed:50"
+    if re.search(r"\b(full|max|maximum|top)\s+speed\b", low):
+        return "speed:100"
+    if re.search(r"\b(center|straighten)\s+(?:the\s+)?(wheels|steering|steer)\b|^center$", low):
+        return "steer_center"
+    if re.search(r"\b(rotate|turn|spin)\s+(?:the\s+)?camera\b|\bcamera\s+(?:rotate|90)\b", low):
+        return "rotate_camera"
+    if re.search(r"\b(mirror|flip)\s+(?:the\s+)?camera\b|\bunmirror\s+camera\b", low):
+        return "flip_camera"
+    if re.search(r"\b(bypass|disable|turn\s+off)\s+(?:the\s+)?(?:tof|obstacle|cliff)?\s*safety\b", low):
+        return "safety_off"
+    if re.search(r"\b(enable|turn\s+on|restore|activate)\s+(?:the\s+)?(?:tof|obstacle|cliff)?\s*safety\b|\bsafety\s+on\b", low):
+        return "safety_on"
+    m_mood = re.search(r"\b(?:set|change)?\s*(?:your\s+|face\s+)?mood(?:\s+to)?\s+(happy|curious|alert|listening|speaking|sleeping)\b"
+                       r"|\b(?:look|act|be)\s+(happy|curious|alert|sleepy|sleeping)\b", low)
+    if m_mood:
+        mood_val = (m_mood.group(1) or m_mood.group(2) or "happy").lower()
+        return "mood:sleeping" if mood_val == "sleepy" else f"mood:{mood_val}"
     if re.search(r"\b(idle|park\w*|sleep|standby|rest)\s+mode\b|^(park|go to sleep|sleep|standby|rest)\b"
                  r"|\bpark (the car|yourself|now)\b", low):
         return "idle"
@@ -377,6 +442,8 @@ def match_intent(low: str) -> Optional[str]:
         return "open_door"
     if re.search(r"\bclose\b.*\bdoor\b|\bshut\b.*\bdoor\b", low):
         return "close_door"
+    if re.search(r"\btoggle\b.*\bdoor\b", low):
+        return "toggle_door"
     if re.search(r"\b(turn\w*|go|steer\w*|rotate|spin|move|head)\b(\s+\w+){0,3}\s+left\b|^left\b", low):
         return "turn_left"
     if re.search(r"\b(turn\w*|go|steer\w*|rotate|spin|move|head)\b(\s+\w+){0,3}\s+right\b|^right\b", low):
@@ -391,7 +458,7 @@ def match_intent(low: str) -> Optional[str]:
         return "idle" if mode_off else "sentry"
     if re.search(r"\b(eco|power\s*sav\w*|battery\s*sav\w*|low\s*power)\b", low):
         return "eco_mode"
-    if re.search(r"\b(performance|full\s*power|turbo|auto\s*power)\s*(mode)?\b", low):
+    if re.search(r"\b(performance|full\s*power|turbo)\s*(mode)?\b", low):
         return "perf_mode"
     return None
 
@@ -510,7 +577,8 @@ def fast_reply(user_text: str, style: str = "default") -> Optional[AIResponse]:
         return kitt if style == "kitt" else plain
 
     def reply(action: str) -> AIResponse:
-        return AIResponse(say(*_REPLIES[action]), action=action, mood=_MOODS.get(action, "happy"), source="fast")
+        text, mood = _reply_for_action(action, style)
+        return AIResponse(text, action=action, mood=mood, source="fast")
 
     is_question = _QUESTION.match(low)
     stop_words = re.search(r"\b(stop|halt|freeze|brake|don't move|do not move|stay still)\b", low)

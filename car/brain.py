@@ -40,7 +40,7 @@ from car.hal.esp32_bridge import Esp32Bridge
 from car.hal.servo import LinearServo
 from car.health import HealthMonitor
 from car.nav.gps_nav import GpsNavigator
-from car.safety import SafetySupervisor
+from car.safety import SafetyDecision, SafetySupervisor
 from car.sensors.gps import GpsFix, NmeaGpsReader, QMC5883LCompass
 from car.sensors.vl53l0x import DualVL53L0X, ToFReading
 from car.smarthome.devices import SmartHomeController
@@ -94,10 +94,15 @@ class AutonomousCar:
 
         self._state_lock = threading.Lock()
         self._mode = "idle"
+        self._drive_speed: float = 0.55
+        self._safety_bypass: bool = False
         self._jog_throttle = 0.0
         self._jog_steer = 0.0
         self._jog_deadline = 0.0
         self._jog_bypass_safety = False
+        self._voice_drive_thr = 0.0
+        self._voice_drive_steer = 0.0
+        self._voice_drive_until = 0.0
         self._manual_mood: Optional[str] = None
         self._door_open = False
         self._target_lat: Optional[float] = None
@@ -139,6 +144,8 @@ class AutonomousCar:
             "memory_count": 0,
             "battery": {"voltage_v": None, "percent": None},
             "power": {"profile": self.settings.power_profile, "eco": False},
+            "drive_speed": 0.55,
+            "safety_bypass": False,
             "esp32": {"connected": False, "port": None, "safety": None},
         }
 
@@ -493,9 +500,13 @@ class AutonomousCar:
         now_str = datetime.now().strftime("%I:%M %p, %a %b %d").lstrip("0")
         esp = t.get("esp32") or {}
         esp_str = f"on {esp.get('port')}" if esp.get("connected") else "offline"
+        spd_pct = int(round(getattr(self, "_drive_speed", 0.55) * 100))
+        pwr_prof = getattr(getattr(self, "power", None), "profile", "auto")
+        saf_str = "bypassed" if getattr(self, "_safety_bypass", False) else "active"
         return (
             f"time {now_str}; {cam_str}; front {ahead}{rear_str}; "
-            f"door {'open' if t['door_open'] else 'closed'}; mode {t['mode']}"
+            f"door {'open' if t['door_open'] else 'closed'}; mode {t['mode']}; "
+            f"speed {spd_pct}%; power {pwr_prof}; safety {saf_str}"
             f"{batt_str}{temp_str}{mus_str}{t_str}; ESP32-D {esp_str}"
         )
 
@@ -567,8 +578,11 @@ class AutonomousCar:
                     self.voice.stop_speaking()
                     return
                 elif cur_mode != "idle":
-                    fast_safety = fast_reply(clean, self.settings.voice_style)
-                    if fast_safety is not None and fast_safety.action == "idle":
+                    # In active modes, accept direct car/driving/setting/music commands without repeating "Bee"
+                    if (
+                        self.assistant.try_fast_music_control(clean, car_mode=cur_mode) is not None
+                        or fast_reply(clean, self.settings.voice_style) is not None
+                    ):
                         cmd = clean
                     else:
                         return
@@ -613,16 +627,9 @@ class AutonomousCar:
                 threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
             return
         if who in self._VOICE_SOURCES:
-            is_fast_local = (
-                self.assistant._parse_music_command(clean, advance=False) is not None
-                or bool(re.search(
-                    r"\b(?:timer|remind|remember|forget|queue|favou?rite|time|date|snapshot|photo|picture|chat\s+mode|light|fan|sentry)\b",
-                    clean, re.I,
-                ))
-            )
-            # Speech heard while starting up or while busy is not queued: it would be answered late, out of context
-            if (self.llm is None and not is_fast_local) or self._ai_busy or not self._ai_queue.empty():
-                why = "still starting up" if self.llm is None else "busy answering, say it again after"
+            # Only drop voice prompts if AI worker/queue is saturated (assistant works even when LLM isn't loaded)
+            if self._ai_busy or not self._ai_queue.empty():
+                why = "busy answering, say it again after"
                 with self._state_lock:
                     self._chat_log.append({"role": "user", "who": who, "text": f"{raw_text}  (ignored: {why})"})
                 return
@@ -753,6 +760,50 @@ class AutonomousCar:
             entry["text"] = _chat_text(resp)
         self._apply_ai_action(resp.action, resp.mood, resp.extra_actions)
 
+    def _start_voice_drive(self, thr_sign: float, steer: float, duration_s: float) -> None:
+        with self._state_lock:
+            if self._mode in ("idle", "sentry"):
+                self._mode = "manual"
+            self._jog_deadline = 0.0
+            self._voice_drive_thr = thr_sign
+            self._voice_drive_steer = max(-1.0, min(1.0, steer))
+            self._voice_drive_until = time.monotonic() + duration_s
+
+    def _steer_with_camera_and_tof(
+        self,
+        dets: list,
+        tof: ToFReading,
+        base_steer: float = 0.0,
+        allow_free_path: bool = True,
+    ) -> tuple[float, float]:
+        """Fuse camera free-path + YOLO obstacle boxes + ToF corner clearance into safe steering."""
+        vis_steer = 0.0
+        vis_clear = 0.9 if (self.camera is None or not self.camera.connected) else 1.0
+        if allow_free_path and self.camera is not None:
+            frame = self.camera.get_frame()
+            if frame is not None:
+                vis = self._free_path(frame)
+                vis_steer = vis.steer_hint
+                vis_clear = vis.clear_score
+
+        large_center = [d for d in dets if d.area_ratio > 0.14 and abs(d.center_x_norm) < 0.35]
+        if large_center:
+            vis_clear = min(vis_clear, 0.45)
+            if abs(vis_steer) < 0.45:
+                vis_steer = -0.85 if large_center[0].center_x_norm >= 0 else 0.85
+
+        tof_steer = tof.steer_hint(self.settings.obstacle_slow_mm + 80)
+        if abs(base_steer) >= 0.25:
+            if tof_steer is not None and abs(tof_steer) >= 0.65:
+                steer = 0.55 * base_steer + 0.45 * tof_steer
+            else:
+                steer = base_steer
+        elif tof_steer is not None:
+            steer = 0.72 * tof_steer + 0.28 * vis_steer
+        else:
+            steer = vis_steer
+        return max(-1.0, min(1.0, steer)), vis_clear
+
     def _apply_ai_action(self, action: str, mood: Optional[str], extra_actions: tuple[str, ...] = ()) -> None:
         actions: list[str] = []
         for a in (action, *extra_actions):
@@ -765,20 +816,48 @@ class AutonomousCar:
                 self._handle_api_command("door", {"action": "open"})
             elif act == "close_door":
                 self._handle_api_command("door", {"action": "close"})
+            elif act == "toggle_door":
+                self._handle_api_command("door", {"action": "toggle"})
             elif act == "turn_left":
-                self._handle_api_command("jog", {"throttle": 0.35, "steer": -0.9, "hold_ms": 600})
+                self._start_voice_drive(1.0, -0.85, 0.95)
             elif act == "turn_right":
-                self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.9, "hold_ms": 600})
+                self._start_voice_drive(1.0, 0.85, 0.95)
             elif act == "forward":
-                self._handle_api_command("jog", {"throttle": 0.35, "steer": 0.0, "hold_ms": 1000})
+                self._start_voice_drive(1.0, 0.0, 1.6)
             elif act == "backward":
-                self._handle_api_command("jog", {"throttle": -0.3, "steer": 0.0, "hold_ms": 1000})
-            elif act == "beep":
-                self._handle_api_command("beep", {})
+                self._start_voice_drive(-0.8, 0.0, 1.3)
+            elif act == "steer_center":
+                with self._state_lock:
+                    self._voice_drive_until = 0.0
+                    self._jog_steer = 0.0
+                    self._jog_throttle = 0.0
+                    self._jog_deadline = 0.0
+                if self.steering is not None:
+                    self.steering.set_normalized(0.0)
+            elif act == "speed_up":
+                self._handle_api_command("speed", {"delta": 0.15})
+            elif act == "speed_down":
+                self._handle_api_command("speed", {"delta": -0.15})
+            elif act.startswith("speed:") and act[6:].isdigit():
+                self._handle_api_command("speed", {"percent": int(act[6:])})
+            elif act == "auto_power":
+                self._handle_api_command("power", {"profile": "auto"})
             elif act == "eco_mode":
                 self._handle_api_command("power", {"profile": "eco"})
             elif act == "perf_mode":
                 self._handle_api_command("power", {"profile": "performance"})
+            elif act == "safety_on":
+                self._handle_api_command("safety", {"bypass": False})
+            elif act == "safety_off":
+                self._handle_api_command("safety", {"bypass": True})
+            elif act == "rotate_camera":
+                self._handle_api_command("camera_transform", {"rotate_step": 90})
+            elif act == "flip_camera":
+                self._handle_api_command("camera_transform", {"toggle_flip_h": True})
+            elif act.startswith("mood:"):
+                self._handle_api_command("mood", {"mood": act.split(":", 1)[1]})
+            elif act == "beep":
+                self._handle_api_command("beep", {})
             elif act == "chat_on":
                 with self._state_lock:
                     self._chat_mode = True
@@ -818,6 +897,7 @@ class AutonomousCar:
                 self._mode = mode
                 self._jog_throttle = 0.0
                 self._jog_deadline = 0.0
+                self._voice_drive_until = 0.0
                 self._manual_mood = None
             if mode == "idle" and self.motor is not None:
                 self.motor.coast()
@@ -827,9 +907,11 @@ class AutonomousCar:
             self.power.note_activity()
             with self._state_lock:
                 self._mode = "idle"
+                self._safety_bypass = False
                 self._jog_throttle = 0.0
                 self._jog_steer = 0.0
                 self._jog_deadline = 0.0
+                self._voice_drive_until = 0.0
             if self.esp32 is not None:
                 self.esp32.estop()
             if self.motor is not None:
@@ -837,6 +919,26 @@ class AutonomousCar:
             if self.steering is not None:
                 self.steering.set_normalized(0.0)
             return {"ok": True, "mode": "idle"}
+
+        if action == "speed":
+            with self._state_lock:
+                spd = self._drive_speed
+                if "delta" in data:
+                    spd = spd + float(data["delta"])
+                elif "percent" in data:
+                    spd = float(data["percent"]) / 100.0
+                elif "speed" in data:
+                    spd = float(data["speed"])
+                self._drive_speed = round(max(0.20, min(1.0, spd)), 2)
+                new_spd = self._drive_speed
+            return {"ok": True, "drive_speed": new_spd}
+
+        if action == "safety":
+            bypass = bool(data.get("bypass", False))
+            with self._state_lock:
+                self._safety_bypass = bypass
+                self._jog_bypass_safety = bypass
+            return {"ok": True, "safety_bypass": bypass}
 
         if action == "power":
             try:
@@ -1053,10 +1155,15 @@ class AutonomousCar:
 
             with self._state_lock:
                 mode = self._mode
+                drive_speed = self._drive_speed
+                safety_bypass = self._safety_bypass
                 jog_thr = self._jog_throttle
                 jog_str = self._jog_steer
                 jog_active = t0 <= self._jog_deadline
-                jog_bypass = self._jog_bypass_safety
+                jog_bypass = self._jog_bypass_safety or safety_bypass
+                v_thr = self._voice_drive_thr
+                v_steer = self._voice_drive_steer
+                v_active = t0 <= self._voice_drive_until
                 manual_mood = self._manual_mood
                 door_open = self._door_open
                 target_lat = self._target_lat
@@ -1078,7 +1185,39 @@ class AutonomousCar:
             }
 
             gaze_x: Optional[float] = None
-            if mode == "manual":
+            if v_active and mode in ("manual", "autonomous", "follow", "gps_follow"):
+                # Voice/assistant directional driving uses camera + ToFs while respecting active safety limits
+                raw_thr = max(-0.55, min(1.0, v_thr)) * drive_speed
+                if raw_thr > 0.02:
+                    steer, vis_clear = self._steer_with_camera_and_tof(dets, tof, base_steer=v_steer, allow_free_path=True)
+                    req_thr = raw_thr * (0.65 + 0.35 * vis_clear)
+                else:
+                    steer = v_steer
+                    req_thr = raw_thr
+                if safety_bypass:
+                    applied_thr = req_thr
+                    reason = "VOICE_BYPASS"
+                    mood = manual_mood or "curious"
+                else:
+                    decision = self.safety.evaluate(req_thr, tof)
+                    applied_thr = decision.safe_throttle
+                    if mode == "autonomous" and (decision.cliff_detected or decision.obstacle_blocked):
+                        # Yield immediately back to autonomous recovery if voice path hits an obstacle or cliff
+                        with self._state_lock:
+                            self._voice_drive_until = 0.0
+                        if self.motor is not None:
+                            self.motor.brake()
+                        self.voice.beep_async(330 if decision.cliff_detected else 520, 0.12)
+                        recover_steer = -0.8 if steer >= 0 else 0.8
+                        recover_until = t0 + 0.55
+                    reason = f"VOICE_GUIDED {decision.reason}".strip()
+                    mood = manual_mood or decision.mood
+                if self.steering is not None:
+                    self.steering.set_normalized(steer)
+                if self.motor is not None:
+                    self.motor.set_speed(applied_thr)
+
+            elif mode == "manual":
                 req_thr = jog_thr if jog_active else 0.0
                 steer = jog_str if jog_active else 0.0
                 if jog_bypass:
@@ -1097,16 +1236,21 @@ class AutonomousCar:
 
             elif mode == "follow":
                 req_thr, steer, found = compute_follow_control(dets, self.settings.follow_target_class)
+                req_thr = min(self.settings.max_throttle, req_thr * (drive_speed / 0.55)) if req_thr > 0 else req_thr
                 tof_steer = tof.steer_hint(self.settings.obstacle_slow_mm + 60)
                 if found and tof_steer is not None and req_thr > 0.05:
                     steer = max(-1.0, min(1.0, 0.45 * steer + 0.55 * tof_steer))
-                decision = self.safety.evaluate(req_thr, tof)
-                applied_thr = decision.safe_throttle
+                if safety_bypass:
+                    applied_thr = req_thr
+                    reason = f"FOLLOW:{'LOCKED' if found else 'SEARCH'} BYPASS"
+                else:
+                    decision = self.safety.evaluate(req_thr, tof)
+                    applied_thr = decision.safe_throttle
+                    reason = f"FOLLOW:{'LOCKED' if found else 'SEARCH'} {decision.reason}"
                 if self.steering is not None:
                     self.steering.set_normalized(steer)
                 if self.motor is not None:
                     self.motor.set_speed(applied_thr)
-                reason = f"FOLLOW:{'LOCKED' if found else 'SEARCH'} {decision.reason}"
                 mood = "curious" if found else "listening"
 
             elif mode == "gps_follow":
@@ -1153,36 +1297,28 @@ class AutonomousCar:
                 mood = "happy" if nav.status == "GPS_ARRIVED" else ("curious" if vision_avoid is None else "alert")
 
             elif mode == "autonomous":
-                vision_steer = 0.0
-                vision_clear = 1.0
-                if self.camera is not None:
-                    frame = self.camera.get_frame()
-                    if frame is not None:
-                        vis = self._free_path(frame)
-                        vision_steer = vis.steer_hint
-                        vision_clear = vis.clear_score
-
-                # Corner ToF avoidance overrides vision hint when a close side/corner object appears
-                tof_steer = tof.steer_hint(self.settings.obstacle_slow_mm + 80)
-                large_center = [d for d in dets if d.area_ratio > 0.16 and abs(d.center_x_norm) < 0.35]
-                if tof_steer is not None:
-                    vision_steer = tof_steer
-                elif large_center:
-                    vision_steer = -0.85 if large_center[0].center_x_norm >= 0 else 0.85
+                vision_steer, vision_clear = self._steer_with_camera_and_tof(dets, tof, allow_free_path=True)
 
                 if t0 < recover_until:
                     req_thr = -0.45
                     steer = recover_steer
                 else:
-                    req_thr = 0.55 * (0.5 + 0.5 * vision_clear)
+                    req_thr = drive_speed * (0.55 + 0.45 * vision_clear)
                     steer = vision_steer
 
-                decision = self.safety.evaluate(req_thr, tof)
-                if (decision.cliff_detected or decision.obstacle_blocked) and t0 >= recover_until:
+                decision = self.safety.evaluate(req_thr, tof) if not safety_bypass else SafetyDecision(req_thr, "BYPASS", False, False, "curious")
+                if t0 < recover_until and decision.obstacle_blocked:
+                    # Rear wall encountered while backing out: immediately finish reverse and drive forward away
+                    recover_until = t0
+                    applied_thr = 0.0
+                elif (decision.cliff_detected or decision.obstacle_blocked) and t0 >= recover_until:
                     if self.motor is not None:
                         self.motor.brake()
                     self.voice.beep_async(330 if decision.cliff_detected else 520, 0.12)
-                    recover_steer = -0.8 if vision_steer >= 0 else 0.8
+                    if tof.front_left_mm is not None and tof.front_right_mm is not None:
+                        recover_steer = -0.85 if tof.front_left_mm < tof.front_right_mm else 0.85
+                    else:
+                        recover_steer = -0.8 if vision_steer >= 0 else 0.8
                     recover_until = t0 + 0.55
                     applied_thr = 0.0
                 else:
@@ -1326,6 +1462,8 @@ class AutonomousCar:
                         "percent": esp_t.batt_pct if esp_t is not None else None,
                     },
                     "power": {"profile": self.power.profile, "eco": in_eco},
+                    "drive_speed": drive_speed,
+                    "safety_bypass": safety_bypass,
                     "esp32": {
                         "connected": esp_t is not None,
                         "port": self.esp32.port if self.esp32 is not None else None,

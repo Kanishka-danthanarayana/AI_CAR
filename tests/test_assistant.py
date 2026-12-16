@@ -282,6 +282,52 @@ def main() -> None:
     summary = cam_fake._perception_summary()
     assert "camera LIVE" in summary and "bright" in summary and "no YOLO-recognized objects" in summary
 
+    # Verify all modes/settings assistant commands and zero-dependency sensor fallback (llm=None)
+    assert router.handle("set speed to 75%", summary).action == "speed:75"
+    assert router.handle("drive faster", summary).action == "speed_up"
+    assert router.handle("slow down", summary).action == "speed_down"
+    assert router.handle("auto power mode", summary).action == "auto_power"
+    assert router.handle("eco mode", summary).action == "eco_mode"
+    assert router.handle("performance mode", summary).action == "perf_mode"
+    assert router.handle("bypass tof safety", summary).action == "safety_off"
+    assert router.handle("enable tof safety", summary).action == "safety_on"
+    assert router.handle("rotate camera", summary).action == "rotate_camera"
+    assert router.handle("mirror camera", summary).action == "flip_camera"
+    assert router.handle("center steering", summary).action == "steer_center"
+    assert router.handle("set mood to curious", summary).action == "mood:curious"
+    assert router.handle("toggle door", summary).action == "toggle_door"
+    offline_stat = router.handle("what is your mode and battery?", summary)
+    assert offline_stat.source == "fallback" and "camera LIVE" in offline_stat.reply
+
+    # Verify camera + ToF steering fusion and speed/safety API controls
+    from car.config import CarSettings
+    from car.power import PowerManager
+    from car.sensors.vl53l0x import ToFReading
+    drv_fake = object.__new__(AutonomousCar)
+    drv_fake._state_lock = threading.Lock()
+    drv_fake.settings = CarSettings()
+    drv_fake.power = PowerManager(12.0, "auto")
+    drv_fake.esp32 = None
+    drv_fake._drive_speed = 0.55
+    drv_fake._safety_bypass = False
+    drv_fake._jog_bypass_safety = False
+    drv_fake._jog_throttle = 0.0
+    drv_fake._jog_steer = 0.0
+    drv_fake._jog_deadline = 0.0
+    drv_fake._voice_drive_until = 0.0
+    drv_fake._mode = "idle"
+    drv_fake._manual_mood = None
+    drv_fake.motor = None
+    drv_fake.steering = None
+    drv_fake.camera = _Cam()
+    drv_fake._free_path = lambda f: VisionEstimate(0.4, 0.8, 0.3, 0.1, 0.1)
+    assert drv_fake._handle_api_command("speed", {"percent": 80})["drive_speed"] == 0.80
+    assert drv_fake._handle_api_command("safety", {"bypass": True})["safety_bypass"] is True
+    assert drv_fake._handle_api_command("estop", {})["mode"] == "idle" and drv_fake._safety_bypass is False
+    tof_left_obs = ToFReading(front_mm=500, cliff_mm=50, timestamp=0.0, front_left_mm=190, front_right_mm=800)
+    fused_steer, fused_clear = drv_fake._steer_with_camera_and_tof([], tof_left_obs)
+    assert fused_steer > 0.3 and 0.0 <= fused_clear <= 1.0
+
     print("All assistant tests passed!")
 
 

@@ -7,7 +7,7 @@ from collections import deque
 from datetime import datetime
 from typing import Callable, Optional
 
-from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply, wants_detail
+from car.ai.llm_brain import _SENSOR_TOPICS, AIResponse, LanLLMClient, LocalLLMBrain, fast_reply, wants_detail
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import submit_web_search
 from car.audio.music import MusicPlayer
@@ -409,7 +409,18 @@ class AssistantRouter:
 
         if self.llm is not None and self.llm.available:
             return self.llm.respond(clean, perception_summary, memory_context=mem_ctx)
-        return AIResponse("Local LLM is still loading. Try again in a moment.", action="none", mood="curious", source="fallback")
+        # Dependency-free fallback when local/LAN LLM isn't loaded: still answer status/sensor/memory queries
+        if _SENSOR_TOPICS.search(low):
+            mem_note = ""
+            if mem_ctx and any(k in low for k in ("owner", "producer", "creator", "country", "origin", "remember", "name")):
+                mem_note = f" Notes: {'; '.join(self.memory.list_facts()[-3:])}." if self.memory is not None and self.memory.list_facts() else ""
+            return AIResponse(
+                f"Right now: {perception_summary}.{mem_note}",
+                action="none",
+                mood="curious",
+                source="fallback",
+            )
+        return AIResponse("Local LLM is still loading. Try commands, music, timers, or ask about my status.", action="none", mood="curious", source="fallback")
 
     @staticmethod
     def _should_search_web(low: str) -> bool:
