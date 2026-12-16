@@ -162,6 +162,8 @@ class CarSettings:
     lan_llm_model: str = "qwen2.5:7b"
     yolo_conf: float = 0.42
     follow_target_class: str = "person"
+    kokoro_voice: str = "am_michael"
+    kokoro_speed: float = 1.05
 
     @property
     def yolo_model_path(self) -> Path:
@@ -194,6 +196,14 @@ class CarSettings:
         if self.voice_style == "kitt" and kitt.exists():
             return kitt
         return self.models_dir / "piper" / "en_US-lessac-medium.onnx"
+
+    @property
+    def kokoro_model(self) -> Path:
+        return self.models_dir / "kokoro" / "kokoro-v1.0.int8.onnx"
+
+    @property
+    def kokoro_voices(self) -> Path:
+        return self.models_dir / "kokoro" / "voices-v1.0.bin"
 
     @property
     def llm_model_path(self) -> Path:

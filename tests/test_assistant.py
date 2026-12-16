@@ -261,6 +261,14 @@ def main() -> None:
     seq2, w2, p2 = relay.wait_next_clip(seq1, timeout=1.0)
     assert (w1, p1) == (b"A", False) and (w2, p2) == (b"B", True)
 
+    # Verify CarSettings Kokoro paths and VoiceIO fallback behavior when model files are absent
+    from car.config import CarSettings
+    from car.audio.voice import VoiceIO
+    cs = CarSettings()
+    assert cs.kokoro_model.name == "kokoro-v1.0.int8.onnx"
+    v_fb = VoiceIO(card_name="none", kokoro_model=Path("/nonexistent/k.onnx"), kokoro_voices=Path("/nonexistent/v.bin"))
+    assert v_fb.kokoro_available is False
+
     print("All assistant tests passed!")
 
 
