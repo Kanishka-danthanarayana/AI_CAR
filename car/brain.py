@@ -1035,14 +1035,14 @@ class AutonomousCar:
             if self.camera is not None:
                 self.camera.set_low_power(in_eco)
             if self.vision_worker is not None:
-                # Throttle YOLO to ~0.8 FPS in auto eco sleep so display stays live, and pause when hot/eco-forced/LLM-busy
-                self.vision_worker.set_low_power(in_eco)
+                # Throttle YOLO to ~0.8 FPS in auto eco sleep or while Qwen thinks so boxes stay live;
+                # only hard-pause when camera is offline, thermally throttled, or forced into eco mode
+                self.vision_worker.set_low_power(in_eco or self._llm_busy)
                 cam_off = (self.camera is None) or (not self.camera.connected)
                 want_pause = (
                     cam_off
                     or self.thermal.throttled
                     or (in_eco and self.power.profile == "eco")
-                    or (self._llm_busy and self._mode in ("idle", "manual"))
                 )
                 if want_pause != self._yolo_paused:
                     self.vision_worker.set_paused(want_pause)
