@@ -7,7 +7,7 @@ from collections import deque
 from datetime import datetime
 from typing import Callable, Optional
 
-from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply
+from car.ai.llm_brain import AIResponse, LanLLMClient, LocalLLMBrain, fast_reply, wants_detail
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import submit_web_search
 from car.audio.music import MusicPlayer
@@ -468,13 +468,22 @@ class AssistantRouter:
                 return lan_resp
         if self.llm is not None and self.llm.available:
             mem_line = f"\nUser notes: {mem_ctx}" if mem_ctx else ""
+            detail = wants_detail(query)
+            len_rule = (
+                "Give a clear 3-4 sentence explanation (no lists or markdown)."
+                if detail
+                else "Keep it brief: 1-2 short natural sentences (under 35 words, no lists or markdown)."
+            )
             prompt = (
                 "<|im_start|>system\nYou are Bee, this smart AI Audi RS7 car speaking in first person ('I', 'my') like the user's loyal, witty best friend. "
-                "Use the live web facts below to answer accurately, "
-                "matching depth to the question (1-2 chill sentences for quick facts, 3-5 smart easy sentences for deep topics, "
-                f"no lists or markdown).{mem_line}<|im_end|>\n"
+                f"Use the live web facts below to answer accurately. {len_rule}{mem_line}<|im_end|>\n"
                 f"<|im_start|>user\nWeb results: {web_ctx}\nQuestion: {query}<|im_end|>\n<|im_start|>assistant\n"
             )
-            stream = self.llm.stream_reply(prompt, max_tokens=200, temperature=0.3, on_done=lambda r: self._record_turn(query, r))
+            stream = self.llm.stream_reply(
+                prompt,
+                max_tokens=(160 if detail else 85),
+                temperature=0.3,
+                on_done=lambda r: self._record_turn(query, r),
+            )
             return AIResponse("", action="none", mood="speaking", source="web+qwen", stream=stream)
         return AIResponse(reply=web_ctx[:200], action="none", mood="speaking", source="web")
