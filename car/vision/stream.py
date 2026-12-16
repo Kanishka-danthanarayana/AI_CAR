@@ -81,9 +81,9 @@ _DASHBOARD_HTML = """<!doctype html>
     .estop-top:hover { background: #f25a5a; }
     .estop-top:active { transform: translateY(1px); }
 
-    /* Single-screen cockpit layout */
+    /* Single-screen edge-to-edge cockpit layout */
     main {
-      flex: 1; min-height: 0; width: 100%; max-width: 1720px; margin: 0 auto; padding: 8px 12px 10px;
+      flex: 1; min-height: 0; width: 100%; padding: 6px 10px 8px;
       display: grid; gap: 8px; grid-template-columns: repeat(12, 1fr); grid-template-rows: minmax(0, 1.38fr) minmax(0, 1fr);
     }
     .span-5 { grid-column: span 5; } .span-4 { grid-column: span 4; } .span-3 { grid-column: span 3; }
@@ -135,10 +135,10 @@ _DASHBOARD_HTML = """<!doctype html>
     .det { display: flex; gap: 5px; flex-wrap: wrap; }
 
     /* Chips (hardware, detections, devices) */
-    .chipset { display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; min-height: 0; align-content: flex-start; }
+    .chipset { display: flex; flex-wrap: wrap; gap: 5px; overflow-y: auto; min-height: 0; align-content: flex-start; flex: 1; }
     .hw {
-      display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 500;
-      padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--field); color: var(--muted);
+      display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500;
+      padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--field); color: var(--muted);
     }
     .hw::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
     .hw.on { color: var(--text); } .hw.on::before { background: var(--ok); }
@@ -148,28 +148,31 @@ _DASHBOARD_HTML = """<!doctype html>
     .hw .mini:hover { border-color: var(--accent); }
 
     /* Stats */
-    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .stats.fill { flex: 1; grid-auto-rows: 1fr; }
     .stats.cols-3 { grid-template-columns: repeat(3, 1fr); }
-    .stat { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; min-width: 0; }
+    .stat { background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
     .stat .k { font-size: 9.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint); }
-    .stat .v { font-size: 13.5px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .stat .v.small { font-size: 11.5px; }
+    .stat .v { font-size: 14.5px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stats.fill .stat .v { font-size: 16px; }
+    .stats.fill .stat .v.small { font-size: 13px; }
+    .stat .v.small { font-size: 12px; }
     .stat .v[data-tone="warn"] { color: var(--warn); } .stat .v[data-tone="danger"] { color: var(--danger); }
     .bar { height: 3px; border-radius: 99px; background: #1d222c; margin-top: 4px; overflow: hidden; }
     .bar > i { display: block; height: 100%; background: var(--accent); width: 0%; border-radius: 99px; transition: width .2s ease; }
 
     /* Drive panel */
-    .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 3px; background: var(--field); border: 1px solid var(--border); border-radius: 9px; flex: none; }
+    .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; background: var(--field); border: 1px solid var(--border); border-radius: 9px; flex: none; }
     .seg button {
-      border: none; background: transparent; color: var(--muted); padding: 5px 3px; border-radius: 6px;
-      font-size: 11px; font-weight: 600; transition: background .12s, color .12s; white-space: nowrap;
+      border: none; background: transparent; color: var(--muted); padding: 7px 4px; border-radius: 6px;
+      font-size: 11.5px; font-weight: 600; transition: background .12s, color .12s; white-space: nowrap;
     }
     .seg button:hover { color: var(--text); background: var(--card2); }
     .seg button.active { background: var(--accent); color: #fff; box-shadow: 0 3px 10px rgba(76,141,255,0.3); }
-    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; max-width: 186px; width: 100%; margin: 6px auto 4px; flex: none; }
+    .pad { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 6px; max-width: 248px; width: 100%; margin: 8px auto 6px; flex: 1; min-height: 110px; }
     .jog-btn {
-      height: 34px; border: 1px solid var(--border2); background: var(--card2); color: var(--text);
-      border-radius: 9px; font-size: 16px; line-height: 1; display: grid; place-items: center; gap: 0;
+      height: 100%; min-height: 34px; border: 1px solid var(--border2); background: var(--card2); color: var(--text);
+      border-radius: 10px; font-size: 18px; line-height: 1; display: grid; place-items: center; gap: 0;
       transition: background .08s, border-color .08s, transform .08s;
     }
     .jog-btn small { font-size: 8.5px; color: var(--faint); font-weight: 700; letter-spacing: 0.05em; }
@@ -215,7 +218,7 @@ _DASHBOARD_HTML = """<!doctype html>
     .msg-a { align-self: flex-start; background: var(--card2); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
     .msg-u b, .msg-a b { display: block; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin-bottom: 1px; }
     .tools { display: grid; grid-template-columns: 1.35fr 1fr; gap: 6px; margin-top: 6px; flex: none; }
-    .tool { background: var(--field); border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; }
+    .tool { background: var(--field); border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; display: flex; flex-direction: column; justify-content: space-between; }
     .tool .row { margin-top: 5px; }
     .tool-head { display: flex; align-items: center; gap: 6px; }
     .tool-head .pill { margin-left: auto; padding: 2px 7px; font-size: 10.5px; }
@@ -259,7 +262,9 @@ _DASHBOARD_HTML = """<!doctype html>
       .chat-box { height: 220px; flex: none; }
       .tools { grid-template-columns: 1fr; }
       .carview svg { width: 100%; height: auto; max-height: 260px; }
+      .pad { flex: none; grid-template-rows: none; }
       .jog-btn { aspect-ratio: 1 / 1; height: auto; }
+      .stats.fill { flex: none; grid-auto-rows: auto; }
     }
 
     ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -352,6 +357,11 @@ _DASHBOARD_HTML = """<!doctype html>
             <button class="btn sm" onclick="startTutor()">Start</button>
             <button class="btn sm ghost" onclick="postApi('/api/tutor', {topic:''})">End</button>
           </div>
+          <div class="row" style="margin-top:4px;gap:5px;">
+            <button class="btn sm ghost" style="padding:3px 7px;border:1px solid var(--border);" onclick="postApi('/api/tutor',{topic:'English speaking'})">English</button>
+            <button class="btn sm ghost" style="padding:3px 7px;border:1px solid var(--border);" onclick="postApi('/api/tutor',{topic:'Python'})">Python</button>
+            <button class="btn sm ghost" style="padding:3px 7px;border:1px solid var(--border);" onclick="postApi('/api/tutor',{topic:'General knowledge quiz'})">Quiz</button>
+          </div>
         </div>
       </div>
     </section>
@@ -410,7 +420,7 @@ _DASHBOARD_HTML = """<!doctype html>
     <div class="telemetry">
       <section class="card span-3">
         <div class="card-head"><h2>Sensors</h2><span class="sub">Distance &amp; motion</span></div>
-        <div class="stats">
+        <div class="stats fill">
           <div class="stat"><div class="k">Front</div><div class="v" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
           <div class="stat"><div class="k">Cliff</div><div class="v" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
           <div class="stat"><div class="k">Front L / R</div><div class="v small" id="frontLrMm">--</div></div>
@@ -442,7 +452,7 @@ _DASHBOARD_HTML = """<!doctype html>
 
       <section class="card span-3">
         <div class="card-head"><h2>GPS homing</h2><span class="sub" id="phoneLink">Phone beacon</span></div>
-        <div class="stats">
+        <div class="stats fill">
           <div class="stat"><div class="k">Car fix</div><div class="v small" id="carGps">--</div></div>
           <div class="stat"><div class="k">Phone target</div><div class="v small" id="phoneGps">--</div></div>
           <div class="stat"><div class="k">Distance</div><div class="v small" id="gpsDist">--</div></div>
