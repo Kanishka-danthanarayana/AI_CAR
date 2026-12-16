@@ -208,6 +208,18 @@ def main() -> None:
     web_router.handle("what is photosynthesis", "mode=idle", on_status=notes.append)
     assert len(notes) == 1 and "check online" in notes[0]
 
+    # Ensure general "what do you know about <topic>" triggers web search rather than personal memory
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as tmp2:
+        mem_w = BeeMemory(Path(tmp2) / "m.json")
+        notes2: list[str] = []
+        wr2 = AssistantRouter(llm=_StubLLM(), music=music, smarthome=sh, memory=mem_w)
+        r_whale = wr2.handle("what do you know about whale watching", "mode=idle", on_status=notes2.append)
+        assert r_whale.source != "memory" and len(notes2) == 1
+        r_me = wr2.handle("what do you know about me?", "mode=idle")
+        assert r_me.source == "memory"
+        assert wr2._should_search_web("what is the mod we'll save you a battery") is False
+
     print("All assistant tests passed!")
 
 

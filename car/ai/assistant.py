@@ -276,7 +276,10 @@ class AssistantRouter:
                 removed = self.memory.forget(m_fgt.group(1))
                 msg = f"Done, removed {removed} saved note{'s' if removed != 1 else ''}." if removed else "I didn't have anything saved matching that."
                 return AIResponse(msg, action="none", mood="happy", source="memory")
-            if re.search(r"\bwhat\s+(?:(?:do|did)\s+you\s+(?:remember|know)|is\s+my\s+name|are\s+my\s+notes)\b", norm):
+            if re.search(
+                r"\bwhat\s+(?:(?:do|did)\s+you\s+(?:remember(?:\s+about\s+me)?|know\s+about\s+me)|is\s+my\s+name|are\s+my\s+notes)\b",
+                norm,
+            ):
                 facts = self.memory.list_facts()
                 msg = "Here is what I remember: " + "; ".join(facts[-6:]) + "." if facts else "I haven't saved any personal notes about you yet."
                 return AIResponse(msg, action="none", mood="happy", source="memory")
@@ -415,9 +418,16 @@ class AssistantRouter:
         live = ("latest", "news", "weather", "today", "tonight", "right now", "current ", "currently",
                 "score", "price of", "stock", "this week", "yesterday", "tomorrow")
         knowledge = ("what is ", "what are ", "how does ", "how do ", "why does ", "why do ",
-                     "explain ", "tell me about ", "who is ", "who invented ", "difference between ")
+                     "explain ", "tell me about ", "who is ", "who invented ", "difference between ",
+                     "what do you know about ")
         about_car = ("see", "can you", "do you", "are you", "you can", "your ", "yourself",
-                     "around you", "in front", "orange pi", "esp32", "bee", "bumble", "your battery", "my battery", "battery level")
+                     "around you", "in front", "orange pi", "esp32", "bee", "bumble",
+                     "your battery", "my battery", "battery level", "save battery", "save you a battery",
+                     "power mode", "sentry mode", "follow mode")
+        if low.startswith("what do you know about ") and not any(
+            k in low for k in ("yourself", "your ", "bee", "bumble", "orange pi", "esp32", " me", " my ")
+        ):
+            return True
         if any(k in low for k in about_car) and not low.startswith(prefixes):
             return False
         return low.startswith(prefixes) or any(k in low for k in live) or any(k in low for k in knowledge)
