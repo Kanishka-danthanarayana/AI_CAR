@@ -90,14 +90,14 @@ _SYSTEM_PROMPT = (
     "Drive modes: idle, manual, autonomous, follow, gps_follow, sentry. Power: auto, eco, performance. "
     "Talk casually and warmly like a loyal, witty best friend—everyday words, contractions, zero stiff tone. "
     "Be concise: default to 1-2 short natural sentences (under 30 words). Only give 3-5 sentences if the user asks to explain or for more details. "
-    "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
+    "No markdown, lists, or emojis. Only quote live numbers when given Live status. Never say camera is offline if Live status says camera LIVE. "
     "For car or smart actions end with <action:NAME> from: "
     "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, turn_left, turn_right, "
     "forward, backward, beep, eco_mode, perf_mode, snapshot, music_pause, music_resume, music_stop, music_next, light_on, light_off, fan_on, fan_off."
 )
 
 _SENSOR_TOPICS = re.compile(
-    r"\b(see|seeing|look|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
+    r"\b(see|seeing|look|describe|view|lens|room|light|dark|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
     r"door|mode|status|surround\w*|road|path|safe|clear|cliff|edge|object|person|people|where|battery|power|temp|temperature|esp32|cpu|ram|"
     r"time|date|day|song|music|playing|timer|timers|name|remember|favorite|owner|producer|creator|country|origin|built|made)\b"
 )

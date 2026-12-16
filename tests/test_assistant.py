@@ -261,6 +261,26 @@ def main() -> None:
     seq2, w2, p2 = relay.wait_next_clip(seq1, timeout=1.0)
     assert (w1, p1) == (b"A", False) and (w2, p2) == (b"B", True)
 
+    # Verify _perception_summary reports live camera scene state even with 0 YOLO objects
+    import numpy as _np
+    from car.vision.camera import VisionEstimate
+    from car.ai.memory import TimerManager as _TM
+    cam_fake = object.__new__(AutonomousCar)
+    cam_fake._state_lock = threading.Lock()
+    cam_fake._telemetry = {"detections": [], "door_open": False, "mode": "idle"}
+    cam_fake._yolo_paused = False
+    cam_fake._vis_frame = None
+    cam_fake._vis_estimate = None
+    cam_fake.timers = _TM()
+    class _Cam:
+        connected = True
+        def get_frame(self):
+            return _np.full((64, 64, 3), 200, dtype=_np.uint8)
+    cam_fake.camera = _Cam()
+    cam_fake._free_path = lambda f: VisionEstimate(0.0, 0.9, 0.1, 0.1, 0.1)
+    summary = cam_fake._perception_summary()
+    assert "camera LIVE" in summary and "bright" in summary and "no recognized objects" in summary
+
     print("All assistant tests passed!")
 
 

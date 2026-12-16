@@ -448,14 +448,35 @@ class AutonomousCar:
             tag = f"{d['label']}@{pos}"
             if tag not in seen_items:
                 seen_items.append(tag)
-        seen = ", ".join(seen_items) if seen_items else "nothing"
+        th = t.get("thermal") or {}
+        cam_ok = self.camera is not None and self.camera.connected
+        if cam_ok:
+            frame = self.camera.get_frame()  # type: ignore[union-attr]
+            yolo_state = (
+                "YOLO paused to cool" if th.get("throttled")
+                else ("YOLO paused" if self._yolo_paused else "YOLO active")
+            )
+            scene_bits: list[str] = []
+            if frame is not None and frame.size > 0:
+                luma = float(frame[::16, ::16].mean())
+                light = "very dark" if luma < 35 else ("dimly lit" if luma < 85 else ("bright" if luma >= 165 else "well-lit"))
+                vis = self._free_path(frame)
+                view = "plain/open view" if vis.clear_score >= 0.65 else ("some shapes/clutter" if vis.clear_score >= 0.35 else "close surface/obstacle")
+                scene_bits.extend([light, view])
+            scene_bits.append(yolo_state)
+            if seen_items:
+                scene_bits.append(f"objects: {', '.join(seen_items)}")
+            else:
+                scene_bits.append("no recognized objects in frame")
+            cam_str = f"camera LIVE ({', '.join(scene_bits)})"
+        else:
+            cam_str = "camera offline"
         front = t.get("front_mm")
         rear = t.get("rear_mm")
         ahead = f"{front / 10:.0f}cm" if front else "unknown"
         rear_str = f", rear {rear / 10:.0f}cm" if rear else ""
         batt = t.get("battery") or {}
         batt_str = f", batt {batt['percent']}% ({batt['voltage_v']:.1f}V)" if batt.get("percent") is not None else ""
-        th = t.get("thermal") or {}
         temp_str = f", SoC {th['temp_c']:.0f}C" if th.get("temp_c") is not None else ""
         mus = t.get("music") or {}
         mus_str = ""
@@ -467,7 +488,7 @@ class AutonomousCar:
         esp = t.get("esp32") or {}
         esp_str = f"on {esp.get('port')}" if esp.get("connected") else "offline"
         return (
-            f"time {now_str}; sees {seen}; front {ahead}{rear_str}; "
+            f"time {now_str}; {cam_str}; front {ahead}{rear_str}; "
             f"door {'open' if t['door_open'] else 'closed'}; mode {t['mode']}"
             f"{batt_str}{temp_str}{mus_str}{t_str}; ESP32-D {esp_str}"
         )
