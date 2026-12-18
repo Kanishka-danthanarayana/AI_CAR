@@ -21,8 +21,13 @@ Modular hardware abstraction, safety supervisor, animated ST7789 face, I2S voice
 - `car/smarthome/devices.py` — Wi-Fi smart home light/fan controller
 - `car/health.py` — CPU/NPU thermal, RAM, disk, Wi-Fi, and uptime telemetry
 - `car/safety.py` — Hard-stop cliff/obstacle & watchdog supervisor
-- `pc_app/Open_Car_App.bat` — Opens the Mission Control UI as a standalone Windows desktop app window
-- `pc_app/Start_Car_And_Open_App.bat` — Starts the Pi controller over SSH and opens the PC App window
+- `pc_app/Car_Control.bat` & `pc_app/CarControl.pyw` — Standalone Windows desktop launcher (auto-discovers the Pi across any Wi-Fi, switches Wi-Fi networks, starts/stops `car.brain`, opens the Mission Control UI & wiring diagram, shuts down the Pi cleanly)
+- `pc_app/find_pi.ps1` — Auto-finds the Pi's current IP across any Wi-Fi (UDP beacon, `.last_pi_ip`, mDNS `orangepizero3w.local`, MAC lookup, and subnet probe)
+- `pc_app/Open_Car_App.bat` — Auto-finds the Pi and opens the Mission Control UI full-window in Edge (`https://<ip>:8443/` or `:8080`)
+- `pc_app/Start_Car_And_Open_App.bat` — Auto-finds the Pi, starts `car.brain`, and opens the Mission Control UI
+- `pc_app/Sync_From_Pi.bat` — Pulls the latest complete codebase from the Orange Pi (`~/car_app`) onto any laptop so all laptops stay 100% synced
+- `pc_app/Update_And_Open_App.bat` — Deploys PC edits to the Pi, restarts `car.brain`, and opens the updated UI
+- `setup/enable_autostart_and_mdns.sh` — Installs `avahi-daemon` (`orangepizero3w.local`) and ensures boot autostart on the Orange Pi
 - `car/brain.py` — Autonomous, face-demo, and SSH teleop modes
 - `scripts/test_hardware.py` — Incremental bench tester for each subsystem
 

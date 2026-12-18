@@ -25,9 +25,20 @@ verified against `gpio readall` on Orange Pi Zero 3W:
 
 from __future__ import annotations
 
+import socket
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+
+def detect_local_ip(fallback: str = "127.0.0.1") -> str:
+    """Return the board's active outbound IPv4 address (e.g. wlan0)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("1.1.1.1", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return fallback
 
 
 def detect_i2c_bus(target_device_type: str = "twi0", fallback: int = 0) -> int:

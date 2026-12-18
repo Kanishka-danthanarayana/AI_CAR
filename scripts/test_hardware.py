@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from car.audio.voice import VoiceIO
-from car.config import CarSettings, detect_alsa_card, detect_i2c_bus, detect_spidev
+from car.config import CarSettings, detect_alsa_card, detect_i2c_bus, detect_local_ip, detect_spidev
 from car.display.face import FaceRenderer, ST7789Display
 from car.hal.motor import DriveMotor
 from car.hal.servo import LinearServo
@@ -198,7 +198,7 @@ def test_stream(settings: CarSettings) -> None:
         cam = None
     srv = CameraStreamServer(cam, port=8080, status_provider=lambda: {"reason": "STREAM_TEST", "mood": "happy"})
     srv.start()
-    print("Streaming at http://192.168.137.17:8080/ (Ctrl+C to stop)")
+    print(f"Streaming at http://{detect_local_ip()}:8080/ (Ctrl+C to stop)")
     try:
         while True:
             time.sleep(0.5)

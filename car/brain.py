@@ -33,7 +33,7 @@ from car.audio.music import MusicPlayer
 from car.audio.relay import AudioRelay
 from car.audio.stt import VoskListener, extract_wake_command
 from car.audio.voice import VoiceIO
-from car.config import CarSettings, detect_i2c_bus, detect_spidev
+from car.config import CarSettings, detect_i2c_bus, detect_local_ip, detect_spidev
 from car.display.face import FaceRenderer, ST7789Display
 from car.hal.motor import DriveMotor
 from car.hal.esp32_bridge import Esp32Bridge
@@ -376,7 +376,8 @@ class AutonomousCar:
                 music_stream_provider=self.music.get_stream_info,
             )
             self.stream_server.start()
-            print(f"PC Control App ready: http://192.168.137.17:{self._stream_port}/")
+            ip = detect_local_ip()
+            print(f"PC Control App ready: http://{ip}:{self._stream_port}/ (HTTPS https://{ip}:{self._stream_port + 363}/)")
 
     def _load_llm(self) -> None:
         self._pin_big_cores()
