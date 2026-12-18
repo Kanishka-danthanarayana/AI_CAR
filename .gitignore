@@ -11,11 +11,10 @@ models/
 # Runtime logs, audio samples, and conversation history
 logs/
 
-# Device-local secrets, caches & TLS certificates
+# Device-local secrets & TLS certificates
 config/agent_token
 config/certs/
 config/bee_memory.json
-pc_app/.last_pi_ip
 snapshots/
 
 # PlatformIO / IDE build artifacts

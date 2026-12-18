@@ -1026,7 +1026,7 @@ class CarControlApp:
         if self._car_url:
             _open_url(self._car_url.rstrip("/") + "/wiring")
             return
-        local_bundled = Path(__file__).resolve().parent / "wiring_diagram.html"
+        local_bundled = Path(__file__).resolve().parent.parent / "docs" / "wiring_diagram.html"
         host = self.host
         if host and self._online:
             def fetch() -> Path:
@@ -1053,7 +1053,7 @@ class CarControlApp:
         if local_bundled.exists():
             _open_url(local_bundled.resolve().as_uri())
         else:
-            self._dialog("Wiring diagram", "Connect to the Pi first or place wiring_diagram.html next to CarControl.pyw.")
+            self._dialog("Wiring diagram", "Connect to the Pi first or open docs/wiring_diagram.html.")
 
     def _show_log(self) -> None:
         host = self.host
