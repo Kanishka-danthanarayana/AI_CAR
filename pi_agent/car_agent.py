@@ -12,6 +12,9 @@ HTTP API (port 8765, every request needs the X-Car-Token header):
     POST /car/start           {"mode": str}
     POST /car/stop
     POST /pi/shutdown         Stop car app and power off the Orange Pi
+    GET  /wiring              HTML wiring diagram
+    GET  /repo/info           Current Git commit & tracked file list on Pi
+    GET  /repo/archive        ZIP archive of tracked repository files at HEAD
     GET  /car/log             Last lines of the car app log
 
 UDP discovery (port 8766): a datagram starting with CAR_AGENT_DISCOVER gets a
@@ -528,6 +531,28 @@ def _shutdown_pi_worker(car: CarProcess) -> None:
     log("poweroff command failed")
 
 
+def _repo_info() -> dict[str, Any]:
+    """Return current Pi Git HEAD and tracked file list for client auto-sync."""
+    head = subprocess.check_output(
+        ["git", "-C", str(APP_DIR), "rev-parse", "HEAD"],
+        text=True, timeout=5,
+    ).strip()
+    raw = subprocess.check_output(
+        ["git", "-C", str(APP_DIR), "ls-tree", "-r", "-z", "--name-only", "HEAD"],
+        timeout=5,
+    )
+    files = [p.decode("utf-8") for p in raw.split(b"\x00") if p]
+    return {"head": head, "short": head[:7], "files": files}
+
+
+def _repo_archive() -> bytes:
+    """Build a ZIP archive of tracked repository files at HEAD (excludes models, logs, tokens)."""
+    return subprocess.check_output(
+        ["git", "-C", str(APP_DIR), "archive", "--format=zip", "HEAD"],
+        timeout=20,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # HTTP API
 # --------------------------------------------------------------------------- #
@@ -588,6 +613,15 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess):
                         self._send({"html": w_file.read_text(encoding="utf-8")})
                     else:
                         self._send({"error": "Wiring diagram not found"}, HTTPStatus.NOT_FOUND)
+                elif path == "/repo/info":
+                    self._send(_repo_info())
+                elif path == "/repo/archive":
+                    archive = _repo_archive()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(len(archive)))
+                    self.end_headers()
+                    self.wfile.write(archive)
                 else:
                     self._send({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:  # noqa: BLE001 - report to the client instead of dropping the socket

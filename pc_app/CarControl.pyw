@@ -8,17 +8,22 @@ only: needs Python 3.8+ for Windows (python.org) and nothing else.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import queue
 import select
+import shutil
 import socket
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
 import urllib.error
 import urllib.request
 import webbrowser
+import zipfile
 from pathlib import Path
 import tkinter.font as tkfont
 from tkinter import ttk
@@ -78,6 +83,20 @@ def agent_request(host: str, method: str, path: str, body: Optional[dict] = None
             msg = "The Pi rejected this app's access key (token mismatch)."
         raise AgentError(msg) from None
     except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise AgentError(f"Cannot reach the Pi at {host}: {getattr(exc, 'reason', exc)}") from None
+
+
+def agent_raw(host: str, method: str, path: str, timeout: float = 15.0) -> bytes:
+    req = urllib.request.Request(
+        f"http://{host}:{AGENT_PORT}{path}", method=method,
+        headers={"X-Car-Token": AGENT_TOKEN},
+    )
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise AgentError(f"HTTP {exc.code}") from None
+    except (urllib.error.URLError, OSError) as exc:
         raise AgentError(f"Cannot reach the Pi at {host}: {getattr(exc, 'reason', exc)}") from None
 
 
@@ -429,6 +448,7 @@ class CarControlApp:
         self._manual_host: str = self.settings.get("manual_ip", "")
         self._car_url: Optional[str] = None
         self._online = False
+        self._sync_started = False
 
         self.ui_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
         root.title("Car Control")
@@ -469,6 +489,8 @@ class CarControlApp:
         self.pill = Pill(header, self.ui_scale, bg=BG)
         self.pill.pack(side="right", anchor="n", pady=(S(6), 0))
         self.pill.set("Searching", WARN)
+        self.sync_label = tk.Label(header, text="", bg=BG, fg=MUTED, font=(FONT, 9))
+        self.sync_label.pack(side="right", anchor="n", padx=(0, S(12)), pady=(S(12), 0))
 
         # Connection card
         conn = self._card(page)
@@ -752,6 +774,9 @@ class CarControlApp:
                 first = False
         if first and not self._networks:
             self._scan()
+        if first and not self._sync_started:
+            self._sync_started = True
+            self._auto_sync_from_pi()
 
         self._render_car(status.get("car") or {})
 
@@ -945,6 +970,117 @@ class CarControlApp:
 
     def _open_car_app(self) -> None:
         self._launch_car_app(start=False)
+
+    def _auto_sync_from_pi(self) -> None:
+        """Pull latest tracked code from the Orange Pi on startup so every laptop stays identical."""
+        host = self.host
+        here = Path(__file__).resolve().parent
+        if not host or here.name != "pc_app":
+            return
+        repo_root = here.parent
+        self.sync_label.config(text="Checking sync...", fg=MUTED)
+
+        def _git(*args: str, env: Optional[dict[str, str]] = None, timeout: float = 12.0) -> subprocess.CompletedProcess:
+            kw: dict[str, Any] = {"capture_output": True, "text": True, "timeout": timeout}
+            if env is not None:
+                kw["env"] = env
+            if os.name == "nt":
+                kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            return subprocess.run(["git", "-C", str(repo_root), *args], **kw)
+
+        def work() -> tuple[str, bool]:
+            self_path = Path(__file__).resolve()
+            self_before = self_path.read_bytes() if self_path.exists() else b""
+            has_git = (repo_root / ".git").exists() and shutil.which("git") is not None
+
+            # Protect unsaved local edits on a dev laptop from being overwritten automatically
+            if has_git:
+                st = _git("status", "--porcelain")
+                if st.returncode == 0 and st.stdout.strip():
+                    return "Sync paused (local edits)", False
+
+            info: Optional[dict[str, Any]] = None
+            try:
+                info = agent_request(host, "GET", "/repo/info", timeout=4.0)
+            except AgentError:
+                info = None
+
+            pi_head = str((info or {}).get("head") or "")
+
+            # 1. Clean Git clone with passwordless SSH available -> ff-only pull keeps Git history in sync
+            if has_git:
+                try:
+                    cur = _git("rev-parse", "HEAD")
+                    cur_head = cur.stdout.strip() if cur.returncode == 0 else ""
+                    if pi_head and cur_head == pi_head:
+                        return f"Synced \u00b7 {pi_head[:7]}", False
+                    git_env = dict(os.environ, GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=3")
+                    pull = _git("pull", "--ff-only", f"ssh://orangepi@{host}/home/orangepi/car_app", "main",
+                                env=git_env, timeout=15.0)
+                    if pull.returncode == 0:
+                        new_head = _git("rev-parse", "HEAD").stdout.strip()[:7]
+                        relaunch = (self_path.read_bytes() if self_path.exists() else b"") != self_before
+                        return f"Synced \u00b7 {new_head}", relaunch
+                except (OSError, subprocess.SubprocessError):
+                    pass
+
+            if not info or not pi_head:
+                return "", False
+
+            # 2. HTTP ZIP sync from car-agent (works on any laptop without Git or SSH keys)
+            manifest_path = SETTINGS_FILE.parent / "synced_manifest.json"
+            prev_files: list[str] = []
+            prev_head = ""
+            try:
+                mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+                prev_files = list(mdata.get("files") or [])
+                prev_head = str(mdata.get("head") or "")
+            except (OSError, ValueError):
+                pass
+
+            pi_files = [str(p).replace("\\", "/") for p in (info.get("files") or [])]
+            if prev_head == pi_head and all((repo_root / rel).exists() for rel in pi_files):
+                return f"Synced \u00b7 {pi_head[:7]}", False
+
+            raw_zip = agent_raw(host, "GET", "/repo/archive", timeout=25.0)
+            root_res = repo_root.resolve()
+            with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    rel = member.filename.lstrip("/")
+                    dest = (repo_root / rel).resolve()
+                    if root_res not in dest.parents:
+                        continue
+                    data = zf.read(member.filename)
+                    if not dest.exists() or dest.read_bytes() != data:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(data)
+
+            pi_set = set(pi_files)
+            for old_rel in prev_files:
+                if old_rel not in pi_set:
+                    old_path = (repo_root / old_rel).resolve()
+                    if root_res in old_path.parents and old_path.is_file():
+                        old_path.unlink(missing_ok=True)
+
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(json.dumps({"head": pi_head, "files": pi_files}), encoding="utf-8")
+            relaunch = (self_path.read_bytes() if self_path.exists() else b"") != self_before
+            return f"Updated \u00b7 {pi_head[:7]}", relaunch
+
+        def done(res: tuple[str, bool]) -> None:
+            label, relaunch = res
+            if label:
+                color = WARN if "paused" in label else GOOD
+                self.sync_label.config(text=label, fg=color)
+            else:
+                self.sync_label.config(text="")
+            if relaunch:
+                subprocess.Popen([sys.executable, str(Path(__file__).resolve())])
+                self.root.destroy()
+
+        self._bg(work, done, lambda _msg: self.sync_label.config(text=""))
 
     def _stop_car(self) -> None:
         host = self.host
