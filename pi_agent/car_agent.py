@@ -531,26 +531,21 @@ def _shutdown_pi_worker(car: CarProcess) -> None:
     log("poweroff command failed")
 
 
+def _git_args(*args: str) -> list[str]:
+    return ["git", "-c", f"safe.directory={APP_DIR}", "-C", str(APP_DIR), *args]
+
+
 def _repo_info() -> dict[str, Any]:
     """Return current Pi Git HEAD and tracked file list for client auto-sync."""
-    head = subprocess.check_output(
-        ["git", "-C", str(APP_DIR), "rev-parse", "HEAD"],
-        text=True, timeout=5,
-    ).strip()
-    raw = subprocess.check_output(
-        ["git", "-C", str(APP_DIR), "ls-tree", "-r", "-z", "--name-only", "HEAD"],
-        timeout=5,
-    )
+    head = subprocess.check_output(_git_args("rev-parse", "HEAD"), text=True, timeout=5).strip()
+    raw = subprocess.check_output(_git_args("ls-tree", "-r", "-z", "--name-only", "HEAD"), timeout=5)
     files = [p.decode("utf-8") for p in raw.split(b"\x00") if p]
     return {"head": head, "short": head[:7], "files": files}
 
 
 def _repo_archive() -> bytes:
     """Build a ZIP archive of tracked repository files at HEAD (excludes models, logs, tokens)."""
-    return subprocess.check_output(
-        ["git", "-C", str(APP_DIR), "archive", "--format=zip", "HEAD"],
-        timeout=20,
-    )
+    return subprocess.check_output(_git_args("archive", "--format=zip", "HEAD"), timeout=20)
 
 
 # --------------------------------------------------------------------------- #
