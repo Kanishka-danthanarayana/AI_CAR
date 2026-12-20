@@ -2930,6 +2930,11 @@ _PHONE_HTML = """<!doctype html>
     }
     paintAudioButtons();
   }
+  function syncNativeTtsMute() {
+    if (hasNativeBle() && window.BeeNativeBle.setTtsPlaying) {
+      try { window.BeeNativeBle.setTtsPlaying(ttsDuckCount > 0); } catch (_) {}
+    }
+  }
   async function audioLoop() {
     if (audioLoopRunning) return;
     audioLoopRunning = true; audioSeq = -1;
@@ -2948,8 +2953,8 @@ _PHONE_HTML = """<!doctype html>
           src.buffer = clip; src.connect(ctx.destination);
           const startAt = Math.max(ctx.currentTime, speechEndT);
           speechEndT = startAt + clip.duration; curSpeechSrc = src;
-          ttsDuckCount++; applyMusicVolume();
-          src.onended = () => { if (curSpeechSrc === src) curSpeechSrc = null; ttsDuckCount = Math.max(0, ttsDuckCount - 1); applyMusicVolume(); };
+          ttsDuckCount++; applyMusicVolume(); syncNativeTtsMute();
+          src.onended = () => { if (curSpeechSrc === src) curSpeechSrc = null; ttsDuckCount = Math.max(0, ttsDuckCount - 1); applyMusicVolume(); syncNativeTtsMute(); };
           src.start(startAt);
         } else if (r.status !== 200 && r.status !== 204) await new Promise(res => setTimeout(res, 1000));
       } catch (_) { await new Promise(res => setTimeout(res, 1000)); }

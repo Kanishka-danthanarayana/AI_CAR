@@ -679,7 +679,7 @@ class AutonomousCar:
                 self.voice.beep_async(beep_hz, 0.14)
             threading.Thread(target=self.voice.speak, args=(text,), daemon=True).start()
 
-    _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
+    _VOICE_SOURCES = frozenset({"Mic", "Laptop mic", "Phone mic", "Phone (BT mic)"})
     _PROMPT_MAX_AGE_S = 15.0
     _WAKE_WINDOW_S = 15.0
 

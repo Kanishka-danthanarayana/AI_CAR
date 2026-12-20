@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.provider.Settings;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -52,11 +53,14 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "bee_car_prefs";
@@ -96,9 +100,13 @@ public class MainActivity extends Activity {
     private boolean pickerScanning = false;
     private Runnable pickerTimeoutTask;
 
-    // Native 16 kHz hardware-AEC mic streamer (streams over active Wi-Fi OR BT tunnel origin)
+    // Native 16 kHz wideband mic streamer (decoupled capture + batched HTTP sender over Wi-Fi OR BT)
     private volatile boolean micRunning = false;
-    private Thread micThread;
+    private Thread micCaptureThread;
+    private Thread micSenderThread;
+    private volatile ArrayBlockingQueue<byte[]> micQueue;
+    private volatile boolean ttsPlaying = false;
+    private volatile long ttsMuteUntil = 0L;
     private AudioRecord audioRecord;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -670,7 +678,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ //
-    // Native 16 kHz Hardware-AEC Mic Streamer (works on Wi-Fi AND BT!)
+    // Native 16 kHz Wideband Mic Streamer (works on Wi-Fi AND BT!)
     // ------------------------------------------------------------------ //
 
     private void emitMicState(boolean active, float peak, String msg) {
@@ -696,14 +704,26 @@ public class MainActivity extends Activity {
             emitMicState(false, 0f, "Microphone buffer unavailable.");
             return false;
         }
+        final int bufSize = Math.max(minBuf * 4, sampleRate * 2); // >= 1.0 s ring buffer
         try {
+            // Prefer wideband ASR source (VOICE_RECOGNITION); fall back to raw MIC if unavailable.
             audioRecord = new AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(minBuf * 2, chunkBytes * 2)
+                    bufSize
             );
+            if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                audioRecord.release();
+                audioRecord = new AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        bufSize
+                );
+            }
             if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
                 audioRecord.release();
                 audioRecord = null;
@@ -717,12 +737,15 @@ public class MainActivity extends Activity {
             return false;
         }
 
+        final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(40);
+        micQueue = queue;
         micRunning = true;
         final String modeLabel = "bt".equals(connMode) ? "Bluetooth" : "Wi-Fi";
         emitMicState(true, 0f, "Streaming live mic over " + modeLabel + "...");
         final String endpoint = activeHttpOrigin() + "/audio/mic";
 
-        micThread = new Thread(() -> {
+        micCaptureThread = new Thread(() -> {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
             byte[] buf = new byte[chunkBytes];
             long lastEmit = 0;
             while (micRunning && audioRecord != null) {
@@ -734,18 +757,68 @@ public class MainActivity extends Activity {
                 }
                 if (read <= 0) continue;
 
-                int maxAbs = 0;
-                for (int i = 0; i + 1 < read; i += 4) {
-                    short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
-                    int a = Math.abs((int) s);
-                    if (a > maxAbs) maxAbs = a;
+                byte[] frame = Arrays.copyOf(buf, read);
+                float peak = 0f;
+                if (ttsPlaying || System.currentTimeMillis() < ttsMuteUntil) {
+                    // Drain hardware buffer continuously while zero-filling so TTS never echoes into Whisper.
+                    Arrays.fill(frame, (byte) 0);
+                } else {
+                    int maxAbs = 0;
+                    for (int i = 0; i + 1 < read; i += 4) {
+                        short s = (short) ((frame[i] & 0xFF) | (frame[i + 1] << 8));
+                        int a = Math.abs((int) s);
+                        if (a > maxAbs) maxAbs = a;
+                    }
+                    peak = Math.min(1f, maxAbs / 32768f);
                 }
-                float peak = Math.min(1f, maxAbs / 32768f);
+
                 long now = System.currentTimeMillis();
                 if (now - lastEmit >= 200) {
                     lastEmit = now;
                     emitMicState(true, peak, "");
                 }
+
+                if (!queue.offer(frame)) {
+                    queue.poll();
+                    queue.offer(frame);
+                }
+            }
+            releaseAudioRecord();
+        }, "bee-mic-cap");
+
+        micSenderThread = new Thread(() -> {
+            long lastErrEmit = 0;
+            while (micRunning) {
+                byte[] first;
+                try {
+                    first = queue.poll(250, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    if (!micRunning) break;
+                    continue;
+                }
+                if (first == null) continue;
+
+                ByteArrayOutputStream batch = new ByteArrayOutputStream(16384);
+                try {
+                    batch.write(first);
+                    // Target ~250 ms batch (8000 bytes at 16 kHz mono 16-bit) to reduce HTTP/RFCOMM overhead.
+                    while (micRunning && batch.size() < 8000) {
+                        byte[] next = queue.poll(120, TimeUnit.MILLISECONDS);
+                        if (next == null) break;
+                        batch.write(next);
+                    }
+                    // Immediately drain any backlog up to 48 KB (under server _MAX_POST_BYTES = 64 KB).
+                    while (batch.size() < 48000) {
+                        byte[] extra = queue.poll();
+                        if (extra == null) break;
+                        batch.write(extra);
+                    }
+                } catch (Exception ignored) {
+                    continue;
+                }
+
+                byte[] payload = batch.toByteArray();
+                if (payload.length == 0) continue;
 
                 HttpURLConnection conn = null;
                 try {
@@ -754,25 +827,36 @@ public class MainActivity extends Activity {
                     conn.setConnectTimeout(2500);
                     conn.setReadTimeout(3500);
                     conn.setDoOutput(true);
-                    conn.setFixedLengthStreamingMode(read);
+                    conn.setFixedLengthStreamingMode(payload.length);
                     conn.setRequestProperty("Content-Type", "application/octet-stream");
+                    conn.setRequestProperty("Connection", "close");
                     try (OutputStream os = conn.getOutputStream()) {
-                        os.write(buf, 0, read);
+                        os.write(payload);
                         os.flush();
                     }
-                    conn.getResponseCode();
+                    int code = conn.getResponseCode();
+                    if (code >= 400) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastErrEmit >= 1000) {
+                            lastErrEmit = now;
+                            emitMicState(true, -1f, "Mic packet failed (" + modeLabel + ").");
+                        }
+                    }
                 } catch (Exception e) {
-                    if (now - lastEmit >= 180) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastErrEmit >= 1000) {
+                        lastErrEmit = now;
                         emitMicState(true, -1f, "Mic packet failed (" + modeLabel + ").");
                     }
                 } finally {
                     if (conn != null) conn.disconnect();
                 }
             }
-            releaseAudioRecord();
             emitMicState(false, 0f, "");
-        }, "bee-mic");
-        micThread.start();
+        }, "bee-mic-send");
+
+        micCaptureThread.start();
+        micSenderThread.start();
         return true;
     }
 
@@ -788,7 +872,15 @@ public class MainActivity extends Activity {
     private void stopMicInternal() {
         micRunning = false;
         releaseAudioRecord();
-        micThread = null;
+        Thread cap = micCaptureThread;
+        micCaptureThread = null;
+        if (cap != null) cap.interrupt();
+        Thread send = micSenderThread;
+        micSenderThread = null;
+        if (send != null) send.interrupt();
+        ArrayBlockingQueue<byte[]> q = micQueue;
+        micQueue = null;
+        if (q != null) q.clear();
         emitMicState(false, 0f, "");
     }
 
@@ -1032,6 +1124,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean startWifiMic() { mainHandler.post(() -> startMicInternal()); return true; }
         @JavascriptInterface public void startBleVoice() { mainHandler.post(() -> startMicInternal()); }
         @JavascriptInterface public void stopMic() { mainHandler.post(() -> stopMicInternal()); }
+
+        @JavascriptInterface
+        public void setTtsPlaying(boolean playing) {
+            ttsPlaying = playing;
+            if (!playing) {
+                ttsMuteUntil = System.currentTimeMillis() + 450L;
+            }
+        }
 
         @JavascriptInterface
         public int getAppVersionCode() {

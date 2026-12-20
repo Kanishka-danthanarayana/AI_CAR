@@ -182,6 +182,13 @@ def main() -> None:
     agent_src = (repo_root / "pi_agent" / "car_agent.py").read_text(encoding="utf-8")
     assert '"connection.autoconnect", "no"' in agent_src, "Missing exclusive Wi-Fi autoconnect lock in car_agent.py"
 
+    # 8. v1.9 phone voice accuracy regression checks
+    assert '"Phone (BT mic)"' in brain_src and '"Phone mic"' in brain_src, "Missing phone mic entries in _VOICE_SOURCES"
+    assert "setTtsPlaying" in stream_src, "Missing setTtsPlaying sync in car/vision/stream.py"
+    main_java = (repo_root / "android_app" / "src" / "com" / "bee" / "car" / "MainActivity.java").read_text(encoding="utf-8")
+    for token in ("VOICE_RECOGNITION", "ArrayBlockingQueue", "setTtsPlaying", "bee-mic-send"):
+        assert token in main_java, f"Missing {token} in MainActivity.java"
+
     print("All homing tests passed!")
 
 
