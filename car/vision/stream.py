@@ -1353,6 +1353,13 @@ _ICON_SVG = (
     '</svg>'
 )
 
+_SW_JS = (
+    "const C='bee-phone-v1';"
+    "self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(['/phone','/manifest.json','/icon.svg'])).catch(()=>{}));self.skipWaiting();});"
+    "self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));"
+    "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(u.pathname==='/phone'||u.pathname==='/manifest.json'||u.pathname==='/icon.svg'){e.respondWith(fetch(e.request).then(r=>{const cp=r.clone();caches.open(C).then(c=>c.put(e.request,cp)).catch(()=>{});return r;}).catch(()=>caches.match(e.request)));}});"
+)
+
 _PHONE_HTML = """<!doctype html>
 <html lang="en">
 <head>
@@ -1384,6 +1391,8 @@ _PHONE_HTML = """<!doctype html>
     button { border-radius:12px; border:1px solid var(--border); background:var(--card2); color:var(--text); font:inherit; font-size:14px; font-weight:600; padding:11px; cursor:pointer; }
     button:active { transform:translateY(1px); }
     button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+    button.bt { width:100%; padding:14px; font-size:15px; font-weight:700; background:#163052; border-color:#2d65a8; color:#dbeafe; }
+    button.bt.connected { background:#113322; border-color:#1f7a4c; color:#bbf7d0; }
     .hero { width:100%; padding:18px; font-size:17px; font-weight:800; letter-spacing:.02em; background:linear-gradient(135deg,#2563eb,#4c8dff); border:none; color:#fff; box-shadow:0 10px 26px rgba(76,141,255,.32); border-radius:15px; }
     .stop { width:100%; padding:15px; font-size:15px; font-weight:800; letter-spacing:.06em; background:var(--danger); border:none; color:#fff; border-radius:14px; box-shadow:0 8px 20px rgba(239,68,68,.28); }
     .row { display:flex; gap:8px; margin-top:8px; }
@@ -1392,24 +1401,28 @@ _PHONE_HTML = """<!doctype html>
     .dev.bound { border-color:var(--ok); }
     .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; vertical-align:1px; }
     .dot.on { background:var(--ok); box-shadow:0 0 0 3px rgba(34,197,94,.2); }
+    .dot.warn { background:var(--warn); }
     .chat { max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:8px; }
     .msg { padding:8px 10px; border-radius:11px; font-size:13px; line-height:1.35; background:var(--field); border:1px solid var(--border); }
     .msg.u { align-self:flex-end; background:#1d335c; border-color:#2c4d89; max-width:85%; }
     .sm { font-size:12px; padding:9px 6px; }
+    details summary { cursor:pointer; color:var(--muted); font-size:12px; font-weight:600; list-style:none; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="brand">
       <div class="logo">B</div>
-      <div><h1>Bee Companion</h1><small>S23 Ultra · Come to Me &amp; Control</small></div>
+      <div><h1>Bee Companion</h1><small><span class="dot" id="connDot"></span><span id="connText">Not connected</span></small></div>
       <div class="batt" id="battPill">--%</div>
     </div>
 
+    <button class="bt" id="btBtn" onclick="connectBle()">Connect to Bee (Bluetooth)</button>
+
     <button class="hero" onclick="callBeeToMe()">CALL BEE TO ME</button>
     <div class="grid2">
-      <button onclick="setMode('follow')">Follow Me</button>
-      <button onclick="setMode('idle')">Park / Idle</button>
+      <button onclick="sendCmd('mode',{mode:'follow'})">Follow Me</button>
+      <button onclick="sendCmd('mode',{mode:'idle'})">Park / Idle</button>
     </div>
 
     <div class="card">
@@ -1419,34 +1432,20 @@ _PHONE_HTML = """<!doctype html>
         <div class="tile"><div class="label">Signal (BLE)</div><div class="val" id="rssiVal">--</div></div>
       </div>
       <div class="bar"><i id="rssiBar"></i></div>
-      <div class="sub" id="homingSub">Bind your S23 Ultra below so Bee can trace your signal from another room.</div>
-    </div>
-
-    <div class="card">
-      <div class="label">Bind Your Phone (Bluetooth)</div>
-      <div class="sub" id="boundInfo">No phone bound yet. Pair your S23 Ultra once with <b>orangepizero3w</b> in Android Bluetooth, then tap Scan.</div>
-      <div class="row">
-        <button onclick="scanBle()" style="flex:1;">Scan Nearby Bluetooth</button>
-        <button onclick="startGps()" id="gpsBtn">GPS</button>
-      </div>
-      <div class="row">
-        <input id="customName" type="text" placeholder="Or phone BT name (e.g. S23 Ultra)" />
-        <button onclick="bindByName()">Save</button>
-      </div>
-      <div id="bleList"></div>
+      <div class="sub" id="homingSub">Power on Pi, tap <b>Connect to Bee (Bluetooth)</b>, pick <b>Bee-Car</b>, and you're connected.</div>
     </div>
 
     <div class="card">
       <div class="label">Car Lights</div>
       <div class="grid4" style="margin-top:8px;">
-        <button class="sm" id="pHlAuto" onclick="setLights({headlights:'auto'})">Auto</button>
-        <button class="sm" id="pHlLow" onclick="setLights({headlights:'low'})">Low</button>
-        <button class="sm" id="pHlHigh" onclick="setLights({headlights:'high'})">High</button>
-        <button class="sm" id="pHlOff" onclick="setLights({headlights:'off'})">Off</button>
+        <button class="sm" id="pHlAuto" onclick="sendCmd('lights',{headlights:'auto'})">Auto</button>
+        <button class="sm" id="pHlLow" onclick="sendCmd('lights',{headlights:'low'})">Low</button>
+        <button class="sm" id="pHlHigh" onclick="sendCmd('lights',{headlights:'high'})">High</button>
+        <button class="sm" id="pHlOff" onclick="sendCmd('lights',{headlights:'off'})">Off</button>
       </div>
       <div class="grid2" style="margin-top:6px;">
-        <button class="sm" id="pHz" onclick="setLights({hazard: !lastLights.hazard})">Hazard Flashers</button>
-        <button class="sm" id="pUg" onclick="setLights({underglow: lastLights.underglow === 'on' ? 'off' : 'on'})">Underglow</button>
+        <button class="sm" id="pHz" onclick="sendCmd('lights',{hazard: !lastLights.hazard})">Hazard Flashers</button>
+        <button class="sm" id="pUg" onclick="sendCmd('lights',{underglow: lastLights.underglow === 'on' ? 'off' : 'on'})">Underglow</button>
       </div>
     </div>
 
@@ -1459,18 +1458,144 @@ _PHONE_HTML = """<!doctype html>
       </div>
     </div>
 
-    <button class="stop" onclick="post('/api/estop',{})">E-STOP CAR</button>
+    <div class="card">
+      <details>
+        <summary>Advanced / GPS &amp; Classic Pairing</summary>
+        <div class="sub" id="boundInfo" style="margin-top:8px;">Tap <b>Connect to Bee (Bluetooth)</b> above for 1-tap setup. Use these only if needed:</div>
+        <div class="row">
+          <button class="sm" onclick="enablePairing()" id="pairBtn" style="flex:1;">Pi Pairing On</button>
+          <button class="sm" onclick="scanBle()" style="flex:1;">Scan BT</button>
+          <button class="sm" onclick="startGps()" id="gpsBtn">GPS</button>
+        </div>
+        <div class="row">
+          <input id="customName" type="text" placeholder="Phone BT name (e.g. S23 Ultra)" />
+          <button class="sm" onclick="bindByName()">Save</button>
+        </div>
+        <div id="bleList"></div>
+      </details>
+    </div>
+
+    <button class="stop" onclick="sendCmd('estop',{})">E-STOP CAR</button>
   </div>
   <script>
-    let lastLat = null, lastLon = null, gpsWatch = null, lastLights = {headlights:'auto', hazard:false, underglow:'off'};
-    const post = (url, body) => fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({}));
-    const setMode = mode => post('/api/mode', {mode});
-    const setLights = obj => post('/api/lights', obj);
+    const BEE_SVC = '7b3e0001-b3e0-4c6a-9a11-7b3e00010000';
+    const BEE_CMD = '7b3e0002-b3e0-4c6a-9a11-7b3e00010000';
+    const BEE_ST  = '7b3e0003-b3e0-4c6a-9a11-7b3e00010000';
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    let bleDevice = null, bleCmd = null, bleConnected = false, wifiOk = false;
+    let lastLat = null, lastLon = null, gpsWatch = null, lastReply = '';
+    let lastLights = {headlights:'auto', hazard:false, underglow:'off'};
+
     function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function updateConnBadge() {
+      if (bleConnected) {
+        connDot.className = 'dot on';
+        connText.textContent = 'Bluetooth Connected (Bee-Car)';
+        btBtn.textContent = 'Connected to Bee-Car';
+        btBtn.classList.add('connected');
+      } else if (wifiOk) {
+        connDot.className = 'dot warn';
+        connText.textContent = 'Wi-Fi Connected';
+        btBtn.textContent = 'Connect to Bee (Bluetooth)';
+        btBtn.classList.remove('connected');
+      } else {
+        connDot.className = 'dot';
+        connText.textContent = 'Not connected';
+        btBtn.textContent = 'Connect to Bee (Bluetooth)';
+        btBtn.classList.remove('connected');
+      }
+    }
+    async function connectBle() {
+      if (!navigator.bluetooth) {
+        homingSub.textContent = 'Open this page in Chrome on your S23 Ultra for 1-tap Bluetooth.';
+        return;
+      }
+      try {
+        btBtn.textContent = 'Searching for Bee-Car...';
+        const dev = await navigator.bluetooth.requestDevice({
+          filters: [{services: [BEE_SVC]}, {namePrefix: 'Bee'}],
+          optionalServices: [BEE_SVC],
+        });
+        bleDevice = dev;
+        dev.addEventListener('gattserverdisconnected', () => {
+          bleConnected = false; bleCmd = null; updateConnBadge();
+        });
+        const server = await dev.gatt.connect();
+        const svc = await server.getPrimaryService(BEE_SVC);
+        bleCmd = await svc.getCharacteristic(BEE_CMD);
+        const stChar = await svc.getCharacteristic(BEE_ST);
+        await stChar.startNotifications();
+        stChar.addEventListener('characteristicvaluechanged', e => {
+          try { renderBleStatus(JSON.parse(dec.decode(e.target.value))); } catch (_) {}
+        });
+        try { renderBleStatus(JSON.parse(dec.decode(await stChar.readValue()))); } catch (_) {}
+        bleConnected = true;
+        updateConnBadge();
+        homingSub.textContent = 'Connected directly to Bee-Car! Works even with Wi-Fi off.';
+      } catch (e) {
+        if (!String(e).includes('cancelled')) {
+          homingSub.textContent = 'Bluetooth connect failed: ' + e.message;
+        }
+        updateConnBadge();
+      }
+    }
+    async function sendCmd(action, payload) {
+      const body = payload || {};
+      if (bleConnected && bleCmd) {
+        try {
+          const pkt = enc.encode(JSON.stringify({a: action, ...body}));
+          if (bleCmd.writeValueWithoutResponse) await bleCmd.writeValueWithoutResponse(pkt);
+          else await bleCmd.writeValue(pkt);
+          return {ok: true, via: 'ble'};
+        } catch (e) {
+          bleConnected = false; bleCmd = null; updateConnBadge();
+        }
+      }
+      return fetch('/api/' + action, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+      }).then(r => r.json()).catch(() => ({}));
+    }
+    const post = (url, body) => fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({}));
+
+    function applyLights(lt) {
+      if (!lt) return;
+      lastLights = lt;
+      pHlAuto.classList.toggle('on', lt.headlights === 'auto');
+      pHlLow.classList.toggle('on', lt.headlights === 'low');
+      pHlHigh.classList.toggle('on', lt.headlights === 'high');
+      pHlOff.classList.toggle('on', lt.headlights === 'off');
+      pHz.classList.toggle('on', !!lt.hazard);
+      pUg.classList.toggle('on', lt.underglow === 'on');
+    }
+    function applyRssi(rssi) {
+      rssiVal.textContent = rssi != null ? `${Math.round(rssi)} dBm` : '--';
+      const pct = rssi != null ? Math.max(0, Math.min(100, (rssi + 95) / 55 * 100)) : 0;
+      rssiBar.style.width = pct.toFixed(0) + '%';
+    }
+    function renderBleStatus(s) {
+      battPill.textContent = s.b != null ? s.b + '%' : 'BLE';
+      carMode.textContent = (s.m === 'come_to_me' ? s.hs : s.m) || '--';
+      applyRssi(s.s);
+      homingSub.textContent = s.r || 'Ready via Bluetooth.';
+      applyLights({headlights: s.hl || 'auto', hazard: !!s.hz, underglow: s.ug ? 'on' : 'off'});
+      if (s.reply && s.reply !== lastReply) {
+        lastReply = s.reply;
+        chatLog.innerHTML += `<div class="msg">${esc(s.reply)}</div>`;
+        chatLog.scrollTop = chatLog.scrollHeight;
+      }
+    }
     function callBeeToMe() {
       const body = {};
       if (lastLat != null && lastLon != null) { body.lat = lastLat; body.lon = lastLon; }
-      post('/api/come_to_me', body);
+      sendCmd('come_to_me', body);
+    }
+    function sendChat() {
+      const text = chatIn.value.trim();
+      if (!text) return;
+      chatLog.innerHTML += `<div class="msg u">${esc(text)}</div>`;
+      chatLog.scrollTop = chatLog.scrollHeight;
+      sendCmd('chat', {text});
+      chatIn.value = '';
     }
     function startGps() {
       if (!navigator.geolocation) return;
@@ -1480,68 +1605,58 @@ _PHONE_HTML = """<!doctype html>
         const {latitude, longitude, accuracy} = pos.coords;
         lastLat = latitude; lastLon = longitude;
         gpsBtn.classList.add('on'); gpsBtn.textContent = 'GPS On';
-        post('/api/target_gps', {lat: latitude, lon: longitude, accuracy_m: accuracy});
+        sendCmd('target_gps', {lat: latitude, lon: longitude, accuracy_m: accuracy});
       }, () => { gpsBtn.textContent = 'GPS Err'; }, {enableHighAccuracy:true, maximumAge:1500, timeout:10000});
     }
+    async function enablePairing() {
+      pairBtn.textContent = 'Pairing On (3m)'; pairBtn.classList.add('on');
+      const res = await post('/api/ble_pair', {duration_s: 180});
+      bleList.innerHTML = (res && res.ok)
+        ? '<div class="sub">Pi is discoverable as <b>orangepizero3w</b> for 3 minutes.</div>'
+        : '<div class="sub">Could not enable pairing over Wi-Fi.</div>';
+    }
     async function scanBle() {
-      bleList.innerHTML = '<div class="sub">Scanning Bluetooth for 10 seconds...</div>';
+      bleList.innerHTML = '<div class="sub">Scanning Bluetooth...</div>';
       const poll = async () => {
         const res = await post('/api/ble_devices', {scan: true, duration_s: 10});
         const devs = res.devices || [];
-        if (!devs.length) { bleList.innerHTML = '<div class="sub">Scanning... make sure Bluetooth is ON on your S23 Ultra.</div>'; return; }
-        bleList.innerHTML = devs.map(d =>
-          `<div class="dev ${d.bound ? 'bound' : ''}">` +
-          `<div><b>${esc(d.name)}</b><div class="sub" style="margin:0;">${esc(d.mac)} · ${d.rssi} dBm</div></div>` +
-          `<button class="sm ${d.bound ? 'on' : ''}" onclick="bindPhone('${esc(d.mac)}','${esc(d.name)}')">${d.bound ? 'Bound' : 'Use'}</button></div>`
-        ).join('');
+        if (!devs.length) { bleList.innerHTML = '<div class="sub">Scanning...</div>'; return; }
+        bleList.innerHTML = devs.map(d => {
+          const tags = [d.paired ? 'Paired' : '', d.connected ? 'Connected' : '', d.rssi != null ? d.rssi + ' dBm' : ''].filter(Boolean).join(' · ');
+          return `<div class="dev ${d.bound ? 'bound' : ''}"><div><b>${esc(d.name)}</b><div class="sub" style="margin:0;">${esc(tags)} · ${esc(d.mac)}</div></div>` +
+            `<button class="sm ${d.bound ? 'on' : ''}" onclick="bindPhone('${esc(d.mac)}','${esc(d.name)}')">${d.bound ? 'Bound' : 'Use'}</button></div>`;
+        }).join('');
       };
       await poll(); setTimeout(poll, 2200); setTimeout(poll, 4800);
     }
-    async function bindPhone(mac, name) {
-      await post('/api/ble_bind', {mac, name});
-      scanBle();
-    }
-    async function bindByName() {
-      const name = customName.value.trim();
-      if (!name) return;
-      await post('/api/ble_bind', {name});
-      customName.value = '';
-    }
-    function sendChat() {
-      const text = chatIn.value.trim();
-      if (!text) return;
-      post('/api/chat', {text});
-      chatIn.value = '';
-    }
+    async function bindPhone(mac, name) { await post('/api/ble_bind', {mac, name}); scanBle(); }
+    async function bindByName() { const name = customName.value.trim(); if (!name) return; await post('/api/ble_bind', {name}); customName.value = ''; }
+
+    // Background Wi-Fi status polling (automatically keeps UI live on home Wi-Fi when BLE isn't connected)
     setInterval(async () => {
       try {
         const d = await (await fetch('/api/status')).json();
+        wifiOk = true; updateConnBadge();
+        if (bleConnected) return;
         const hm = d.homing || {}, tgt = hm.target || {}, bat = d.battery || {};
         battPill.textContent = bat.percent != null ? bat.percent + '%' : 'Wi-Fi';
         carMode.textContent = (d.mode === 'come_to_me' ? hm.stage : d.mode) || '--';
-        const rssi = hm.rssi_dbm != null ? hm.rssi_dbm : tgt.rssi_dbm;
-        rssiVal.textContent = rssi != null ? `${Math.round(rssi)} dBm` : '--';
-        const pct = rssi != null ? Math.max(0, Math.min(100, (rssi + 95) / 55 * 100)) : 0;
-        rssiBar.style.width = pct.toFixed(0) + '%';
+        applyRssi(hm.rssi_dbm != null ? hm.rssi_dbm : tgt.rssi_dbm);
         const bound = tgt.name || tgt.mac;
-        boundInfo.innerHTML = bound
-          ? `<span class="dot on"></span>Bound to <b>${esc(bound)}</b>${tgt.scanning ? ' · scanning' : ''}`
-          : 'No phone bound yet. Pair your S23 Ultra with <b>orangepizero3w</b> in Bluetooth, then tap Scan.';
+        if (boundInfo) boundInfo.innerHTML = bound ? `<span class="dot on"></span>Bound to <b>${esc(bound)}</b>` : 'No phone bound yet.';
         homingSub.textContent = d.reason || 'Ready.';
-        if (d.lights) {
-          lastLights = d.lights;
-          pHlAuto.classList.toggle('on', d.lights.headlights === 'auto');
-          pHlLow.classList.toggle('on', d.lights.headlights === 'low');
-          pHlHigh.classList.toggle('on', d.lights.headlights === 'high');
-          pHlOff.classList.toggle('on', d.lights.headlights === 'off');
-          pHz.classList.toggle('on', !!d.lights.hazard);
-          pUg.classList.toggle('on', d.lights.underglow === 'on');
-        }
+        applyLights(d.lights);
         const msgs = (d.chat_log || []).slice(-5);
         chatLog.innerHTML = msgs.map(m => `<div class="msg ${m.role === 'user' ? 'u' : ''}">${esc(m.text)}</div>`).join('');
         chatLog.scrollTop = chatLog.scrollHeight;
-      } catch (e) { homingSub.textContent = 'Car not reachable'; }
-    }, 800);
+      } catch (e) {
+        wifiOk = false; updateConnBadge();
+      }
+    }, 1000);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
   </script>
 </body>
 </html>
@@ -1708,6 +1823,7 @@ class CameraStreamServer:
         phone_body = _PHONE_HTML.encode("utf-8")
         manifest_body = _MANIFEST_JSON.encode("utf-8")
         icon_body = _ICON_SVG.encode("utf-8")
+        sw_body = _SW_JS.encode("utf-8")
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -1872,6 +1988,12 @@ class CameraStreamServer:
                         self.send_header("Content-Length", str(len(icon_body)))
                         self.end_headers()
                         self.wfile.write(icon_body)
+                    elif path == "/sw.js":
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                        self.send_header("Content-Length", str(len(sw_body)))
+                        self.end_headers()
+                        self.wfile.write(sw_body)
                     elif path == "/wiring":
                         w_file = Path(__file__).resolve().parent.parent.parent / "docs" / "wiring_diagram.html"
                         if w_file.exists():

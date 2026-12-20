@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
@@ -17,6 +20,35 @@ try:
     import dbus
 except ImportError:
     dbus = None  # type: ignore[assignment]
+
+
+_MFR_NAMES = {
+    117: "Samsung",
+    76: "Apple",
+    6: "Microsoft",
+    224: "Google",
+    89: "Nordic",
+    73: "Broadcom",
+}
+_HEX_MAC_ALIAS_RE = re.compile(r"^[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}$")
+_HCITOOL_RSSI_RE = re.compile(r"RSSI\s+return\s+value:\s*(-?\d+)")
+
+
+def _parse_hcitool_rssi(output: str) -> Optional[int]:
+    m = _HCITOOL_RSSI_RE.search(output or "")
+    return int(m.group(1)) if m else None
+
+
+def _friendly_bt_name(mac: str, name: str, mfr_ids: tuple[int, ...] = ()) -> tuple[str, str]:
+    """Return `(display_name, vendor)` avoiding bare hex MAC strings when possible."""
+    vendor = next((_MFR_NAMES[int(mid)] for mid in mfr_ids if int(mid) in _MFR_NAMES), "")
+    clean = (name or "").strip()
+    if clean and not _HEX_MAC_ALIAS_RE.match(clean):
+        return clean, vendor
+    short = mac[-5:] if len(mac) >= 5 else mac
+    if vendor:
+        return f"{vendor} BLE ({short})", vendor
+    return f"Unknown ({short})", ""
 
 
 @dataclass(frozen=True)
@@ -49,6 +81,8 @@ class BleRssiTracker:
         self._active = False
         self._scan_until = 0.0
         self._discovering = False
+        self._pair_until = 0.0
+        self._pair_proc: Optional[subprocess.Popen[str]] = None
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._load_config()
@@ -106,6 +140,59 @@ class BleRssiTracker:
             self._scan_until = max(self._scan_until, time.monotonic() + max(2.0, duration_s))
             self._ensure_thread()
 
+    def enable_pairing(self, duration_s: float = 180.0) -> dict[str, Any]:
+        """Make orangepizero3w discoverable/pairable and auto-accept pairing for `duration_s`."""
+        secs = max(30, min(300, int(duration_s)))
+        ok = False
+        err = ""
+        if dbus is not None:
+            try:
+                bus = dbus.SystemBus()
+                props = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.freedesktop.DBus.Properties")
+                props.Set("org.bluez.Adapter1", "Powered", dbus.Boolean(True))
+                props.Set("org.bluez.Adapter1", "Pairable", dbus.Boolean(True))
+                props.Set("org.bluez.Adapter1", "DiscoverableTimeout", dbus.UInt32(secs))
+                props.Set("org.bluez.Adapter1", "Discoverable", dbus.Boolean(True))
+                ok = True
+            except Exception as exc:
+                err = str(exc)
+        if not ok and shutil.which("bluetoothctl"):
+            try:
+                res = subprocess.run(
+                    ["bluetoothctl"],
+                    input=f"power on\npairable on\ndiscoverable-timeout {secs}\ndiscoverable on\nquit\n",
+                    text=True, capture_output=True, timeout=6.0,
+                )
+                ok = res.returncode == 0
+                if not ok:
+                    err = (res.stderr or res.stdout).strip()
+            except Exception as exc:
+                err = str(exc)
+        if shutil.which("bluetoothctl"):
+            with self._lock:
+                self._pair_until = time.monotonic() + secs
+                old = self._pair_proc
+                if old is not None and old.poll() is None:
+                    try:
+                        old.terminate()
+                    except OSError:
+                        pass
+                try:
+                    # Keep a headless NoInputNoOutput agent alive during the pairing window
+                    self._pair_proc = subprocess.Popen(
+                        ["bluetoothctl"],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                    )
+                    assert self._pair_proc.stdin is not None
+                    self._pair_proc.stdin.write("agent NoInputNoOutput\ndefault-agent\n")
+                    self._pair_proc.stdin.flush()
+                except Exception:
+                    self._pair_proc = None
+        return {"ok": ok, "duration_s": secs, "error": err or None}
+
     def _ensure_thread(self) -> None:
         if dbus is None or self._running:
             return
@@ -124,16 +211,46 @@ class BleRssiTracker:
             return True
         return False
 
-    def ingest_sample(self, mac: str, name: str, rssi: int, now: Optional[float] = None) -> None:
-        """Record a BLE advertisement/RSSI reading (also callable directly in unit tests)."""
+    def ingest_sample(
+        self,
+        mac: str,
+        name: str,
+        rssi: Optional[int],
+        *,
+        now: Optional[float] = None,
+        paired: bool = False,
+        connected: bool = False,
+        mfr_ids: tuple[int, ...] = (),
+    ) -> None:
+        """Record a Bluetooth device reading (also callable directly in unit tests)."""
         ts = time.monotonic() if now is None else now
         m = mac.strip().upper()
-        n = name.strip()
+        if not m or m == "00:00:00:00:00:00":
+            return
+        display, vendor = _friendly_bt_name(m, name, mfr_ids)
+        raw_named = bool(name.strip()) and not _HEX_MAC_ALIAS_RE.match(name.strip())
         with self._lock:
             prev = self._devices.get(m)
-            best_name = n or (prev["name"] if prev else "")
-            self._devices[m] = {"mac": m, "name": best_name, "rssi": int(rssi), "last_seen": ts}
-            if self._matches_target(m, best_name):
+            if prev:
+                if not raw_named and prev.get("named"):
+                    display = prev["name"]
+                    raw_named = True
+                if not vendor and prev.get("vendor"):
+                    vendor = prev["vendor"]
+                eff_rssi = int(rssi) if rssi is not None else prev.get("rssi")
+            else:
+                eff_rssi = int(rssi) if rssi is not None else None
+            self._devices[m] = {
+                "mac": m,
+                "name": display,
+                "named": raw_named,
+                "vendor": vendor,
+                "rssi": eff_rssi,
+                "paired": bool(paired or (prev and prev.get("paired"))),
+                "connected": bool(connected),
+                "last_seen": ts,
+            }
+            if rssi is not None and self._matches_target(m, display):
                 val = float(rssi)
                 if self._rssi_ema is None or (ts - self._rssi_last_t) > 8.0:
                     self._rssi_ema = val
@@ -147,21 +264,41 @@ class BleRssiTracker:
                 return None
             return self._rssi_ema
 
-    def list_devices(self, max_age_s: float = 20.0) -> list[dict[str, Any]]:
+    def list_devices(self, max_age_s: float = 30.0) -> list[dict[str, Any]]:
         now = time.monotonic()
         with self._lock:
             items = [
                 {
                     "mac": d["mac"],
-                    "name": d["name"] or "(Unnamed device)",
+                    "name": d["name"],
+                    "vendor": d.get("vendor", ""),
                     "rssi": d["rssi"],
+                    "paired": bool(d.get("paired")),
+                    "connected": bool(d.get("connected")),
+                    "named": bool(d.get("named")),
                     "bound": self._matches_target(d["mac"], d["name"]),
                 }
                 for d in self._devices.values()
-                if (now - d["last_seen"]) <= max_age_s
+                if d.get("paired") or d.get("connected") or (now - d["last_seen"]) <= max_age_s
             ]
-        items.sort(key=lambda d: (not d["bound"], -d["rssi"]))
+        items.sort(
+            key=lambda d: (
+                not d["bound"],
+                not d["paired"],
+                not d["named"],
+                -(d["rssi"] if d["rssi"] is not None else -999),
+            )
+        )
         return items
+
+    def _poll_classic_rssi(self, mac: str) -> Optional[int]:
+        if not shutil.which("hcitool"):
+            return None
+        try:
+            res = subprocess.run(["hcitool", "rssi", mac], capture_output=True, text=True, timeout=1.5)
+            return _parse_hcitool_rssi(res.stdout) if res.returncode == 0 else None
+        except Exception:
+            return None
 
     def _loop(self) -> None:
         if dbus is None:
@@ -176,10 +313,19 @@ class BleRssiTracker:
             return
 
         while self._running:
+            with self._lock:
+                if self._pair_proc is not None and time.monotonic() > self._pair_until:
+                    try:
+                        self._pair_proc.terminate()
+                    except OSError:
+                        pass
+                    self._pair_proc = None
+
             want = self._want_scan()
             if want and not self._discovering:
                 try:
-                    adapter.SetDiscoveryFilter({"Transport": "le", "DuplicateData": True})
+                    # "auto" discovers Classic BT names (e.g. "Galaxy S23 Ultra") as well as LE beacons
+                    adapter.SetDiscoveryFilter({"Transport": "auto", "DuplicateData": True})
                     adapter.StartDiscovery()
                     self._discovering = True
                 except Exception as exc:
@@ -199,18 +345,36 @@ class BleRssiTracker:
                 try:
                     objs = om.GetManagedObjects()
                     now = time.monotonic()
-                    for _path, ifaces in objs.items():
+                    for path, ifaces in objs.items():
                         dev = ifaces.get("org.bluez.Device1")
-                        if not dev or "RSSI" not in dev:
+                        if not dev:
                             continue
                         mac = str(dev.get("Address") or "")
+                        if not mac or mac == "00:00:00:00:00:00":
+                            continue
                         name = str(dev.get("Name") or dev.get("Alias") or "")
-                        rssi = int(dev["RSSI"])
-                        if mac:
-                            self.ingest_sample(mac, name, rssi, now=now)
+                        paired = bool(dev.get("Paired", False))
+                        connected = bool(dev.get("Connected", False))
+                        has_rssi = "RSSI" in dev
+                        if paired and not bool(dev.get("Trusted", False)):
+                            try:
+                                dprops = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+                                dprops.Set("org.bluez.Device1", "Trusted", dbus.Boolean(True))
+                            except Exception:
+                                pass
+                        if not has_rssi and not paired and not connected:
+                            continue
+                        mfr_raw = dev.get("ManufacturerData") or {}
+                        mfr_ids = tuple(int(k) for k in mfr_raw.keys())
+                        rssi: Optional[int] = int(dev["RSSI"]) if has_rssi else None
+                        if rssi is None and connected:
+                            rssi = self._poll_classic_rssi(mac)
+                        self.ingest_sample(
+                            mac, name, rssi, now=now, paired=paired, connected=connected, mfr_ids=mfr_ids
+                        )
                 except Exception:
                     pass
-                time.sleep(0.4)
+                time.sleep(0.45)
             else:
                 time.sleep(0.5)
 
@@ -219,6 +383,12 @@ class BleRssiTracker:
         with self._lock:
             self._active = False
             self._scan_until = 0.0
+            if self._pair_proc is not None:
+                try:
+                    self._pair_proc.terminate()
+                except OSError:
+                    pass
+                self._pair_proc = None
         if self._thread is not None:
             self._thread.join(timeout=1.5)
             self._thread = None

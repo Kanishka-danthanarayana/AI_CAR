@@ -672,6 +672,17 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
+
+    def _autostart_car() -> None:
+        time.sleep(2.0)
+        try:
+            if not car.status()["running"]:
+                log("auto-starting car app (mode=idle) so Bee-Car Bluetooth & web app are ready on boot")
+                car.start("idle")
+        except Exception as exc:
+            log(f"auto-start failed: {exc}")
+
+    threading.Thread(target=_autostart_car, daemon=True).start()
     log(f"listening on :{HTTP_PORT} (discovery udp :{DISCOVERY_PORT})")
     server.serve_forever()
 

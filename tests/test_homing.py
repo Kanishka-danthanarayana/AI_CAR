@@ -36,6 +36,22 @@ def main() -> None:
         tr2 = BleRssiTracker(cfg)
         assert tr2.target_info()["name"] == "Galaxy S23 Ultra"
 
+        # 1b. Zero MAC ignored, vendor labeling for unnamed BLE, paired sorts first, hcitool parser
+        import time as _time
+        from car.nav.homing import _parse_hcitool_rssi
+        assert _parse_hcitool_rssi("RSSI return value: -58\n") == -58
+        assert _parse_hcitool_rssi("Not connected.") is None
+        t_now = _time.monotonic()
+        tr.ingest_sample("AA:BB:CC:DD:EE:FF", "Galaxy S23 Ultra", -60, now=t_now)
+        tr.ingest_sample("00:00:00:00:00:00", "", -90, now=t_now)
+        tr.ingest_sample("11:22:33:44:55:66", "11-22-33-44-55-66", -60, now=t_now, mfr_ids=(117,))
+        tr.ingest_sample("22:33:44:55:66:77", "Kanishka S23 Ultra", None, now=t_now, paired=True, connected=True)
+        devs = tr.list_devices()
+        assert not any(d["mac"] == "00:00:00:00:00:00" for d in devs)
+        assert devs[0]["mac"] == "AA:BB:CC:DD:EE:FF"  # bound first
+        assert devs[1]["name"] == "Kanishka S23 Ultra" and devs[1]["paired"]  # paired second
+        assert any(d["name"].startswith("Samsung BLE") for d in devs)
+
     # 2. Visual person lock -> APPROACH -> ARRIVED
     nav = ComeToMeNavigator()
     c1 = nav.step(now=10.0, dets=[_det("person", 0.72, 0.35, 0.12)], tof=tof_clear, rssi_dbm=-68.0)
@@ -74,6 +90,24 @@ def main() -> None:
     assert cg.stage == "GPS_GO" and cg.throttle > 0.0
     ce = nav.step(now=41.0, dets=[], tof=tof_clear, rssi_dbm=None)
     assert ce.stage == "EXPLORE" and ce.throttle > 0.0
+
+    # 5. BLE GATT command/status protocol serialization
+    from car.nav.ble_gatt import pack_ble_status, parse_ble_command
+    assert parse_ble_command(b'{"a":"come_to_me"}') == ("come_to_me", {})
+    assert parse_ble_command(b'{"a":"lights","headlights":"high"}') == ("lights", {"headlights": "high"})
+    assert parse_ble_command(b"not-json") is None
+    raw_st = pack_ble_status({
+        "mode": "come_to_me",
+        "reason": "HOMING:WARMER OK",
+        "battery": {"percent": 82},
+        "lights": {"headlights": "high", "hazard": True, "underglow": "on"},
+        "homing": {"stage": "WARMER", "rssi_dbm": -61.4},
+        "chat_log": [{"role": "assistant", "text": "On my way! " + "x" * 160}],
+    })
+    assert len(raw_st) <= 180
+    import json as _json
+    st_obj = _json.loads(raw_st.decode("utf-8"))
+    assert st_obj["m"] == "come_to_me" and st_obj["s"] == -61.4 and st_obj["hl"] == "high" and st_obj["hz"] == 1 and st_obj["b"] == 82
 
     print("All homing tests passed!")
 

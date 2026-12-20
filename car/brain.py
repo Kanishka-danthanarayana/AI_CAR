@@ -39,6 +39,7 @@ from car.hal.motor import DriveMotor
 from car.hal.esp32_bridge import Esp32Bridge
 from car.hal.servo import LinearServo
 from car.health import HealthMonitor
+from car.nav.ble_gatt import BeeBleGattServer
 from car.nav.gps_nav import GpsNavigator
 from car.nav.homing import BleRssiTracker, ComeToMeNavigator
 from car.safety import SafetyDecision, SafetySupervisor
@@ -90,6 +91,7 @@ class AutonomousCar:
         self.ble_tracker = BleRssiTracker(
             config_path=self.settings.models_dir.parent / "config" / "phone_beacon.json"
         )
+        self.ble_gatt: Optional[BeeBleGattServer] = None
         self.homing_nav = ComeToMeNavigator(target_label=self.settings.follow_target_class)
         self.stt: Optional[VoskListener] = None
         self.llm: Optional[LocalLLMBrain] = None
@@ -401,6 +403,20 @@ class AutonomousCar:
         self._ai_thread = threading.Thread(target=self._ai_worker, name="ai-worker", daemon=True)
         self._ai_thread.start()
 
+        # Start BLE GATT server ('Bee-Car') so any phone connects directly with zero Wi-Fi setup
+        try:
+            gatt = BeeBleGattServer(
+                command_handler=self._handle_api_command,
+                status_provider=self._get_status,
+                on_phone_connected=lambda mac, name: self.ble_tracker.bind_target(mac=mac, name=name),
+                on_rssi=lambda mac, name, rssi: self.ble_tracker.ingest_sample(mac, name, rssi, connected=True),
+                local_name="Bee-Car",
+            )
+            if gatt.start():
+                self.ble_gatt = gatt
+        except Exception as exc:
+            print(f"[WARN] BLE GATT server unavailable: {exc}")
+
         self.health.start()
 
         if self._enable_stream:
@@ -503,6 +519,7 @@ class AutonomousCar:
             "Piper TTS": self.voice.piper_available,
             "GPS": self.gps is not None,
             "Compass": self.compass is not None,
+            "BLE Beacon": bool(self.ble_gatt and self.ble_gatt.active),
         }
         return self._hw_flags_cache
 
@@ -1046,6 +1063,10 @@ class AutonomousCar:
             if data.get("scan", True):
                 self.ble_tracker.trigger_scan(duration_s=float(data.get("duration_s", 10.0)))
             return {"ok": True, "devices": self.ble_tracker.list_devices(), "target": self.ble_tracker.target_info()}
+
+        if action == "ble_pair":
+            res = self.ble_tracker.enable_pairing(duration_s=float(data.get("duration_s", 180.0)))
+            return res
 
         if action == "ble_bind":
             info = self.ble_tracker.bind_target(mac=data.get("mac"), name=data.get("name"))
@@ -1851,6 +1872,8 @@ class AutonomousCar:
             self.gps.close()
         if self.compass is not None:
             self.compass.close()
+        if self.ble_gatt is not None:
+            self.ble_gatt.stop()
         self.ble_tracker.stop()
         if self.vision_worker is not None:
             self.vision_worker.stop()
