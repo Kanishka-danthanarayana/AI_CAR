@@ -173,7 +173,8 @@ class _RfcommMuxSession:
                 if payload is None:
                     break
                 if ftype == FRAME_OPEN:
-                    threading.Thread(target=self._open_stream, args=(sid,), daemon=True).start()
+                    # Open synchronously to 127.0.0.1 (<0.5 ms) so immediately following FRAME_DATA is never dropped
+                    self._open_stream(sid)
                 elif ftype == FRAME_DATA:
                     with self._streams_lock:
                         tcp = self._streams.get(sid)

@@ -131,6 +131,7 @@ def main() -> None:
     srv_port = srv.server_address[1]
     _thr.Thread(target=srv.serve_forever, daemon=True).start()
     bt_server, bt_client = _sock.socketpair()
+    bt_client.settimeout(5.0)
     mux = _RfcommMuxSession(bt_server, target_port=srv_port)
     mux.start()
     try:
