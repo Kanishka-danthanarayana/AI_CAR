@@ -48,6 +48,10 @@ def main() -> None:
     assert len({p1[1], p2[1], p3[1], p4[1]}) == 4, f"Expected 4 distinct songs, got {[p1[1], p2[1], p3[1], p4[1]]}"
     deck_picks = [router.pick_random_song() for _ in range(10)]
     assert len(set(deck_picks)) == 10, f"Expected 10 unique songs from shuffled deck, got {deck_picks}"
+    p_try = router._parse_music_command("Try Bee play another song")
+    assert p_try is not None and p_try[0] == "play" and p_try[1] in _DEFAULT_SONGS
+    p_that = router._parse_music_command("Play that song")
+    assert p_that is not None and p_that[0] == "play" and p_that[1] in _DEFAULT_SONGS
     assert router._parse_music_command("stop the music.") == ("stop", "")
     assert router._parse_music_command("Stop this song, Bill") == ("stop", "")
     assert router._parse_music_command("Close the song") == ("stop", "")
@@ -89,6 +93,9 @@ def main() -> None:
     assert extract_wake_command("Pause the song, Bee.") == "Pause the song"
     assert extract_wake_command("Bee") == ""
     assert extract_wake_command("Hey Bee!") == ""
+    assert extract_wake_command("Try Bee play another song") == "play another song"
+    assert extract_wake_command("High beam") is None
+    assert extract_wake_command("Try to be nice") is None
     assert extract_wake_command("Play a song") is None
     assert extract_wake_command("I will go get my shoes") is None
     assert extract_wake_command("Be careful around the table") is None

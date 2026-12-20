@@ -3860,12 +3860,19 @@ class CameraStreamServer:
                     req_hdrs["Range"] = range_hdr
                 req = urllib.request.Request(url, headers=req_hdrs)
                 try:
-                    resp = urllib.request.urlopen(req, timeout=15)
+                    from car.audio.music import urlopen_ipv4
+                    resp = urlopen_ipv4(req, timeout=15)
                 except urllib.error.HTTPError as err:
-                    self.send_error(err.code)
+                    try:
+                        self.send_error(err.code)
+                    except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                        pass
                     return
                 except Exception:
-                    self.send_error(HTTPStatus.BAD_GATEWAY)
+                    try:
+                        self.send_error(HTTPStatus.BAD_GATEWAY)
+                    except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+                        pass
                     return
                 try:
                     self.send_response(resp.status)

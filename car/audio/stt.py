@@ -54,9 +54,11 @@ _WHISPER_PROMPT = (
 )
 
 _WAKE_GREETING = r"(?:hey|hi|hello|ok|okay|yo|dear)"
+_WAKE_MISHEAR_GREETING = r"(?:try|high|my|by|aye)"
 _WAKE_PREFIX_RE = re.compile(
     rf"^(?:"
     rf"(?:{_WAKE_GREETING}\s*,?\s+)+(?:bee|bea|be|b)(?:\s*[,:;!?.]+\s*|\s+|$)"
+    rf"|(?:{_WAKE_MISHEAR_GREETING}\s*,?\s+)(?:bee|bea)(?:\s*[,:;!?.]+\s*|\s+|$)"
     rf"|(?:bee|bea)(?:['’]s)?(?:\s*[,:;!?.]+\s*|\s+|$)"
     rf"|(?:be|b)\s*[,:;!?]+\s*"
     rf")",

@@ -38,7 +38,7 @@ _DEFAULT_SONGS = (
     "Rookantha Gunathilake Dawasak Da",
     "Daddy Ai Kale",
     "Sanuka Wickramasinghe Saragaye",
-    "Lofi Girl Chill Beats",
+    "Coldplay Yellow",
     "Acoustic Guitar Relaxing Instrumental",
 )
 
@@ -59,8 +59,8 @@ _MUSIC_RESUME_RE = re.compile(
     r"(?:\s*,?\s+(?:please|bumble|bee|bea|car))?$"
 )
 _MUSIC_NEXT_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?$"
-    r"|^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different|different|new)\s+(?:song|music|track)$"
+    r"^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
+    r"|^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different|different|new)\s+(?:song|music|track)(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
 )
 _MUSIC_VOL_SET_RE = re.compile(
     r"(?:set\s+)?(?:the\s+)?(?:music\s+|song\s+)?volume(?:\s+(?:to|at))?\s+(\d{1,3})\s*%?"
@@ -74,7 +74,7 @@ _MUSIC_VOL_DOWN_RE = re.compile(
 _MUSIC_MUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:mute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_UNMUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:unmute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_PLAY_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
     r"(?:play(?:\s+me)?|switch\s+(?:to|song\s+to)|change\s+(?:song|music)?\s*to|put\s+on)"
     r"(?:\s+(?:another|different|some|good|next|new|the|any|a)\b)*\s*(.*)$"
 )
@@ -195,7 +195,11 @@ class AssistantRouter:
         rest = _WEB_FILLER_RE.sub("", rest).strip()
         rest = re.sub(r"^(?:song|music|track|tune)(?:\s+(?:called|named|titled|by))?\s*", "", rest).strip()
         rest = _WEB_FILLER_RE.sub("", rest).strip()
-        if rest in ("", "something", "anything", "random", "random song", "good song", "a song", "song", "music", "nice song", "any song"):
+        if rest in (
+            "", "something", "anything", "random", "random song", "good song",
+            "a song", "song", "music", "nice song", "any song",
+            "that", "this", "one", "that song", "this song", "it",
+        ):
             return "play", self.pick_random_song(advance=advance)
         return "play", self._clean_song_query(rest)
 

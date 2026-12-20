@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import random
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -22,6 +24,76 @@ from car.config import detect_alsa_card
 
 
 _IPC_SOCK = os.path.join(tempfile.gettempdir(), "bumble_mpv.sock")
+
+
+def _create_ipv4_connection(
+    address: tuple[str, int],
+    timeout: Optional[float] = None,
+    source_address: Optional[tuple[str, int]] = None,
+) -> socket.socket:
+    """Open a TCP socket preferring IPv4 so requests match `yt-dlp --force-ipv4` signatures."""
+    host, port = address
+    last_err: Optional[OSError] = None
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except socket.gaierror:
+        infos = []
+    for af, socktype, proto, _canon, sa in infos:
+        sock: Optional[socket.socket] = None
+        try:
+            sock = socket.socket(af, socktype, proto)
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if source_address is not None:
+                sock.bind(source_address)
+            sock.connect(sa)
+            return sock
+        except OSError as exc:
+            last_err = exc
+            if sock is not None:
+                sock.close()
+    if last_err is not None and infos:
+        raise last_err
+    return socket.create_connection(address, timeout=timeout, source_address=source_address)
+
+
+class _IPv4HTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        self.sock = _create_ipv4_connection((self.host, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        self.sock = _create_ipv4_connection((self.host, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=server_hostname)
+
+
+class _IPv4HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_IPv4HTTPConnection, req)
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_IPv4HTTPSConnection, req, context=self._context)
+
+
+_IPV4_OPENER = urllib.request.build_opener(
+    _IPv4HTTPHandler(),
+    _IPv4HTTPSHandler(context=ssl.create_default_context()),
+)
+
+
+def urlopen_ipv4(req: urllib.request.Request, timeout: float = 15.0) -> http.client.HTTPResponse:
+    """Fetch `req` over IPv4 (including redirects) to avoid YouTube 403 IPv4/IPv6 mismatches."""
+    return _IPV4_OPENER.open(req, timeout=timeout)
 
 
 _CONTENT_TYPES = {
@@ -188,12 +260,18 @@ class MusicPlayer:
                         req_hdrs["Range"] = range_hdr
                     req = urllib.request.Request(url, headers=req_hdrs)
                     try:
-                        resp = urllib.request.urlopen(req, timeout=15)
+                        resp = urlopen_ipv4(req, timeout=15)
                     except urllib.error.HTTPError as err:
-                        self.send_error(err.code)
+                        try:
+                            self.send_error(err.code)
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            pass
                         return
                     except Exception:
-                        self.send_error(HTTPStatus.BAD_GATEWAY)
+                        try:
+                            self.send_error(HTTPStatus.BAD_GATEWAY)
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            pass
                         return
                     try:
                         self.send_response(resp.status)
@@ -349,7 +427,7 @@ class MusicPlayer:
         re.I,
     )
 
-    def _pick_varied_video_url(self, yt_bin: str, clean: str) -> Optional[str]:
+    def _pick_varied_video_url(self, yt_bin: str, clean: str, exclude_ids: set[str] | None = None) -> Optional[str]:
         """Pick a fresh non-repeating video from top 6 YouTube search results."""
         try:
             proc = subprocess.run(
@@ -372,19 +450,85 @@ class MusicPlayer:
             ids = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
             if not ids:
                 return None
+            blocked = set(exclude_ids or ())
             with self._lock:
-                recent = set(self._recent_ids)
+                recent = set(self._recent_ids) | blocked
                 last_id = self._recent_ids[-1] if self._recent_ids else None
             fresh = [vid for vid in ids if vid not in recent]
             if not fresh:
-                fresh = [vid for vid in ids if vid != last_id] or ids
+                fresh = [vid for vid in ids if vid not in blocked and vid != last_id]
+            if not fresh:
+                fresh = [vid for vid in ids if vid not in blocked] or ids
             return f"https://www.youtube.com/watch?v={random.choice(fresh)}"
         except Exception as exc:
             print(f"[WARN] Varied music search failed for {clean!r}, falling back to ytsearch1: {exc}")
             return None
 
+    @staticmethod
+    def _probe_stream(url: str, headers: dict[str, str]) -> tuple[bool, Optional[str]]:
+        """Verify stream URL serves audio bytes over IPv4 (catches 403s before telling the user)."""
+        req = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-63"})
+        try:
+            with urlopen_ipv4(req, timeout=8) as r:
+                if r.status in (200, 206):
+                    return True, None
+                return False, f"HTTP {r.status}"
+        except urllib.error.HTTPError as err:
+            return False, f"HTTP {err.code}"
+        except Exception as exc:
+            return False, str(exc)
+
+    def _resolve_target(
+        self,
+        yt_bin: str,
+        target: str,
+    ) -> tuple[Optional[tuple[str, str, str, dict[str, str], str]], Optional[str], Optional[str]]:
+        """Run yt-dlp on `target`, reject live/HLS manifests, and probe IPv4 playback."""
+        proc_out = subprocess.run(
+            [
+                yt_bin,
+                "--force-ipv4",
+                "--extractor-retries",
+                "2",
+                "--socket-timeout",
+                "10",
+                "--no-playlist",
+                "--no-warnings",
+                "--match-filter",
+                "!is_live",
+                "-f",
+                "bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https][ext=webm]/bestaudio[protocol=https]/bestaudio",
+                "-j",
+                target,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        lines = [ln for ln in proc_out.stdout.splitlines() if ln.strip()]
+        if not lines:
+            return None, None, "no matching non-live track"
+        info = json.loads(lines[0])
+        vid = str(info.get("id") or "").strip() or None
+        title = str(info.get("title") or target)
+        stream_url = str(info.get("url") or "")
+        ext = str(info.get("ext") or "m4a").lower()
+        proto = str(info.get("protocol") or "").lower()
+        raw_hdrs = info.get("http_headers") or {}
+        stream_headers = {str(k): str(v) for k, v in raw_hdrs.items()} if isinstance(raw_hdrs, dict) else {}
+        content_type = _CONTENT_TYPES.get(ext, "audio/mp4")
+        if info.get("is_live") or proto.startswith("m3u8"):
+            return None, vid, "live/HLS stream skipped"
+        if not stream_url:
+            return None, vid, "missing audio stream URL"
+        ok, err = self._probe_stream(stream_url, stream_headers)
+        if not ok:
+            return None, vid, f"stream probe failed ({err})"
+        return (title, vid or "", stream_url, stream_headers, content_type), vid, None
+
     def play(self, query: str) -> tuple[bool, str]:
-        """Resolve audio match via yt-dlp (varied for broad/repeated queries) and stream via mpv + web proxy."""
+        """Resolve audio match via yt-dlp (IPv4-probed, varied for broad/repeated queries) and stream via mpv + web proxy."""
         clean = query.strip()
         if not clean:
             return False, "Please tell me which song to play."
@@ -411,39 +555,16 @@ class MusicPlayer:
             else:
                 target = f"ytsearch1:{clean}"
             try:
-                proc_out = subprocess.run(
-                    [
-                        yt_bin,
-                        "--force-ipv4",
-                        "--extractor-retries",
-                        "2",
-                        "--socket-timeout",
-                        "10",
-                        "--no-playlist",
-                        "--no-warnings",
-                        "-f",
-                        "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-                        "-j",
-                        target,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    check=True,
-                )
-                lines = proc_out.stdout.splitlines()
-                if not lines:
-                    return False, f"Could not find {clean} right now."
-                info = json.loads(lines[0])
-                title = str(info.get("title") or clean)
-                vid = str(info.get("id") or "").strip()
-                stream_url = str(info.get("url") or "")
-                ext = str(info.get("ext") or "m4a").lower()
-                raw_hdrs = info.get("http_headers") or {}
-                stream_headers = {str(k): str(v) for k, v in raw_hdrs.items()} if isinstance(raw_hdrs, dict) else {}
-                content_type = _CONTENT_TYPES.get(ext, "audio/mp4")
-                if not stream_url:
-                    return False, f"Could not find audio stream for {clean}."
+                resolved, first_vid, err_reason = self._resolve_target(yt_bin, target)
+                if resolved is None and not is_url:
+                    print(f"[WARN] Retrying {clean!r} after: {err_reason}")
+                    exclude = {first_vid} if first_vid else set()
+                    alt = self._pick_varied_video_url(yt_bin, clean, exclude_ids=exclude)
+                    if alt and alt != target:
+                        resolved, _, err_reason = self._resolve_target(yt_bin, alt)
+                if resolved is None:
+                    return False, f"Sorry, I could not play {clean} right now ({err_reason})."
+                title, vid, stream_url, stream_headers, content_type = resolved
             except subprocess.TimeoutExpired:
                 print(f"[WARN] yt-dlp timed out for {clean!r}")
                 return False, f"Sorry, {clean} took too long to look up. Please try again."
