@@ -1,8 +1,11 @@
 package com.bee.car;
 
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+
+import java.lang.reflect.Method;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -27,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class BtTunnel {
     public static final UUID BEE_SPP_UUID = UUID.fromString("7b3e0001-b3e0-4c6a-9a11-7b3e00010099");
+    public static final int DIRECT_CHANNEL = 23;
     public static final int LOCAL_PORT = 18080;
 
     private static final int FRAME_OPEN = 1;
@@ -61,7 +65,7 @@ public class BtTunnel {
     }
 
     @SuppressLint("MissingPermission")
-    public void connect(final BluetoothDevice device) {
+    public void connect(final BluetoothDevice device, final BluetoothAdapter adapter) {
         new Thread(() -> {
             String name = "Bee-Car";
             String mac = device.getAddress();
@@ -71,20 +75,36 @@ public class BtTunnel {
                 }
             } catch (Exception ignored) {}
 
+            try { if (adapter != null) adapter.cancelDiscovery(); } catch (Exception ignored) {}
+
             listener.onState("connecting", "Opening Bluetooth tunnel to " + name + "...");
             BluetoothSocket sock = null;
-            IOException lastErr = null;
+            Exception lastErr = null;
+            String[] labels = new String[] {
+                "direct-insecure-ch23",
+                "sdp-insecure-uuid",
+                "direct-secure-ch23",
+                "sdp-secure-uuid"
+            };
 
-            // Try insecure RFCOMM first (zero pairing prompt), fall back to standard RFCOMM
-            for (int attempt = 0; attempt < 2; attempt++) {
+            for (int attempt = 0; attempt < 4; attempt++) {
                 try {
-                    sock = (attempt == 0)
-                            ? device.createInsecureRfcommSocketToServiceRecord(BEE_SPP_UUID)
-                            : device.createRfcommSocketToServiceRecord(BEE_SPP_UUID);
+                    if (attempt == 0) {
+                        Method m = device.getClass().getMethod("createInsecureRfcommSocket", int.class);
+                        sock = (BluetoothSocket) m.invoke(device, DIRECT_CHANNEL);
+                    } else if (attempt == 1) {
+                        sock = device.createInsecureRfcommSocketToServiceRecord(BEE_SPP_UUID);
+                    } else if (attempt == 2) {
+                        Method m = device.getClass().getMethod("createRfcommSocket", int.class);
+                        sock = (BluetoothSocket) m.invoke(device, DIRECT_CHANNEL);
+                    } else {
+                        sock = device.createRfcommSocketToServiceRecord(BEE_SPP_UUID);
+                    }
+                    if (sock == null) continue;
                     sock.connect();
                     lastErr = null;
                     break;
-                } catch (IOException e) {
+                } catch (Exception e) {
                     lastErr = e;
                     if (sock != null) {
                         try { sock.close(); } catch (Exception ignored) {}
@@ -95,8 +115,10 @@ public class BtTunnel {
             }
 
             if (sock == null) {
-                String msg = lastErr != null ? lastErr.getMessage() : "connection failed";
-                closeInternal("Bluetooth connect failed: " + msg);
+                String msg = (lastErr != null && lastErr.getMessage() != null)
+                        ? lastErr.getMessage()
+                        : ("failed (" + labels[labels.length - 1] + ")");
+                closeInternal("BT tunnel failed: " + msg);
                 return;
             }
 

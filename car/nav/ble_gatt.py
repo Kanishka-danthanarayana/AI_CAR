@@ -22,6 +22,7 @@ BEE_STATUS_CHAR_UUID = "7b3e0003-b3e0-4c6a-9a11-7b3e00010000"
 # Unified full-speed HTTP-over-Bluetooth RFCOMM tunnel profile (SPP)
 BEE_SPP_UUID = "7b3e0001-b3e0-4c6a-9a11-7b3e00010099"
 BEE_SPP_CHANNEL = 22
+BEE_DIRECT_RFCOMM_CHANNEL = 23
 
 FRAME_HEADER = struct.Struct(">BII")  # (type: uint8, stream_id: uint32, length: uint32)
 FRAME_OPEN = 1
@@ -302,6 +303,8 @@ class BeeBleGattServer:
         self._loop: Optional[object] = None
         self._bound_connected: set[str] = set()
         self._spp_session: Optional[_RfcommMuxSession] = None
+        self._direct_srv: Optional[socket.socket] = None
+        self._direct_thread: Optional[threading.Thread] = None
 
     @property
     def available(self) -> bool:
@@ -313,10 +316,21 @@ class BeeBleGattServer:
         self._running = True
         self._thread = threading.Thread(target=self._run, name="ble-gatt", daemon=True)
         self._thread.start()
+        if hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_RFCOMM"):
+            self._direct_thread = threading.Thread(
+                target=self._direct_rfcomm_accept_loop, name="bt-direct-rfcomm", daemon=True
+            )
+            self._direct_thread.start()
         return True
 
     def stop(self) -> None:
         self._running = False
+        srv, self._direct_srv = self._direct_srv, None
+        if srv is not None:
+            try:
+                srv.close()
+            except OSError:
+                pass
         sess, self._spp_session = self._spp_session, None
         if sess is not None:
             sess.close()
@@ -329,8 +343,62 @@ class BeeBleGattServer:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        if self._direct_thread is not None:
+            self._direct_thread.join(timeout=2.0)
+            self._direct_thread = None
         self.active = False
         self.spp_active = False
+
+    def _start_mux_session(self, bt_sock: socket.socket, mac: str, label: str) -> None:
+        try:
+            bt_sock.setblocking(True)
+            bt_sock.settimeout(None)
+        except OSError:
+            pass
+        old = self._spp_session
+        if old is not None:
+            old.close()
+        if mac and self._on_phone_connected is not None:
+            try:
+                self._on_phone_connected(mac, "Phone")
+            except Exception:
+                pass
+        print(f"[BT] {label} tunnel connected: {mac}", flush=True)
+
+        def _on_done() -> None:
+            print(f"[BT] {label} tunnel closed: {mac}", flush=True)
+
+        sess = _RfcommMuxSession(bt_sock, target_port=self.http_port, on_close=_on_done)
+        self._spp_session = sess
+        sess.start()
+
+    def _direct_rfcomm_accept_loop(self) -> None:
+        try:
+            srv = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+            srv.bind((socket.BDADDR_ANY, BEE_DIRECT_RFCOMM_CHANNEL))
+            srv.listen(2)
+            srv.settimeout(1.0)
+            self._direct_srv = srv
+            print(f"[BT] Direct RFCOMM (ch {BEE_DIRECT_RFCOMM_CHANNEL}) listening.", flush=True)
+        except OSError as exc:
+            print(f"[WARN] Direct RFCOMM (ch {BEE_DIRECT_RFCOMM_CHANNEL}) bind failed: {exc}", flush=True)
+            return
+        try:
+            while self._running:
+                try:
+                    bt_sock, peer = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                mac = str(peer[0]).strip().upper() if peer else ""
+                self._start_mux_session(bt_sock, mac, f"Direct RFCOMM ch{BEE_DIRECT_RFCOMM_CHANNEL}")
+        finally:
+            self._direct_srv = None
+            try:
+                srv.close()
+            except OSError:
+                pass
 
     def _poll_connected_phones(self, bus: Any, om: Any) -> None:
         try:
@@ -568,30 +636,13 @@ class BeeBleGattServer:
                 raw_fd = fd.take()
                 try:
                     bt_sock = socket.fromfd(raw_fd, socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-                    bt_sock.setblocking(True)
-                    bt_sock.settimeout(None)
                 finally:
                     try:
                         os.close(raw_fd)
                     except OSError:
                         pass
-                old = server._spp_session
-                if old is not None:
-                    old.close()
-                mac = _mac_from_bluez_path(str(device_path))
-                if mac and server._on_phone_connected is not None:
-                    try:
-                        server._on_phone_connected(mac, "Phone")
-                    except Exception:
-                        pass
-                print(f"[BT] RFCOMM tunnel connected: {mac or device_path}", flush=True)
-
-                def _on_done() -> None:
-                    print(f"[BT] RFCOMM tunnel closed: {mac or device_path}", flush=True)
-
-                sess = _RfcommMuxSession(bt_sock, target_port=server.http_port, on_close=_on_done)
-                server._spp_session = sess
-                sess.start()
+                mac = _mac_from_bluez_path(str(device_path)) or str(device_path)
+                server._start_mux_session(bt_sock, mac, "SPP RFCOMM")
 
             @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
             def RequestDisconnection(self, _device_path: str) -> None:
@@ -624,26 +675,29 @@ class BeeBleGattServer:
         def _on_adv_err(exc: Any) -> None:
             print(f"[WARN] BLE LEAdvertising failed: {exc}", flush=True)
 
-        gatt_mgr.RegisterApplication(app.PATH, {}, reply_handler=_on_app_ok, error_handler=_on_app_err)
-        ad_mgr.RegisterAdvertisement(adv.PATH, {}, reply_handler=_on_adv_ok, error_handler=_on_adv_err)
-
-        try:
-            prof_mgr.RegisterProfile(
-                spp.PATH,
-                BEE_SPP_UUID,
-                {
-                    "Name": "Bee-Car Tunnel",
-                    "Role": "server",
-                    "RequireAuthentication": dbus.Boolean(False),
-                    "RequireAuthorization": dbus.Boolean(False),
-                    "AutoConnect": dbus.Boolean(True),
-                    "Channel": dbus.UInt16(BEE_SPP_CHANNEL),
-                },
-            )
+        def _on_spp_ok() -> None:
             server.spp_active = True
             print(f"Bluetooth RFCOMM tunnel ready (ch {BEE_SPP_CHANNEL}, mac={server.adapter_mac}).", flush=True)
-        except Exception as exc:
+
+        def _on_spp_err(exc: Any) -> None:
             print(f"[WARN] Bluetooth RFCOMM RegisterProfile failed: {exc}", flush=True)
+
+        gatt_mgr.RegisterApplication(app.PATH, {}, reply_handler=_on_app_ok, error_handler=_on_app_err)
+        ad_mgr.RegisterAdvertisement(adv.PATH, {}, reply_handler=_on_adv_ok, error_handler=_on_adv_err)
+        prof_mgr.RegisterProfile(
+            spp.PATH,
+            BEE_SPP_UUID,
+            {
+                "Name": "Bee-Car Tunnel",
+                "Role": "server",
+                "RequireAuthentication": dbus.Boolean(False),
+                "RequireAuthorization": dbus.Boolean(False),
+                "AutoConnect": dbus.Boolean(True),
+                "Channel": dbus.UInt16(BEE_SPP_CHANNEL),
+            },
+            reply_handler=_on_spp_ok,
+            error_handler=_on_spp_err,
+        )
 
         tick_count = 0
 

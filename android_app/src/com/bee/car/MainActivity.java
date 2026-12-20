@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
     private ScanCallback activeScanCb;
     private boolean scanning = false;
     private Runnable scanTimeoutTask;
+    private Runnable fallbackScanTask;
     private int btRetries = 0;
 
     // Native 16 kHz hardware-AEC mic streamer (streams over active Wi-Fi OR BT tunnel origin)
@@ -342,6 +343,10 @@ public class MainActivity extends Activity {
             mainHandler.removeCallbacks(scanTimeoutTask);
             scanTimeoutTask = null;
         }
+        if (fallbackScanTask != null) {
+            mainHandler.removeCallbacks(fallbackScanTask);
+            fallbackScanTask = null;
+        }
         if (scanning && activeScanner != null && activeScanCb != null) {
             try { activeScanner.stopScan(activeScanCb); } catch (Exception ignored) {}
         }
@@ -430,6 +435,14 @@ public class MainActivity extends Activity {
             ScanFilter filter = new ScanFilter.Builder().setServiceUuid(new ParcelUuid(BEE_SVC_UUID)).build();
             ScanSettings settings = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
             scanner.startScan(Collections.singletonList(filter), settings, activeScanCb);
+            fallbackScanTask = () -> {
+                if (!scanning || activeScanner == null || activeScanCb == null) return;
+                try {
+                    activeScanner.stopScan(activeScanCb);
+                    activeScanner.startScan(null, settings, activeScanCb);
+                } catch (Exception ignored) {}
+            };
+            mainHandler.postDelayed(fallbackScanTask, 2500);
         } catch (Exception e) {
             stopBtScan();
             emitBleState("error", "Scan error: " + e.getMessage());
@@ -465,7 +478,7 @@ public class MainActivity extends Activity {
                     emitBleState("connected", "Bluetooth tunnel connected to " + deviceName + "!");
                     String cur = webView != null ? webView.getUrl() : null;
                     if (cur == null || !cur.startsWith(BT_TUNNEL_URL)) {
-                        webView.loadUrl(BT_TUNNEL_URL);
+                        webView.loadUrl(BT_TUNNEL_URL + "?t=" + System.currentTimeMillis());
                     }
                 });
             }
@@ -490,7 +503,9 @@ public class MainActivity extends Activity {
             }
         });
         btTunnel = tunnel;
-        tunnel.connect(dev);
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+        tunnel.connect(dev, adapter);
     }
 
     // ------------------------------------------------------------------ //
