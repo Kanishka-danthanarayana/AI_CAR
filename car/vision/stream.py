@@ -1454,6 +1454,11 @@ _PHONE_HTML = """<!doctype html>
     .chip[data-tone="warn"] { border-color:rgba(245,165,36,.45); background:var(--warn-soft); color:#fcd34d; }
     .chip[data-tone="danger"] { border-color:rgba(239,68,68,.45); background:var(--danger-soft); color:#fca5a5; }
     .chip.bt-on { background:#103222; border-color:#1f7a4c; color:#86efac; }
+    .conn-seg { flex:none; display:inline-flex; background:var(--field); border:1px solid var(--border2); border-radius:9px; padding:2px; gap:2px; }
+    .conn-seg button { border:none; background:transparent; color:var(--faint); font-size:10px; font-weight:800; padding:4px 7px; border-radius:6px; letter-spacing:.02em; }
+    .conn-seg button.wifi-on { background:var(--accent); color:#fff; }
+    .conn-seg button.bt-on { background:#1f7a4c; color:#dcfce7; }
+    .conn-seg button.bt-wait { background:#925711; color:#fef3c7; }
 
     /* Zero-Scroll Single-Screen Tab Panes */
     .panes { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; padding:6px 7px; }
@@ -1637,7 +1642,10 @@ _PHONE_HTML = """<!doctype html>
         <b>Bee AI Car</b>
         <small><span class="dot" id="connDot"></span><span id="connText">Connecting...</span> · <span id="modePill">--</span> · <span id="safetyPill">--</span></small>
       </div>
-      <button class="chip" id="btQuickBtn" onclick="connectBle()">BT</button>
+      <div class="conn-seg" aria-label="Connection mode">
+        <button id="modeWifiBtn" onclick="selectConnMode('wifi')">Wi-Fi</button>
+        <button id="modeBtBtn" onclick="selectConnMode('bt')">BT</button>
+      </div>
       <button class="estop" onclick="sendEstop()">E-STOP</button>
     </div>
     <div class="tb-chips">
@@ -1656,7 +1664,7 @@ _PHONE_HTML = """<!doctype html>
       <div class="card">
         <div class="row">
           <button class="hero grow" onclick="callBeeToMe()">CALL BEE TO ME</button>
-          <button class="sm bt" id="btBtnTop" onclick="connectBle()">Connect BT</button>
+          <button class="sm bt" id="btBtnTop" onclick="quickConnAction()">Connect BT</button>
         </div>
         <div class="bar rssi" style="margin-top:5px;"><i id="rssiBar"></i></div>
         <div class="row" style="margin-top:3px;justify-content:space-between;">
@@ -2017,7 +2025,8 @@ _PHONE_HTML = """<!doctype html>
   const modeNames = {idle:'Idle', manual:'Manual', autonomous:'Auto AI', follow:'Follow', come_to_me:'Come', gps_follow:'GPS', sentry:'Sentry'};
 
   let activeTab = 'tab-drive';
-  let bleDevice = null, bleCmd = null, bleConnected = false, wifiOk = false;
+  let bleDevice = null, bleCmd = null, bleConnected = false, bleConnecting = false, wifiOk = false;
+  let wifiFailStreak = 0, connMode = (hasNativeBle() && window.BeeNativeBle.getConnMode) ? window.BeeNativeBle.getConnMode() : (localStorage.getItem('connMode') || 'wifi');
   let lastLat = null, lastLon = null, gpsWatch = null, lastBleReply = '';
   let lastLights = {headlights:'auto', hazard:false, underglow:'off'};
   let curPowerProfile = 'auto', curBrain = 'smart', curUiVer = null, wasDisconnected = false;
@@ -2070,34 +2079,90 @@ _PHONE_HTML = """<!doctype html>
     else if (activeTab === 'tab-drive' && wifiOk) reconnectCam(80);
   });
 
-  // Hybrid Connection Badge & BLE Transport (Native Android APK + Chrome Web Bluetooth)
+  // Explicit Wi-Fi / Bluetooth Connection Mode Switcher
   function updateConnBadge() {
     const dot = $('connDot'), txt = $('connText');
-    const q = $('btQuickBtn'), b1 = $('btBtnTop'), b2 = $('btBtn');
-    if (bleConnected) {
-      dot.className = 'dot ble';
-      txt.textContent = wifiOk ? 'BLE + Wi-Fi' : 'Bluetooth';
-      q.textContent = 'BT On'; q.className = 'chip bt-on';
-      b1.textContent = 'BT On'; b1.classList.add('connected');
-      b2.textContent = 'Connected to Bee-Car'; b2.classList.add('connected');
-    } else if (wifiOk) {
-      dot.className = 'dot wifi';
-      txt.textContent = 'Wi-Fi';
-      q.textContent = 'BT'; q.className = 'chip';
-      b1.textContent = 'Connect BT'; b1.classList.remove('connected');
-      b2.textContent = 'Connect to Bee (Bluetooth)'; b2.classList.remove('connected');
+    const mw = $('modeWifiBtn'), mb = $('modeBtBtn'), b1 = $('btBtnTop'), b2 = $('btBtn');
+    mw.className = connMode === 'wifi' ? 'wifi-on' : '';
+    mb.className = connMode === 'bt' ? (bleConnected ? 'bt-on' : (bleConnecting ? 'bt-wait' : 'wifi-on')) : '';
+    if (connMode === 'bt') {
+      if (bleConnected) {
+        dot.className = 'dot ble'; txt.textContent = 'Bluetooth';
+        b1.textContent = 'BT On'; b1.classList.add('connected');
+        b2.textContent = 'Connected to Bee-Car'; b2.classList.add('connected');
+      } else if (bleConnecting) {
+        dot.className = 'dot'; txt.textContent = 'BT connecting...';
+        b1.textContent = 'BT...'; b1.classList.remove('connected');
+        b2.textContent = 'Connecting Bee-Car...'; b2.classList.remove('connected');
+      } else {
+        dot.className = 'dot off'; txt.textContent = 'BT offline';
+        b1.textContent = 'Connect BT'; b1.classList.remove('connected');
+        b2.textContent = 'Connect to Bee (Bluetooth)'; b2.classList.remove('connected');
+      }
     } else {
-      dot.className = 'dot off';
-      txt.textContent = 'Offline';
-      q.textContent = 'BT'; q.className = 'chip';
-      b1.textContent = 'Connect BT'; b1.classList.remove('connected');
-      b2.textContent = 'Connect to Bee (Bluetooth)'; b2.classList.remove('connected');
+      if (wifiOk) {
+        dot.className = 'dot wifi'; txt.textContent = 'Wi-Fi';
+        b1.textContent = 'Wi-Fi On'; b1.classList.add('connected');
+      } else if (wifiFailStreak > 0 && wifiFailStreak < 3) {
+        dot.className = 'dot'; txt.textContent = 'Wi-Fi retrying...';
+        b1.textContent = 'Wi-Fi...'; b1.classList.remove('connected');
+      } else {
+        dot.className = 'dot off'; txt.textContent = 'Wi-Fi offline';
+        b1.textContent = 'Retry Wi-Fi'; b1.classList.remove('connected');
+      }
+      b2.textContent = bleConnected ? 'Connected to Bee-Car' : 'Connect to Bee (Bluetooth)';
+      b2.classList.toggle('connected', bleConnected);
+    }
+    paintAudioButtons();
+  }
+
+  function selectConnMode(mode) {
+    connMode = mode === 'bt' ? 'bt' : 'wifi';
+    localStorage.setItem('connMode', connMode);
+    if (connMode === 'bt') {
+      wifiFailStreak = 0;
+      wifiOk = false;
+      stopCam();
+      $('homingSub').textContent = 'Switching to Bluetooth (Bee-Car)...';
+      if (hasNativeBle() && window.BeeNativeBle.setConnMode) {
+        window.BeeNativeBle.setConnMode('bt');
+      } else {
+        connectBle();
+      }
+    } else {
+      bleConnecting = false;
+      if (bleConnected) {
+        bleConnected = false; bleCmd = null;
+        if (hasNativeBle()) { try { window.BeeNativeBle.disconnect(); } catch (_) {} }
+      }
+      if (hasNativeBle() && window.BeeNativeBle.setConnMode) {
+        window.BeeNativeBle.setConnMode('wifi');
+      }
+      if (isHttp) {
+        wifiFailStreak = 0;
+        refresh();
+      } else {
+        $('homingSub').textContent = 'Connecting to Pi over Wi-Fi...';
+      }
+    }
+    updateConnBadge();
+  }
+
+  function quickConnAction() {
+    if (connMode === 'bt') {
+      connectBle();
+    } else if (hasNativeBle() && window.BeeNativeBle.connectWifi) {
+      $('homingSub').textContent = 'Reconnecting to Orange Pi Wi-Fi...';
+      window.BeeNativeBle.connectWifi();
+    } else if (isHttp) {
+      wifiFailStreak = 0;
+      refresh();
     }
   }
 
   window.onNativeBleState = (state, msg) => {
     bleConnected = (state === 'connected');
-    if (state === 'connecting') { $('btBtnTop').textContent = '...'; $('btBtn').textContent = 'Searching Bee-Car...'; }
+    bleConnecting = (state === 'connecting');
     if (msg) $('homingSub').textContent = msg;
     updateConnBadge();
   };
@@ -2106,8 +2171,11 @@ _PHONE_HTML = """<!doctype html>
   };
 
   async function connectBle() {
+    connMode = 'bt';
+    localStorage.setItem('connMode', 'bt');
     if (hasNativeBle()) {
-      if (bleConnected) { window.BeeNativeBle.disconnect(); bleConnected = false; updateConnBadge(); return; }
+      if (bleConnected) { window.BeeNativeBle.disconnect(); bleConnected = false; bleConnecting = false; updateConnBadge(); return; }
+      bleConnecting = true; updateConnBadge();
       window.BeeNativeBle.connect();
       return;
     }
@@ -2116,14 +2184,13 @@ _PHONE_HTML = """<!doctype html>
       return;
     }
     try {
-      $('btBtn').textContent = 'Searching Bee-Car...';
-      $('btBtnTop').textContent = '...';
+      bleConnecting = true; updateConnBadge();
       const dev = await navigator.bluetooth.requestDevice({
         filters: [{services:[BEE_SVC]}, {namePrefix:'Bee'}],
         optionalServices: [BEE_SVC]
       });
       bleDevice = dev;
-      dev.addEventListener('gattserverdisconnected', () => { bleConnected = false; bleCmd = null; updateConnBadge(); });
+      dev.addEventListener('gattserverdisconnected', () => { bleConnected = false; bleConnecting = false; bleCmd = null; updateConnBadge(); });
       const server = await dev.gatt.connect();
       const svc = await server.getPrimaryService(BEE_SVC);
       bleCmd = await svc.getCharacteristic(BEE_CMD);
@@ -2133,10 +2200,11 @@ _PHONE_HTML = """<!doctype html>
         try { renderBleStatus(JSON.parse(dec.decode(e.target.value))); } catch (_) {}
       });
       try { renderBleStatus(JSON.parse(dec.decode(await stChar.readValue()))); } catch (_) {}
-      bleConnected = true;
+      bleConnected = true; bleConnecting = false;
       updateConnBadge();
       $('homingSub').textContent = 'Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.';
     } catch (e) {
+      bleConnecting = false;
       if (!String(e).includes('cancelled')) $('homingSub').textContent = 'BT error: ' + e.message;
       updateConnBadge();
     }
@@ -2144,25 +2212,32 @@ _PHONE_HTML = """<!doctype html>
 
   async function sendCmd(action, payload) {
     const body = payload || {};
-    if (bleConnected) {
+    if (connMode === 'bt') {
+      if (!bleConnected) {
+        $('homingSub').textContent = 'Bluetooth disconnected — tap BT to reconnect.';
+        return null;
+      }
       const jsonStr = JSON.stringify({a: action, ...body});
       if (hasNativeBle()) {
-        try { if (window.BeeNativeBle.send(jsonStr)) return {ok:true, via:'native-ble'}; } catch (_) {}
+        try { return {ok: !!window.BeeNativeBle.send(jsonStr), via:'native-ble'}; } catch (_) { return null; }
       } else if (bleCmd) {
         try {
           const pkt = enc.encode(jsonStr);
           if (bleCmd.writeValueWithoutResponse) await bleCmd.writeValueWithoutResponse(pkt);
           else await bleCmd.writeValue(pkt);
           return {ok:true, via:'ble'};
-        } catch (_) { bleConnected = false; bleCmd = null; updateConnBadge(); }
+        } catch (_) { bleConnected = false; bleCmd = null; updateConnBadge(); return null; }
       }
+      return null;
     }
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
     try {
       const r = await fetch(apiBase() + '/api/' + action, {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal:ctl.signal
       });
       return await r.json();
     } catch (_) { return null; }
+    finally { clearTimeout(timer); }
   }
   const postApi = (url, body) => fetch(apiBase() + url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})}).then(r=>r.json()).catch(()=>({}));
 
@@ -2665,14 +2740,16 @@ _PHONE_HTML = """<!doctype html>
     if (hasNativeBle()) { $('nativeHostInfo').textContent = 'Scanning Wi-Fi for Orange Pi...'; window.BeeNativeBle.rediscoverPi(); }
   }
 
-  // Main Wi-Fi Telemetry Poll (stays active even when BLE is connected!)
+  // Main Wi-Fi Telemetry Poll (only active in Wi-Fi mode, with 3-strike tolerance)
   let refreshBusy = false;
   async function refresh() {
-    if (refreshBusy || !isHttp) return;
+    if (refreshBusy || !isHttp || connMode !== 'wifi') return;
     refreshBusy = true;
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 3500);
     try {
-      const r = await fetch('/api/status', {cache:'no-store'});
+      const r = await fetch('/api/status', {cache:'no-store', signal:ctl.signal});
       const d = await r.json();
+      wifiFailStreak = 0;
       if (d.ui_ver) {
         if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
         curUiVer = d.ui_ver;
@@ -2803,22 +2880,26 @@ _PHONE_HTML = """<!doctype html>
         ).join('') : '<span class="muted">No smart home devices configured.</span>');
       }
     } catch (_) {
-      wifiOk = false; wasDisconnected = true;
+      wifiFailStreak++;
+      if (wifiFailStreak >= 3) {
+        wifiOk = false; wasDisconnected = true;
+      }
       updateConnBadge();
     } finally {
+      clearTimeout(timer);
       refreshBusy = false;
     }
   }
 
   paintAudioButtons();
   updateConnBadge();
-  if (phoneSpeakerOn && isHttp) audioLoop();
+  if (phoneSpeakerOn && isHttp && connMode === 'wifi') audioLoop();
   if (isHttp) {
-    refresh();
-    setInterval(refresh, 450);
+    if (connMode === 'wifi') refresh();
+    setInterval(refresh, 650);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});
   } else {
-    $('homingSub').textContent = 'Offline mode. Tap Connect BT to control Bee-Car directly.';
+    $('homingSub').textContent = connMode === 'bt' ? 'Bluetooth mode active — connecting to Bee-Car...' : 'Wi-Fi unreachable. Tap BT to connect over Bluetooth.';
   }
 </script>
 </body>

@@ -116,6 +116,7 @@ def main() -> None:
         "CALL BEE TO ME", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
         "togglePhoneSpeaker", "bodyShell", "tofBeamFL", "/download/BeeCar.apk",
         "def do_HEAD", '"/apk"', "_read_apk_info", "triggerAppUpdate", "onNativeUpdateState",
+        "selectConnMode", "setConnMode",
     ):
         assert token in stream_src, f"Missing {token} in car/vision/stream.py"
 

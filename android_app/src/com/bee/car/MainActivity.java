@@ -75,6 +75,7 @@ import java.util.UUID;
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "bee_car_prefs";
     private static final String KEY_PI_HOST = "pi_host";
+    private static final String KEY_CONN_MODE = "conn_mode";
     private static final String DEFAULT_PI_HOST = "192.168.8.38";
     private static final String MDNS_HOST = "orangepizero3w.local";
     private static final int DISCOVER_PORT = 8766;
@@ -92,7 +93,9 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile String currentHost = "";
+    private volatile String connMode = "wifi";
     private volatile boolean offlineFallbackShown = false;
+    private int bleRetries = 0;
 
     // BLE GATT
     private BluetoothGatt gatt;
@@ -127,6 +130,7 @@ public class MainActivity extends Activity {
 
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         currentHost = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
+        connMode = "bt".equals(prefs.getString(KEY_CONN_MODE, "wifi")) ? "bt" : "wifi";
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -210,7 +214,15 @@ public class MainActivity extends Activity {
 
         setContentView(webView);
         requestAppPermissions();
-        discoverAndLoad();
+        if ("bt".equals(connMode)) {
+            offlineFallbackShown = true;
+            webView.loadUrl(getOfflineUrl());
+            mainHandler.postDelayed(() -> {
+                if ("bt".equals(connMode)) startBleConnect();
+            }, 400);
+        } else {
+            discoverAndLoad();
+        }
     }
 
     private void selectMaleTtsVoice() {
@@ -461,9 +473,16 @@ public class MainActivity extends Activity {
     private void discoverAndLoad() {
         new Thread(() -> {
             String found = null;
-            String udpIp = udpDiscoverHost();
-            if (udpIp != null && isPortOpen(udpIp, HTTPS_PORT, 1000)) {
-                found = udpIp;
+            // Fast path: check saved IP first (~15 ms on home Wi-Fi)
+            String saved = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
+            if (isPortOpen(saved, HTTPS_PORT, 500)) {
+                found = saved;
+            }
+            if (found == null) {
+                String udpIp = udpDiscoverHost();
+                if (udpIp != null && isPortOpen(udpIp, HTTPS_PORT, 1000)) {
+                    found = udpIp;
+                }
             }
             if (found == null) {
                 try {
@@ -474,15 +493,10 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            if (found == null) {
-                String saved = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
-                if (isPortOpen(saved, HTTPS_PORT, 1000)) {
-                    found = saved;
-                }
-            }
 
             final String finalHost = found;
             mainHandler.post(() -> {
+                if (!"wifi".equals(connMode)) return;
                 if (finalHost != null) {
                     offlineFallbackShown = false;
                     currentHost = finalHost;
@@ -871,12 +885,24 @@ public class MainActivity extends Activity {
                 emitBleState("connecting", "Discovering Bee-Car service...");
                 g.discoverServices();
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                boolean wasConnected = bleConnected;
                 bleConnected = false;
                 cmdChar = null;
                 stChar = null;
                 notificationsEnabled = false;
                 try { g.close(); } catch (Exception ignored) {}
                 if (gatt == g) gatt = null;
+                if (!wasConnected && "bt".equals(connMode) && bleRetries < 2) {
+                    bleRetries++;
+                    emitBleState("connecting", "Reconnecting to Bee-Car (" + bleRetries + "/2)...");
+                    mainHandler.postDelayed(() -> {
+                        if ("bt".equals(connMode) && !bleConnected && !scanning) {
+                            startBleConnect();
+                        }
+                    }, 900);
+                    return;
+                }
+                bleRetries = 0;
                 emitBleState("disconnected", "Disconnected from Bee-Car.");
             }
         }
@@ -912,6 +938,7 @@ public class MainActivity extends Activity {
         @SuppressLint("MissingPermission")
         @Override
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor descriptor, int status) {
+            bleRetries = 0;
             bleConnected = true;
             emitBleState("connected", "Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.");
             if (stChar != null) {
@@ -991,7 +1018,47 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getConnMode() {
+            return connMode;
+        }
+
+        @JavascriptInterface
+        public void setConnMode(String mode) {
+            final String next = "bt".equalsIgnoreCase(mode) ? "bt" : "wifi";
+            connMode = next;
+            prefs.edit().putString(KEY_CONN_MODE, next).apply();
+            mainHandler.post(() -> {
+                if ("bt".equals(next)) {
+                    bleRetries = 0;
+                    startBleConnect();
+                } else {
+                    bleRetries = 0;
+                    stopBleScan();
+                    closeGatt();
+                    emitBleState("disconnected", "Switched to Wi-Fi mode.");
+                    String url = webView != null ? webView.getUrl() : null;
+                    if (url == null || !url.startsWith("https://")) {
+                        discoverAndLoad();
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void connectWifi() {
+            connMode = "wifi";
+            prefs.edit().putString(KEY_CONN_MODE, "wifi").apply();
+            mainHandler.post(() -> {
+                bleRetries = 0;
+                stopBleScan();
+                closeGatt();
+                discoverAndLoad();
+            });
+        }
+
+        @JavascriptInterface
         public void connect() {
+            bleRetries = 0;
             mainHandler.post(() -> startBleConnect());
         }
 
