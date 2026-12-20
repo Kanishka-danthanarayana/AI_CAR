@@ -765,8 +765,67 @@ class MusicPlayer:
         re.I,
     )
 
-    def _pick_varied_video_url(self, yt_bin: str, clean: str, exclude_ids: set[str] | None = None) -> Optional[str]:
-        """Pick a fresh non-repeating video from top 6 YouTube search results."""
+    @staticmethod
+    def _filter_search_rows(
+        rows: list[str],
+        allow_long: bool,
+        recent_ids: set[str],
+        last_id: Optional[str],
+        exclude_ids: set[str],
+        shuffle: bool = True,
+    ) -> list[tuple[Optional[str], str]]:
+        """Filter flat-playlist `id\\tduration\\tlive_status` rows before resolving audio URLs."""
+        seen: set[str] = set()
+        fresh: list[tuple[Optional[str], str]] = []
+        stale: list[tuple[Optional[str], str]] = []
+        last_entry: list[tuple[Optional[str], str]] = []
+        for raw in rows:
+            line = raw.strip()
+            if not line:
+                continue
+            parts = line.split("\t")
+            vid = parts[0].strip()
+            if not vid or vid in seen or vid in exclude_ids:
+                continue
+            dur_raw = parts[1].strip() if len(parts) > 1 else ""
+            live_raw = parts[2].strip().lower() if len(parts) > 2 else ""
+            if live_raw in ("is_live", "is_upcoming"):
+                continue
+            duration_s: Optional[float] = None
+            if dur_raw and dur_raw not in ("NA", "None"):
+                try:
+                    duration_s = float(dur_raw)
+                except ValueError:
+                    duration_s = None
+            if not allow_long and duration_s is not None and (duration_s >= 600 or duration_s < 45):
+                continue
+            seen.add(vid)
+            entry: tuple[Optional[str], str] = (vid, f"https://www.youtube.com/watch?v={vid}")
+            if vid == last_id:
+                last_entry.append(entry)
+            elif vid in recent_ids:
+                stale.append(entry)
+            else:
+                fresh.append(entry)
+        if shuffle:
+            top = fresh[:8]
+            rest = fresh[8:]
+            random.shuffle(top)
+            random.shuffle(rest)
+            fresh = top + rest
+            random.shuffle(stale)
+        return fresh + stale + last_entry
+
+    def _search_candidates(
+        self,
+        yt_bin: str,
+        clean: str,
+        allow_long: bool,
+        exclude_ids: set[str] | None = None,
+        shuffle: bool = True,
+        limit: int = 15,
+    ) -> tuple[list[tuple[Optional[str], str]], bool]:
+        """Search YouTube once with duration/live metadata and return ordered valid candidates."""
         try:
             proc = subprocess.run(
                 [
@@ -776,31 +835,43 @@ class MusicPlayer:
                     "10",
                     "--flat-playlist",
                     "--print",
-                    "id",
+                    "%(id)s\t%(duration)s\t%(live_status)s",
                     "--no-warnings",
-                    f"ytsearch6:{clean}",
+                    f"ytsearch{limit}:{clean}",
                 ],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=18,
                 check=True,
             )
-            ids = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-            if not ids:
-                return None
+            rows = proc.stdout.splitlines()
             blocked = set(exclude_ids or ())
             with self._lock:
-                recent = set(self._recent_ids) | blocked
+                recent = set(self._recent_ids)
                 last_id = self._recent_ids[-1] if self._recent_ids else None
-            fresh = [vid for vid in ids if vid not in recent]
-            if not fresh:
-                fresh = [vid for vid in ids if vid not in blocked and vid != last_id]
-            if not fresh:
-                fresh = [vid for vid in ids if vid not in blocked] or ids
-            return f"https://www.youtube.com/watch?v={random.choice(fresh)}"
+            cands = self._filter_search_rows(
+                rows,
+                allow_long=allow_long,
+                recent_ids=recent,
+                last_id=last_id,
+                exclude_ids=blocked,
+                shuffle=shuffle,
+            )
+            if not cands and not allow_long:
+                cands = self._filter_search_rows(
+                    rows,
+                    allow_long=True,
+                    recent_ids=recent,
+                    last_id=last_id,
+                    exclude_ids=blocked,
+                    shuffle=shuffle,
+                )
+                if cands:
+                    return cands, True
+            return cands, allow_long
         except Exception as exc:
-            print(f"[WARN] Varied music search failed for {clean!r}, falling back to ytsearch1: {exc}")
-            return None
+            print(f"[WARN] Music search failed for {clean!r}, falling back to ytsearch1: {exc}")
+            return [], allow_long
 
     @staticmethod
     def _probe_stream(url: str, headers: dict[str, str]) -> tuple[bool, Optional[str]]:
@@ -890,21 +961,27 @@ class MusicPlayer:
             chosen: Optional[tuple[str, str, str, dict[str, str], str, _TrackBuffer]] = None
             last_err = "no playable track found"
 
-            max_tries = 1 if is_url else 3
-            for attempt in range(max_tries):
+            if is_url:
+                candidates: list[tuple[Optional[str], str]] = [(None, clean)]
+                cand_allow_long = allow_long
+            else:
+                candidates, cand_allow_long = self._search_candidates(
+                    yt_bin,
+                    clean,
+                    allow_long=allow_long,
+                    exclude_ids=tried_ids,
+                    shuffle=is_broad_or_repeat,
+                )
+                if not candidates:
+                    candidates = [(None, f"ytsearch1:{clean}")]
+
+            for attempt, (cand_vid, target) in enumerate(candidates[:4]):
                 if generation != self._generation:
                     return False, "Superseded by a newer request."
-                if is_url:
-                    target = clean
-                elif attempt == 0 and not is_broad_or_repeat:
-                    target = f"ytsearch1:{clean}"
-                else:
-                    picked = self._pick_varied_video_url(yt_bin, clean, exclude_ids=tried_ids)
-                    target = picked or (f"ytsearch1:{clean}" if attempt == 0 else None)
-                if not target:
-                    break
+                if cand_vid:
+                    tried_ids.add(cand_vid)
                 try:
-                    resolved, vid, err_reason = self._resolve_target(yt_bin, target, allow_long=allow_long)
+                    resolved, vid, err_reason = self._resolve_target(yt_bin, target, allow_long=cand_allow_long)
                 except subprocess.TimeoutExpired:
                     print(f"[WARN] yt-dlp timed out for {clean!r} (attempt {attempt + 1})")
                     last_err = "lookup timed out"

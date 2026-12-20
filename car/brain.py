@@ -689,18 +689,31 @@ class AutonomousCar:
         if not clean:
             return
         raw_text = clean
+        explicit_wake = False
         with self._state_lock:
             cur_mode = self._mode
         if who in self._VOICE_SOURCES:
             cmd = extract_wake_command(clean)
             if cmd is not None:
+                explicit_wake = True
                 print(f"[VOICE] {who}: {raw_text!r} -> {cmd!r}", flush=True)
             now_t = time.monotonic()
             chat_active = self._chat_mode and (now_t <= self._chat_mode_until)
             if self._chat_mode and not chat_active:
                 self._chat_mode = False
+            music_active = bool(self.music.is_playing and not self.music.status().get("paused", False))
             if cmd is None:
-                if now_t <= self._wake_until:
+                if music_active:
+                    if (self._llm_busy or self._ai_busy) and re.search(
+                        r"\b(?:stop talking|be quiet|shut up|quiet)\b", clean, re.I
+                    ):
+                        self.voice.stop_speaking()
+                        return
+                    if self.assistant.try_fast_music_control(clean, car_mode=cur_mode) is not None:
+                        cmd = clean
+                    else:
+                        return
+                elif now_t <= self._wake_until:
                     self._wake_until = 0.0
                     cmd = clean
                 elif chat_active:
@@ -761,8 +774,8 @@ class AutonomousCar:
                 threading.Thread(target=self.voice.speak, args=(fast.reply,), daemon=True).start()
             return
         if who in self._VOICE_SOURCES:
-            # Only drop voice prompts if AI worker/queue is saturated (assistant works even when LLM isn't loaded)
-            if self._ai_busy or not self._ai_queue.empty():
+            # Drop un-addressed chatter when busy; always queue an explicit "Hi Bee" command if queue has room
+            if not self._ai_queue.empty() or (self._ai_busy and not explicit_wake):
                 why = "busy answering, say it again after"
                 with self._state_lock:
                     self._chat_log.append({"role": "user", "who": who, "text": f"{raw_text}  (ignored: {why})"})
@@ -866,9 +879,12 @@ class AutonomousCar:
             self._chat_log.append({"role": "assistant", "who": tag, "text": _chat_text(resp)})
         if self.voice.available:
             self.voice.speak(resp.reply)
-        # Keep listening for natural multi-turn friend follow-ups without repeating "Hi Bee"
+        # Keep listening for natural multi-turn friend follow-ups unless music is actively playing (avoids lyrics bleed)
         if who in self._VOICE_SOURCES:
-            self._wake_until = time.monotonic() + self._WAKE_WINDOW_S
+            if self.music.is_playing and not self.music.status().get("paused", False):
+                self._wake_until = 0.0
+            else:
+                self._wake_until = time.monotonic() + self._WAKE_WINDOW_S
 
     def _speak_streaming_reply(self, resp: AIResponse, tag: str, who: str = "User", user_text: str = "") -> None:
         """Show and speak each sentence as the LLM produces it, then run the requested action."""
@@ -904,7 +920,10 @@ class AutonomousCar:
             entry["text"] = _chat_text(resp)
         self._apply_ai_action(resp.action, resp.mood, resp.extra_actions)
         if who in self._VOICE_SOURCES:
-            self._wake_until = time.monotonic() + self._WAKE_WINDOW_S
+            if self.music.is_playing and not self.music.status().get("paused", False):
+                self._wake_until = 0.0
+            else:
+                self._wake_until = time.monotonic() + self._WAKE_WINDOW_S
 
     def _start_voice_drive(self, thr_sign: float, steer: float, duration_s: float) -> None:
         with self._state_lock:

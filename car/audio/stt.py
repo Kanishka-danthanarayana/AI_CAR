@@ -70,6 +70,7 @@ _WHISPER_HALLUCINATIONS = frozenset({
 _WHISPER_PROMPT = (
     "Spoken English command or question for assistant Bee: "
     "Bee, hey Bee, okay Bee, Bee play a song, Bee play another song, "
+    "Bee play a Sinhala song, Bee play a Sri Lankan song, Bee play Kasun Kalhara, "
     "Bee pause the song, Bee resume the music, Bee stop the music, "
     "Bee open the door, Bee close the door, Bee follow me, "
     "Bee turn on the light, Bee turn off the fan, Bee what can you see."

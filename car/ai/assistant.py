@@ -12,6 +12,7 @@ from car.ai.llm_brain import _SENSOR_TOPICS, AIResponse, LanLLMClient, LocalLLMB
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import submit_web_search
 from car.audio.music import MusicPlayer
+from car.audio.stt import extract_wake_command
 from car.smarthome.devices import SmartHomeController
 
 
@@ -42,25 +43,53 @@ _DEFAULT_SONGS = (
     "Acoustic Guitar Relaxing Instrumental",
 )
 
+_SRI_LANKAN_SONGS = (
+    "Kasun Kalhara Mal Mitak",
+    "Kasun Kalhara Oba Apple Malak Wage",
+    "Clarence Wijewardena Gamen Liyumak",
+    "Clarence Wijewardena Sihina Lowak",
+    "Rookantha Gunathilake Dawasak Da",
+    "Rookantha Gunathilake Bambara Pahasa",
+    "Yohani Manike Mage Hithe",
+    "Sanuka Wickramasinghe Saragaye",
+    "Daddy Ai Kale",
+    "Bathiya and Santhush Siri Sangabodhi",
+    "Milton Mallawarachchi Oruwaka Pawena",
+    "W D Amaradeva Sasara Wasana Thuru",
+    "Gypsies Kurumitto",
+    "Lahiru Perera Rambari",
+    "Ridma Weerawardena Kuveni",
+    "Dinesh Gamage Hitha Langa",
+    "Kanchana Anuradhi Nadagam Geeya",
+    "Mihindu Ariyaratne Sihina Dewduwe",
+    "Supun Perera Radhawani",
+    "Umaria Sinhawansa Manda Pama",
+)
+
+_GENERIC_SL_SONG_RE = re.compile(
+    r"^(?:(?:a|an|another|different|new|good|nice|any|some)\s+)*(?:sri\s*lankan|sinhala)(?:\s+(?:song|songs|music|track|tune|hits?))?$",
+    re.I,
+)
+
 _MUSIC_STOP_RE = re.compile(
     r"(?:stop|halt|close|turn\s+off|shut\s+off|end)\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing)\b"
     r"|^(?:stop|close)\s+it\b"
 )
 _MUSIC_STOP_MISHEAR_RE = re.compile(r"^stop\s+(?:this|the|that)\s+(?:all|home|on|one)(?:\s*,?\s+\w+)?$")
 _MUSIC_PAUSE_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you)\s*[,.:;!?]*\s+)*"
     r"(?:pause|hold)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|playing|it|on|this\s+on))?"
-    r"(?:\s*,?\s+(?:please|bumble|bee|bea|car))?$"
+    r"(?:\s*[,.:;!?]*\s+(?:please|bumble|bee|bea|car))?$"
 )
 _MUSIC_PAUSE_MISHEAR_RE = re.compile(r"^(?:ours|paws|pass|boss)\s+(?:the|this|that)\s+(?:song|music|track|on)$")
 _MUSIC_RESUME_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you)\s*[,.:;!?]*\s+)*"
     r"(?:resume|unpause|continue|keep\s+playing)(?:\s+(?:the\s+|this\s+|that\s+)?(?:music|song|track|it))?"
-    r"(?:\s*,?\s+(?:please|bumble|bee|bea|car))?$"
+    r"(?:\s*[,.:;!?]*\s+(?:please|bumble|bee|bea|car))?$"
 )
 _MUSIC_NEXT_RE = re.compile(
-    r"^(?:(?:hey|hi|try|pay|lay|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+|a\s+)?(?:song|music|track))?(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
-    r"|^(?:(?:hey|hi|try|pay|lay|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:play\s+)?(?:another|next|a\s+different|different|new)\s+(?:song|music|track)(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
+    r"^(?:(?:hey|hi|try|pay|lay|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*[,.:;!?]*\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+|a\s+)?(?:song|music|track))?(?:\s*[,.:;!?]*\s*(?:please|for\s+me|bee|bea))?$"
+    r"|^(?:(?:hey|hi|try|pay|lay|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*[,.:;!?]*\s+)*(?:play\s+)?(?:another|next|a\s+different|different|new)\s+(?:song|music|track)(?:\s*[,.:;!?]*\s*(?:please|for\s+me|bee|bea))?$"
 )
 _MUSIC_VOL_SET_RE = re.compile(
     r"(?:set\s+)?(?:the\s+)?(?:music\s+|song\s+)?volume(?:\s+(?:to|at))?\s+(\d{1,3})\s*%?"
@@ -74,7 +103,7 @@ _MUSIC_VOL_DOWN_RE = re.compile(
 _MUSIC_MUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:mute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_UNMUTE_RE = re.compile(r"^(?:(?:please|can\s+you)\s+)*(?:unmute)(?:\s+(?:the\s+)?(?:music|song|sound))?$")
 _MUSIC_PLAY_RE = re.compile(
-    r"^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you|will\s+you)\s*,?\s+)*"
+    r"^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you|could\s+you|will\s+you)\s*[,.:;!?]*\s+)*"
     r"(?:play(?:\s+me)?|switch\s+(?:to|song\s+to)|change\s+(?:song|music)?\s*to|put\s+on)"
     r"(?:\s+(?:another|different|some|good|next|new|the|any|a)\b)*\s*(.*)$"
 )
@@ -109,6 +138,8 @@ class AssistantRouter:
         self._tutor_history: deque[tuple[str, str]] = deque(maxlen=4)
         self._song_deck: list[str] = []
         self._recent_songs: deque[str] = deque(maxlen=12)
+        self._sl_song_deck: list[str] = []
+        self._recent_sl_songs: deque[str] = deque(maxlen=14)
 
     def pick_random_song(self, advance: bool = True) -> str:
         """Pick a fresh non-repeating song from a shuffled deck of defaults + user favorites."""
@@ -131,6 +162,19 @@ class AssistantRouter:
         self._recent_songs.append(pick)
         return pick
 
+    def pick_sri_lankan_song(self, advance: bool = True) -> str:
+        """Pick a fresh non-repeating single-track Sri Lankan / Sinhala song."""
+        if not self._sl_song_deck:
+            recent = {r.lower() for r in self._recent_sl_songs}
+            deck = [s for s in _SRI_LANKAN_SONGS if s.lower() not in recent] or list(_SRI_LANKAN_SONGS)
+            random.shuffle(deck)
+            self._sl_song_deck = deck
+        if not advance:
+            return self._sl_song_deck[-1]
+        pick = self._sl_song_deck.pop()
+        self._recent_sl_songs.append(pick)
+        return pick
+
     def _record_turn(self, user_text: str, reply: str) -> None:
         if self.llm is not None:
             self.llm.record_turn(user_text, reply)
@@ -147,7 +191,14 @@ class AssistantRouter:
             return "Kasun Kalhara"
         if re.search(r"\b(?:clarence|clarens|clarice)\b.*(?:wije\w*|goodness|soul|video|song|which)", low):
             return "Clarence Wijewardena"
-        return re.sub(r"\bsrilankan\b", "Sri Lankan", rest, flags=re.I)
+        cleaned = re.sub(
+            r"\bsing[\s,]+hala(?:\s+soul)?\b|\bsinghala(?:\s+soul)?\b|\bsinhala\s+soul\b",
+            "Sinhala song",
+            rest,
+            flags=re.I,
+        )
+        cleaned = re.sub(r"\bsri\s*lankan?\s+soul\b", "Sri Lankan song", cleaned, flags=re.I)
+        return re.sub(r"\bsrilankan\b", "Sri Lankan", cleaned, flags=re.I)
 
     def _parse_music_command(
         self,
@@ -156,6 +207,9 @@ class AssistantRouter:
         advance: bool = True,
     ) -> Optional[tuple[str, str]]:
         """Return `(action, arg)` when text asks to play or control web music."""
+        w = extract_wake_command(text)
+        if w:
+            text = w
         norm = re.sub(r"[.!?,\"']+$", "", text.strip().lower()).strip()
         if not norm:
             return None
@@ -201,7 +255,10 @@ class AssistantRouter:
             "that", "this", "one", "that song", "this song", "it",
         ):
             return "play", self.pick_random_song(advance=advance)
-        return "play", self._clean_song_query(rest)
+        cleaned = self._clean_song_query(rest)
+        if _GENERIC_SL_SONG_RE.match(cleaned):
+            return "play", self.pick_sri_lankan_song(advance=advance)
+        return "play", cleaned
 
     def try_fast_music_control(self, text: str, car_mode: str = "idle") -> Optional[AIResponse]:
         """Execute instant playback/volume controls (`stop`, `pause`, `resume`, `volume`) without queuing."""
@@ -374,6 +431,10 @@ class AssistantRouter:
         if music_cmd is not None:
             _, arg = music_cmd
             if offline_only:
+                is_generic_sl = bool(
+                    arg in _SRI_LANKAN_SONGS
+                    and not any(w in low for w in re.findall(r"[a-z]{4,}", arg.lower()))
+                )
                 is_generic = bool(
                     re.match(
                         r"^(?:.*?\b)?(?:play(?:\s+me)?|put\s+on)\s+(?:another|different|some|good|next|new|a|any|random|nice)?\s*(?:song|music|track|something|anything)?(?:\s+from\s+.*)?$",
@@ -383,6 +444,8 @@ class AssistantRouter:
                     arg in _DEFAULT_SONGS
                     and not any(w in low for w in re.findall(r"[a-z]{4,}", arg.lower()))
                 )
+                if is_generic_sl:
+                    return self._wifi_needed_reply("music", "Sri Lankan songs")
                 return self._wifi_needed_reply("music", "" if is_generic else arg)
             ok, msg = self.music.play(arg)
             reply = f"Playing {msg}." if ok else msg
@@ -409,6 +472,9 @@ class AssistantRouter:
         offline_only: bool = False,
     ) -> AIResponse:
         clean = text.strip()
+        w = extract_wake_command(clean)
+        if w:
+            clean = w
         low = clean.lower()
 
         # Support safe compound requests ("turn on the light and play Believer", "open the door and follow me")

@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from car.ai.assistant import _DEFAULT_SONGS, AssistantRouter
+from car.ai.assistant import _DEFAULT_SONGS, _SRI_LANKAN_SONGS, AssistantRouter
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import search_web_text
 from car.audio.music import MusicPlayer, _TrackBuffer
@@ -453,6 +453,79 @@ def main() -> None:
     # Local car controls still execute normally in Bluetooth-only mode
     assert router.handle("turn on headlights", summary, offline_only=True).action == "headlights_on"
     assert router.handle("open door", summary, offline_only=True).action == "open_door"
+
+    # Regression tests: punctuated wake prefix, Sinhala mishears, Sri Lankan shuffled deck,
+    # flat-playlist duration/live filtering, and lyrics-bleed wake-gate / explicit wake preemption
+    p_sl_punct = router._parse_music_command("Hi bee. Play another srilankan song")
+    assert p_sl_punct is not None and p_sl_punct[0] == "play" and p_sl_punct[1] in _SRI_LANKAN_SONGS
+    r_sl_punct = router.handle("Hi bee. Play another srilankan song", summary, offline_only=True)
+    assert r_sl_punct.source == "bluetooth" and "sri lankan" in r_sl_punct.reply.lower()
+    assert smart_router._clean_song_query("sing, Hala Soul") == "Sinhala song"
+    p_sinhala_mishear = router._parse_music_command("Hi Bee, play a sing, Hala Soul")
+    assert p_sinhala_mishear is not None and p_sinhala_mishear[0] == "play" and p_sinhala_mishear[1] in _SRI_LANKAN_SONGS
+    sl_picks = [router._parse_music_command("Play another srilankan song")[1] for _ in range(6)]
+    assert len(set(sl_picks)) == 6 and all(s in _SRI_LANKAN_SONGS for s in sl_picks), f"Got {sl_picks}"
+
+    sample_rows = [
+        "live1\t200\tis_live",
+        "up1\t200\tis_upcoming",
+        "short1\t25\tNA",
+        "long1\t1800\tNA",
+        "excl1\t210\tNA",
+        "rec1\t220\tNA",
+        "last1\t230\tNA",
+        "ok1\t240\tNA",
+        "ok2\t300\tNA",
+    ]
+    filtered = MusicPlayer._filter_search_rows(
+        sample_rows,
+        allow_long=False,
+        recent_ids={"rec1", "last1"},
+        last_id="last1",
+        exclude_ids={"excl1"},
+        shuffle=False,
+    )
+    assert [vid for vid, _ in filtered] == ["ok1", "ok2", "rec1", "last1"], f"Got {filtered}"
+    filtered_long = MusicPlayer._filter_search_rows(
+        sample_rows,
+        allow_long=True,
+        recent_ids=set(),
+        last_id=None,
+        exclude_ids={"excl1"},
+        shuffle=False,
+    )
+    assert "long1" in [vid for vid, _ in filtered_long]
+    assert "live1" not in [vid for vid, _ in filtered_long]
+
+    import queue as _q
+    gate_fake = object.__new__(AutonomousCar)
+    gate_fake._state_lock = threading.Lock()
+    gate_fake._mode = "idle"
+    gate_fake._chat_log = []
+    gate_fake._chat_mode = True
+    gate_fake._chat_mode_until = time.monotonic() + 60.0
+    gate_fake._chat_mode_ttl_s = 300.0
+    gate_fake._wake_until = time.monotonic() + 15.0
+    gate_fake._llm_busy = False
+    gate_fake._ai_busy = True
+    gate_fake._ai_queue = _q.Queue(maxsize=3)
+    gate_fake.settings = CarSettings()
+    gate_fake.power = _Pow()
+    class _MuteV:
+        available = False
+        def stop_speaking(self): pass
+    gate_fake.voice = _MuteV()
+    class _PlayingMusic:
+        is_playing = True
+        def status(self): return {"playing": True, "paused": False}
+    gate_fake.music = _PlayingMusic()
+    gate_fake.assistant = router
+    # Song lyrics bleeding from speaker must NOT pass wake gate even when _wake_until / _chat_mode are armed
+    gate_fake._submit_ai_prompt("I make them boys stay", who="Laptop mic")
+    assert gate_fake._ai_queue.empty(), "Lyrics bleed should be ignored while music is playing"
+    # Explicit "Hi Bee" command MUST still be queued even when _ai_busy is True (and queue is empty)
+    gate_fake._submit_ai_prompt("Hi Bee, play a song", who="Laptop mic")
+    assert gate_fake._ai_queue.qsize() == 1, "Explicit wake command should be queued when queue is empty"
 
     print("All assistant tests passed!")
 
