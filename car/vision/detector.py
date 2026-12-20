@@ -56,7 +56,7 @@ class YoloDetector:
         model_path: str | Path,
         conf_threshold: float = 0.40,
         iou_threshold: float = 0.45,
-        num_threads: int = 4,
+        num_threads: int = 3,
     ) -> None:
         self.model_path = Path(model_path)
         self.conf_threshold = conf_threshold

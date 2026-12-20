@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 
-_IW_BIN = shutil.which("iw")
+_IW_BIN = (
+    shutil.which("iw")
+    or ("/usr/sbin/iw" if Path("/usr/sbin/iw").exists() else None)
+    or ("/sbin/iw" if Path("/sbin/iw").exists() else None)
+)
 
 
 class HealthMonitor:

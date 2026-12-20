@@ -87,7 +87,8 @@ class _PhraseStream:
     """One audio source (car mic or laptop mic): Vosk endpointing plus the raw audio of the current phrase."""
 
     _MAX_PHRASE_S = 15.0
-    _LEADIN_S = 0.8
+    _LEADIN_S = 0.6
+    _SPEECH_RMS_THRESHOLD = 0.0045
 
     def __init__(self, listener: "VoskListener", on_transcript: Transcript) -> None:
         self._listener = listener
@@ -95,6 +96,8 @@ class _PhraseStream:
         self._rec = KaldiRecognizer(listener._model, listener.sample_rate)
         self._chunks: list[bytes] = []
         self._bytes = 0
+        self._in_speech = False
+        self._quiet_chunks = 0
         self._max_bytes = int(listener.sample_rate * 2 * self._MAX_PHRASE_S)
         self._leadin_bytes = int(listener.sample_rate * 2 * self._LEADIN_S)
 
@@ -102,20 +105,51 @@ class _PhraseStream:
         self._rec.Reset()
         self._chunks.clear()
         self._bytes = 0
+        self._in_speech = False
+        self._quiet_chunks = 0
+
+    @staticmethod
+    def _chunk_rms(pcm16: bytes) -> float:
+        if len(pcm16) < 2:
+            return 0.0
+        x = np.frombuffer(pcm16[: len(pcm16) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+        return float(np.sqrt(np.mean(x * x)))
 
     def accept(self, pcm16: bytes) -> None:
-        self._chunks.append(pcm16)
-        self._bytes += len(pcm16)
+        rms = self._chunk_rms(pcm16)
+        if not self._in_speech:
+            self._chunks.append(pcm16)
+            self._bytes += len(pcm16)
+            if rms < self._SPEECH_RMS_THRESHOLD:
+                # Silence gate: skip Vosk Kaldi decode during quiet room idle to save CPU/battery
+                while self._bytes > self._leadin_bytes and len(self._chunks) > 1:
+                    self._bytes -= len(self._chunks.pop(0))
+                return
+            self._in_speech = True
+            self._quiet_chunks = 0
+            # Replay pre-roll chunks into Vosk so the start of "Bee" is never clipped
+            for pre in self._chunks[:-1]:
+                self._rec.AcceptWaveform(pre)
+        else:
+            self._chunks.append(pcm16)
+            self._bytes += len(pcm16)
+            self._quiet_chunks = self._quiet_chunks + 1 if rms < self._SPEECH_RMS_THRESHOLD else 0
+
         if self._rec.AcceptWaveform(pcm16):
             text = str(json.loads(self._rec.Result()).get("text", "")).strip()
             audio = b"".join(self._chunks)
             self._chunks.clear()
             self._bytes = 0
+            self._in_speech = False
+            self._quiet_chunks = 0
             if text:
                 self._listener._phrase_done(text, audio, self._on_transcript)
             return
-        # Before speech starts (Vosk partial is empty), keep only a short roll-in window
+        # Reset back to low-power silence gate if speaker stopped without emitting final result
         partial = str(json.loads(self._rec.PartialResult()).get("partial", "")).strip()
+        if not partial and self._quiet_chunks >= 6:
+            self._in_speech = False
+            self._quiet_chunks = 0
         cap = self._max_bytes if partial else self._leadin_bytes
         while self._bytes > cap and len(self._chunks) > 1:
             self._bytes -= len(self._chunks.pop(0))
@@ -131,9 +165,11 @@ class VoskListener:
         card_name: str = "sndi2s0",
         sample_rate: int = 16000,
         whisper_model_dir: Optional[str | Path] = None,
+        fast_check: Optional[Callable[[str], bool]] = None,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.on_transcript = on_transcript
+        self._fast_check = fast_check
         self.sample_rate = sample_rate
         self.alsa_device = detect_alsa_card(card_name)
         self.local_mic = bool(self.alsa_device and shutil.which("arecord"))
@@ -180,7 +216,7 @@ class VoskListener:
         self._running = True
         if WhisperModel is not None and self._whisper_dir is not None and (self._whisper_dir / "model.bin").exists():
             try:
-                self._whisper = WhisperModel(str(self._whisper_dir), device="cpu", compute_type="int8", cpu_threads=2)
+                self._whisper = WhisperModel(str(self._whisper_dir), device="cpu", compute_type="int8", cpu_threads=4)
                 self._whisper_thread = threading.Thread(target=self._whisper_loop, name="whisper", daemon=True)
                 self._whisper_thread.start()
             except Exception as exc:
@@ -197,6 +233,14 @@ class VoskListener:
             if self._is_meaningful(vosk_text):
                 on_transcript(vosk_text)
             return
+        # Fast-path: execute obvious commands (stop, headlights on, pause, come to me) in ~10 ms
+        if self._fast_check is not None and self._is_meaningful(vosk_text):
+            try:
+                if self._fast_check(vosk_text):
+                    on_transcript(vosk_text)
+                    return
+            except Exception:
+                pass
         try:
             self._whisper_jobs.put_nowait((audio, vosk_text, on_transcript))
         except queue.Full:
@@ -205,9 +249,9 @@ class VoskListener:
     def _whisper_loop(self) -> None:
         try:
             avail = os.sched_getaffinity(0)
-            big = {c for c in (6, 7) if c in avail}
-            if big:
-                os.sched_setaffinity(0, big)
+            fast = {c for c in (2, 3, 4, 5, 6, 7) if c in avail}
+            if fast:
+                os.sched_setaffinity(0, fast)
         except OSError:
             pass
         while self._running:
@@ -244,7 +288,7 @@ class VoskListener:
             segments, _ = self._whisper.transcribe(  # type: ignore[union-attr]
                 x,
                 language="en",
-                beam_size=2,
+                beam_size=1,
                 temperature=0.0,
                 vad_filter=False,
                 without_timestamps=True,

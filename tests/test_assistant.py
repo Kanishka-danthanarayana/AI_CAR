@@ -51,6 +51,10 @@ def main() -> None:
     assert r_follow.action == "follow"
     r_gps = router.handle("go to my gps", "mode=idle")
     assert r_gps.action == "gps_follow"
+    r_come = router.handle("come to me", "mode=idle")
+    assert r_come.action == "come_to_me"
+    r_kitchen = router.handle("come to the kitchen", "mode=idle")
+    assert r_kitchen.action == "come_to_me"
 
     # Verify MusicPlayer web stream metadata, volume & pause/resume API
     assert music.status()["generation"] == 0
@@ -327,6 +331,30 @@ def main() -> None:
     tof_left_obs = ToFReading(front_mm=500, cliff_mm=50, timestamp=0.0, front_left_mm=190, front_right_mm=800)
     fused_steer, fused_clear = drv_fake._steer_with_camera_and_tof([], tof_left_obs)
     assert fused_steer > 0.3 and 0.0 <= fused_clear <= 1.0
+
+    # Verify car light system commands + smart-home priority for named room lights
+    assert router.handle("headlights on", summary).action == "headlights_on"
+    assert router.handle("headlights off", summary).action == "headlights_off"
+    assert router.handle("high beam", summary).action == "headlights_high"
+    assert router.handle("low beam", summary).action == "headlights_low"
+    assert router.handle("auto headlights", summary).action == "headlights_auto"
+    assert router.handle("hazard lights on", summary).action == "hazard_on"
+    assert router.handle("turn off hazards", summary).action == "hazard_off"
+    assert router.handle("underglow on", summary).action == "underglow_on"
+    assert router.handle("underglow off", summary).action == "underglow_off"
+    assert router.handle("turn on car lights", summary).action == "lights_on"
+    assert router.handle("turn off all lights", summary).action == "lights_off"
+    assert router.handle("turbo brain", summary).action == "brain_fast"
+    assert router.handle("smart brain", summary).action == "brain_smart"
+    # Named room light still routes to SmartHomeController (never hijacked by car headlights)
+    assert sh.find_device("turn on bedroom light")["name"] == "bedroom light"
+
+    # Verify Vosk silence gate RMS helper & fast_check parameter
+    from car.audio.stt import _PhraseStream
+    quiet = np.zeros(3200, dtype="<i2").tobytes()
+    loud = (np.sin(2 * np.pi * 440 * np.linspace(0, 0.2, 3200, endpoint=False)) * 8000).astype("<i2").tobytes()
+    assert _PhraseStream._chunk_rms(quiet) < _PhraseStream._SPEECH_RMS_THRESHOLD
+    assert _PhraseStream._chunk_rms(loud) > _PhraseStream._SPEECH_RMS_THRESHOLD
 
     print("All assistant tests passed!")
 

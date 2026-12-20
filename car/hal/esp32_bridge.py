@@ -185,6 +185,10 @@ class Esp32Bridge:
         backlight: int = 200,
         eco: bool = False,
         estop: bool = False,
+        headlight_pwm: int = 0,
+        taillight_pwm: int = 0,
+        underglow_pwm: int = 0,
+        hazard: bool = False,
     ) -> None:
         if self._ser is None:
             return
@@ -198,6 +202,10 @@ class Esp32Bridge:
                 "b": 1 if bypass_safety else 0,
                 "l": int(max(0, min(255, backlight))),
                 "p": "eco" if eco else "act",
+                "hl": int(max(0, min(255, headlight_pwm))),
+                "tl": int(max(0, min(255, taillight_pwm))),
+                "ug": int(max(0, min(255, underglow_pwm))),
+                "hz": 1 if hazard else 0,
                 **({"estop": True} if estop else {}),
             },
             separators=(",", ":"),

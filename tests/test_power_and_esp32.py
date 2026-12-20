@@ -68,6 +68,22 @@ def main() -> None:
     assert r_perf is not None and r_perf.action == "perf_mode"
     assert LanLLMClient().try_stream_respond("hi", "mode=idle") is None
 
+    # 4. Verify ESP32 send_control encodes car lighting PWM fields
+    import json as _json
+    sent: list[bytes] = []
+    class _FakeSer:
+        def write(self, data: bytes) -> int:
+            sent.append(data)
+            return len(data)
+    b._ser = _FakeSer()  # type: ignore[assignment]
+    b.send_control(
+        throttle=0.4, steer=0.1, door_open=False, mood="happy",
+        headlight_pwm=255, taillight_pwm=95, underglow_pwm=220, hazard=True,
+    )
+    assert len(sent) == 1
+    pkt = _json.loads(sent[0].decode("ascii"))
+    assert pkt["hl"] == 255 and pkt["tl"] == 95 and pkt["ug"] == 220 and pkt["hz"] == 1
+
     print("All ESP32 bridge and power-saving tests passed!")
 
 

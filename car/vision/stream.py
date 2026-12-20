@@ -285,6 +285,7 @@ _DASHBOARD_HTML = """<!doctype html>
       <span class="pill" id="thermalPill"><span class="k">Temp</span><span id="thermalVal" class="num">--</span></span>
       <span class="pill" id="batteryPill"><span class="k">Batt</span><span id="batteryVal" class="num">--</span></span>
       <button class="pill" id="powerPill" onclick="cyclePower()" style="cursor:pointer;" title="Click to switch power profile (Auto / Eco / Performance)"><span class="k">Power</span><span id="powerVal">Auto</span></button>
+      <button class="pill" id="brainPill" onclick="toggleBrain()" style="cursor:pointer;" title="Switch AI speed: Smart (1.5B) / Fast (0.5B)"><span class="k">AI</span><span id="brainVal">Smart</span></button>
       <a class="pill" href="/wiring" target="_blank" style="text-decoration:none;" title="Open interactive hardware wiring diagram">Wiring</a>
     </div>
     <button class="estop-top" onclick="sendEstop()">E-STOP</button>
@@ -373,9 +374,10 @@ _DASHBOARD_HTML = """<!doctype html>
         <button id="btnManual" onclick="setMode('manual')">Manual</button>
         <button id="btnAuto" onclick="setMode('autonomous')">Auto AI</button>
         <button id="btnFollow" onclick="setMode('follow')">Follow</button>
-        <button id="btnGps" onclick="setMode('gps_follow')">Phone</button>
+        <button id="btnCome" onclick="postApi('/api/come_to_me', {})" title="Trace your phone Bluetooth signal and come find you">Come</button>
+        <button id="btnGps" onclick="setMode('gps_follow')">GPS</button>
         <button id="btnSentry" onclick="setMode('sentry')">Sentry</button>
-        <button onclick="sendEstop()" style="color:#fca5a5;">E-Stop</button>
+        <button onclick="sendEstop()" style="color:#fca5a5;">Stop</button>
       </div>
 
       <div class="pad">
@@ -399,6 +401,9 @@ _DASHBOARD_HTML = """<!doctype html>
       </div>
       <div class="row">
         <label class="switch"><input id="safetyBypass" type="checkbox" onchange="postApi('/api/safety', {bypass: this.checked})" /><span class="track"></span>Bypass ToF safety</label>
+        <button class="btn sm" id="btnHl" onclick="cycleHeadlights()" style="margin-left:auto;">HL: Auto</button>
+        <button class="btn sm" id="btnHz" onclick="toggleHazard()">Haz</button>
+        <button class="btn sm" id="btnUg" onclick="toggleUnderglow()">Glow</button>
       </div>
       <div class="divider"></div>
       <div class="row">
@@ -599,12 +604,22 @@ _DASHBOARD_HTML = """<!doctype html>
     }
 
     function setMode(mode) { postApi('/api/mode', {mode}); }
-    let curPowerProfile = 'auto';
+    let curPowerProfile = 'auto', curBrain = 'smart', curLights = {headlights: 'auto', hazard: false, underglow: 'off'};
     function cyclePower() {
       const order = ['auto', 'eco', 'performance'];
       const next = order[(order.indexOf(curPowerProfile) + 1) % order.length];
       postApi('/api/power', {profile: next});
     }
+    function toggleBrain() {
+      postApi('/api/ai_model', {size: curBrain === 'fast' ? 'smart' : 'fast'});
+    }
+    function cycleHeadlights() {
+      const order = ['auto', 'low', 'high', 'off'];
+      const next = order[(order.indexOf(curLights.headlights) + 1) % order.length];
+      postApi('/api/lights', {headlights: next});
+    }
+    function toggleHazard() { postApi('/api/lights', {hazard: !curLights.hazard}); }
+    function toggleUnderglow() { postApi('/api/lights', {underglow: curLights.underglow === 'on' ? 'off' : 'on'}); }
     function sendEstop() { stopJog(); postApi('/api/estop', {}); }
     function speakText() {
       const el = document.getElementById('chatText');
@@ -727,7 +742,7 @@ _DASHBOARD_HTML = """<!doctype html>
       return '';
     }
 
-    const modeNames = {idle: 'Idle', manual: 'Manual', autonomous: 'Auto AI', follow: 'Follow', gps_follow: 'To phone', sentry: 'Sentry'};
+    const modeNames = {idle: 'Idle', manual: 'Manual', autonomous: 'Auto AI', follow: 'Follow', come_to_me: 'Come to me', gps_follow: 'To GPS', sentry: 'Sentry'};
     phoneLink.innerHTML = `Phone beacon <a href="https://${esc(location.hostname)}:8443/phone" target="_blank" style="color:var(--accent);text-decoration:none;">https://${esc(location.hostname)}:8443/phone</a>`;
 
     const camImg = document.getElementById('camImg');
@@ -772,6 +787,7 @@ _DASHBOARD_HTML = """<!doctype html>
         btnManual.classList.toggle('active', d.mode === 'manual');
         btnAuto.classList.toggle('active', d.mode === 'autonomous');
         btnFollow.classList.toggle('active', d.mode === 'follow');
+        btnCome.classList.toggle('active', d.mode === 'come_to_me');
         btnGps.classList.toggle('active', d.mode === 'gps_follow');
         btnSentry.classList.toggle('active', d.mode === 'sentry');
 
@@ -793,6 +809,14 @@ _DASHBOARD_HTML = """<!doctype html>
         const pLabel = curPowerProfile === 'performance' ? 'Perf' : (curPowerProfile === 'eco' ? 'Eco' : (pwr.eco ? 'Auto · Eco' : 'Auto'));
         powerVal.textContent = pLabel;
         powerPill.dataset.tone = pwr.eco ? 'ok' : (curPowerProfile === 'performance' ? 'warn' : '');
+        curBrain = d.ai_model || 'smart';
+        brainVal.textContent = curBrain === 'fast' ? 'Fast 0.5B' : 'Smart 1.5B';
+        if (d.lights) {
+          curLights = d.lights;
+          btnHl.textContent = 'HL: ' + (curLights.headlights || 'auto').replace(/^./, c => c.toUpperCase());
+          btnHz.classList.toggle('primary', !!curLights.hazard);
+          btnUg.classList.toggle('primary', curLights.underglow === 'on');
+        }
         if (d.drive_speed != null && document.activeElement !== speedSlider) {
           const pct = Math.round(Number(d.drive_speed) * 100);
           speedSlider.value = pct;
@@ -917,16 +941,23 @@ _DASHBOARD_HTML = """<!doctype html>
       carBody.style.transform = `rotate(${(moving ? steer * Math.sign(thr) * 7 : 0).toFixed(1)}deg)`;
       speedLines.setAttribute('opacity', Math.max(0, (Math.abs(thr) - 0.25) / 0.6).toFixed(2));
 
-      hlL.style.fill = hlR.style.fill = active ? '#fff6c8' : '#3a4252';
-      beamL.setAttribute('opacity', active && thr >= 0 ? 0.55 : 0);
-      beamR.setAttribute('opacity', active && thr >= 0 ? 0.55 : 0);
-      const braking = active && !moving;
+      const lt = d.lights || {};
+      const hlOn = lt.hl_pwm > 0 || (active && lt.headlights !== 'off');
+      const hlHigh = lt.headlights === 'high';
+      const hzBlink = !!lt.hazard;
+      const ugOn = lt.ug_pwm > 0 || lt.underglow === 'on';
+      hlL.style.fill = hlR.style.fill = hlOn ? (hlHigh ? '#ffffff' : '#fff6c8') : '#3a4252';
+      beamL.setAttribute('opacity', hlOn && thr >= 0 ? (hlHigh ? 0.85 : 0.55) : 0);
+      beamR.setAttribute('opacity', hlOn && thr >= 0 ? (hlHigh ? 0.85 : 0.55) : 0);
+      bodyShell.style.filter = ugOn ? 'drop-shadow(0 0 8px rgba(76,141,255,0.75))' : '';
+      const braking = (active && !moving) || lt.tl_pwm >= 200;
       tlL.style.fill = tlR.style.fill = thr < -0.03 ? '#f4f6fb' : (braking ? '#ff3b3b' : '#5a1414');
-      tlBar.style.fill = braking ? '#ff3b3b' : (active ? '#dc2626' : '#5a1414');
-      indFL.classList.toggle('blink', steer < -0.25); indRL.classList.toggle('blink', steer < -0.25);
-      indFR.classList.toggle('blink', steer > 0.25); indRR.classList.toggle('blink', steer > 0.25);
-      [indFL, indRL].forEach(el => el.style.fill = steer < -0.25 ? '#f5a524' : '#3a2a10');
-      [indFR, indRR].forEach(el => el.style.fill = steer > 0.25 ? '#f5a524' : '#3a2a10');
+      tlBar.style.fill = braking ? '#ff3b3b' : (active || hlOn ? '#dc2626' : '#5a1414');
+      const blinkL = hzBlink || steer < -0.25, blinkR = hzBlink || steer > 0.25;
+      indFL.classList.toggle('blink', blinkL); indRL.classList.toggle('blink', blinkL);
+      indFR.classList.toggle('blink', blinkR); indRR.classList.toggle('blink', blinkR);
+      [indFL, indRL].forEach(el => el.style.fill = blinkL ? '#f5a524' : '#3a2a10');
+      [indFR, indRR].forEach(el => el.style.fill = blinkR ? '#f5a524' : '#3a2a10');
       door.style.transform = d.door_open ? 'rotate(-65deg)' : 'rotate(0deg)';
       scanner.style.animationDuration = moving ? '0.7s' : (active ? '1.1s' : '1.8s');
 
@@ -1305,93 +1336,212 @@ _DASHBOARD_HTML = """<!doctype html>
 """
 
 
+_MANIFEST_JSON = json.dumps({
+    "name": "Bee AI Car",
+    "short_name": "Bee Car",
+    "start_url": "/phone",
+    "display": "standalone",
+    "background_color": "#0b0d11",
+    "theme_color": "#0b0d11",
+    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}],
+})
+
+_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+    '<rect width="128" height="128" rx="28" fill="#4c8dff"/>'
+    '<text x="64" y="82" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="56" fill="#fff">B</text>'
+    '</svg>'
+)
+
 _PHONE_HTML = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="theme-color" content="#0b0d11" />
-  <title>AI Car · Phone beacon</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <title>Bee · Companion App</title>
   <style>
-    :root { --bg:#0b0d11; --card:#151920; --card2:#1a1f28; --field:#0b0d11; --border:#242a35; --text:#eef1f6; --muted:#8a93a6; --faint:#5c6476; --accent:#4c8dff; --ok:#22c55e; --danger:#ef4444; }
+    :root { --bg:#0b0d11; --card:#151920; --card2:#1a1f28; --field:#0b0d11; --border:#242a35; --text:#eef1f6; --muted:#8a93a6; --faint:#5c6476; --accent:#4c8dff; --ok:#22c55e; --warn:#f5a524; --danger:#ef4444; }
     * { box-sizing: border-box; }
     body { margin:0; font-family:"Inter","Segoe UI",system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); -webkit-font-smoothing:antialiased; }
-    .wrap { max-width:460px; margin:0 auto; padding:22px 18px 30px; display:flex; flex-direction:column; gap:14px; }
+    .wrap { max-width:480px; margin:0 auto; padding:16px 14px 36px; display:flex; flex-direction:column; gap:12px; }
     .brand { display:flex; align-items:center; gap:12px; }
-    .logo { width:38px; height:38px; border-radius:11px; background:var(--accent); display:grid; place-items:center; font-weight:800; font-size:14px; color:#fff; }
-    h1 { font-size:17px; margin:0; } .brand small { color:var(--muted); font-size:12.5px; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; }
-    .label { font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--faint); }
-    .val { font-variant-numeric:tabular-nums; font-size:15px; font-weight:600; margin-top:6px; }
-    .sub { color:var(--muted); font-size:13px; margin-top:4px; }
-    .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-    .tile { background:var(--field); border:1px solid var(--border); border-radius:12px; padding:12px; }
-    button { width:100%; padding:16px; border-radius:13px; border:1px solid transparent; font:inherit; font-size:15px; font-weight:700; cursor:pointer; }
+    .logo { width:40px; height:40px; border-radius:12px; background:var(--accent); display:grid; place-items:center; font-weight:800; font-size:17px; color:#fff; flex:none; }
+    h1 { font-size:18px; margin:0; } .brand small { color:var(--muted); font-size:12px; }
+    .batt { margin-left:auto; font-size:12px; font-weight:700; padding:6px 10px; border-radius:999px; background:var(--card); border:1px solid var(--border); }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; }
+    .label { font-size:10px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--faint); }
+    .val { font-variant-numeric:tabular-nums; font-size:15px; font-weight:700; margin-top:4px; }
+    .sub { color:var(--muted); font-size:12.5px; margin-top:4px; line-height:1.4; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .grid4 { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+    .tile { background:var(--field); border:1px solid var(--border); border-radius:11px; padding:10px; }
+    .bar { height:6px; border-radius:99px; background:#1f2530; overflow:hidden; margin-top:8px; }
+    .bar i { display:block; height:100%; width:0%; background:linear-gradient(90deg,var(--warn),var(--ok)); transition:width .35s; }
+    button { border-radius:12px; border:1px solid var(--border); background:var(--card2); color:var(--text); font:inherit; font-size:14px; font-weight:600; padding:11px; cursor:pointer; }
     button:active { transform:translateY(1px); }
-    .go { background:var(--accent); color:#fff; }
-    .drive { background:var(--card2); color:var(--text); border-color:#2e3542; }
-    .stop { background:var(--danger); color:#fff; letter-spacing:.06em; box-shadow:0 8px 22px rgba(239,68,68,.28); }
-    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:7px; vertical-align:1px; }
-    .dot.on { background:var(--ok); box-shadow:0 0 0 3px rgba(34,197,94,.18); }
+    button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+    .hero { width:100%; padding:18px; font-size:17px; font-weight:800; letter-spacing:.02em; background:linear-gradient(135deg,#2563eb,#4c8dff); border:none; color:#fff; box-shadow:0 10px 26px rgba(76,141,255,.32); border-radius:15px; }
+    .stop { width:100%; padding:15px; font-size:15px; font-weight:800; letter-spacing:.06em; background:var(--danger); border:none; color:#fff; border-radius:14px; box-shadow:0 8px 20px rgba(239,68,68,.28); }
+    .row { display:flex; gap:8px; margin-top:8px; }
+    input[type=text] { flex:1; min-width:0; background:var(--field); color:var(--text); border:1px solid var(--border); border-radius:11px; padding:10px 12px; font:inherit; font-size:14px; }
+    .dev { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 10px; border-radius:10px; background:var(--field); border:1px solid var(--border); margin-top:6px; font-size:13px; }
+    .dev.bound { border-color:var(--ok); }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--faint); margin-right:6px; vertical-align:1px; }
+    .dot.on { background:var(--ok); box-shadow:0 0 0 3px rgba(34,197,94,.2); }
+    .chat { max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+    .msg { padding:8px 10px; border-radius:11px; font-size:13px; line-height:1.35; background:var(--field); border:1px solid var(--border); }
+    .msg.u { align-self:flex-end; background:#1d335c; border-color:#2c4d89; max-width:85%; }
+    .sm { font-size:12px; padding:9px 6px; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="brand"><div class="logo">AI</div><div><h1>Phone beacon</h1><small>Lead the car to your phone's GPS</small></div></div>
-
-    <div class="card">
-      <div class="label">Your phone</div>
-      <div class="val"><span class="dot" id="beaconDot"></span><span id="myPos">Not sharing yet</span></div>
-      <div class="sub">Keep this page open outdoors while the car drives to you.</div>
+    <div class="brand">
+      <div class="logo">B</div>
+      <div><h1>Bee Companion</h1><small>S23 Ultra · Come to Me &amp; Control</small></div>
+      <div class="batt" id="battPill">--%</div>
     </div>
 
-    <button class="go" onclick="startBeacon()">Start sharing my location</button>
-    <button class="drive" onclick="fetch('/api/mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'gps_follow'})})">Drive car to me</button>
+    <button class="hero" onclick="callBeeToMe()">CALL BEE TO ME</button>
+    <div class="grid2">
+      <button onclick="setMode('follow')">Follow Me</button>
+      <button onclick="setMode('idle')">Park / Idle</button>
+    </div>
 
     <div class="card">
-      <div class="label">Car</div>
-      <div class="grid" style="margin-top:10px;">
-        <div class="tile"><div class="label">Mode</div><div class="val" id="carMode">--</div></div>
-        <div class="tile"><div class="label">Distance</div><div class="val" id="carDist">--</div></div>
+      <div class="label">Live Homing &amp; Signal</div>
+      <div class="grid2" style="margin-top:8px;">
+        <div class="tile"><div class="label">Status</div><div class="val" id="carMode">--</div></div>
+        <div class="tile"><div class="label">Signal (BLE)</div><div class="val" id="rssiVal">--</div></div>
       </div>
-      <div class="sub" id="carPos">Connecting...</div>
+      <div class="bar"><i id="rssiBar"></i></div>
+      <div class="sub" id="homingSub">Bind your S23 Ultra below so Bee can trace your signal from another room.</div>
     </div>
 
-    <button class="stop" onclick="fetch('/api/estop',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})">E-STOP CAR</button>
+    <div class="card">
+      <div class="label">Bind Your Phone (Bluetooth)</div>
+      <div class="sub" id="boundInfo">No phone bound yet. Pair your S23 Ultra once with <b>orangepizero3w</b> in Android Bluetooth, then tap Scan.</div>
+      <div class="row">
+        <button onclick="scanBle()" style="flex:1;">Scan Nearby Bluetooth</button>
+        <button onclick="startGps()" id="gpsBtn">GPS</button>
+      </div>
+      <div class="row">
+        <input id="customName" type="text" placeholder="Or phone BT name (e.g. S23 Ultra)" />
+        <button onclick="bindByName()">Save</button>
+      </div>
+      <div id="bleList"></div>
+    </div>
+
+    <div class="card">
+      <div class="label">Car Lights</div>
+      <div class="grid4" style="margin-top:8px;">
+        <button class="sm" id="pHlAuto" onclick="setLights({headlights:'auto'})">Auto</button>
+        <button class="sm" id="pHlLow" onclick="setLights({headlights:'low'})">Low</button>
+        <button class="sm" id="pHlHigh" onclick="setLights({headlights:'high'})">High</button>
+        <button class="sm" id="pHlOff" onclick="setLights({headlights:'off'})">Off</button>
+      </div>
+      <div class="grid2" style="margin-top:6px;">
+        <button class="sm" id="pHz" onclick="setLights({hazard: !lastLights.hazard})">Hazard Flashers</button>
+        <button class="sm" id="pUg" onclick="setLights({underglow: lastLights.underglow === 'on' ? 'off' : 'on'})">Underglow</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Chat with Bee</div>
+      <div class="chat" id="chatLog"></div>
+      <div class="row">
+        <input id="chatIn" type="text" placeholder="Ask Bee anything..." onkeydown="if(event.key==='Enter')sendChat()" />
+        <button onclick="sendChat()" class="on">Send</button>
+      </div>
+    </div>
+
+    <button class="stop" onclick="post('/api/estop',{})">E-STOP CAR</button>
   </div>
   <script>
-    let watchId = null;
-    function startBeacon() {
-      if (!navigator.geolocation) {
-        myPos.textContent = 'Location is not supported in this browser.';
-        return;
-      }
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      myPos.textContent = 'Waiting for GPS...';
-      watchId = navigator.geolocation.watchPosition(
-        async pos => {
-          const {latitude, longitude, accuracy} = pos.coords;
-          beaconDot.className = 'dot on';
-          myPos.textContent = `${latitude.toFixed(6)}, ${longitude.toFixed(6)} (±${Math.round(accuracy)} m)`;
-          await fetch('/api/target_gps', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({lat: latitude, lon: longitude, accuracy_m: accuracy})
-          });
-        },
-        err => { beaconDot.className = 'dot'; myPos.textContent = 'GPS error: ' + err.message; },
-        {enableHighAccuracy: true, maximumAge: 1000, timeout: 10000}
-      );
+    let lastLat = null, lastLon = null, gpsWatch = null, lastLights = {headlights:'auto', hazard:false, underglow:'off'};
+    const post = (url, body) => fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {})}).then(r => r.json()).catch(() => ({}));
+    const setMode = mode => post('/api/mode', {mode});
+    const setLights = obj => post('/api/lights', obj);
+    function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function callBeeToMe() {
+      const body = {};
+      if (lastLat != null && lastLon != null) { body.lat = lastLat; body.lon = lastLon; }
+      post('/api/come_to_me', body);
+    }
+    function startGps() {
+      if (!navigator.geolocation) return;
+      if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
+      gpsBtn.textContent = 'GPS...';
+      gpsWatch = navigator.geolocation.watchPosition(pos => {
+        const {latitude, longitude, accuracy} = pos.coords;
+        lastLat = latitude; lastLon = longitude;
+        gpsBtn.classList.add('on'); gpsBtn.textContent = 'GPS On';
+        post('/api/target_gps', {lat: latitude, lon: longitude, accuracy_m: accuracy});
+      }, () => { gpsBtn.textContent = 'GPS Err'; }, {enableHighAccuracy:true, maximumAge:1500, timeout:10000});
+    }
+    async function scanBle() {
+      bleList.innerHTML = '<div class="sub">Scanning Bluetooth for 10 seconds...</div>';
+      const poll = async () => {
+        const res = await post('/api/ble_devices', {scan: true, duration_s: 10});
+        const devs = res.devices || [];
+        if (!devs.length) { bleList.innerHTML = '<div class="sub">Scanning... make sure Bluetooth is ON on your S23 Ultra.</div>'; return; }
+        bleList.innerHTML = devs.map(d =>
+          `<div class="dev ${d.bound ? 'bound' : ''}">` +
+          `<div><b>${esc(d.name)}</b><div class="sub" style="margin:0;">${esc(d.mac)} · ${d.rssi} dBm</div></div>` +
+          `<button class="sm ${d.bound ? 'on' : ''}" onclick="bindPhone('${esc(d.mac)}','${esc(d.name)}')">${d.bound ? 'Bound' : 'Use'}</button></div>`
+        ).join('');
+      };
+      await poll(); setTimeout(poll, 2200); setTimeout(poll, 4800);
+    }
+    async function bindPhone(mac, name) {
+      await post('/api/ble_bind', {mac, name});
+      scanBle();
+    }
+    async function bindByName() {
+      const name = customName.value.trim();
+      if (!name) return;
+      await post('/api/ble_bind', {name});
+      customName.value = '';
+    }
+    function sendChat() {
+      const text = chatIn.value.trim();
+      if (!text) return;
+      post('/api/chat', {text});
+      chatIn.value = '';
     }
     setInterval(async () => {
       try {
         const d = await (await fetch('/api/status')).json();
-        const g = d.gps || {};
-        carMode.textContent = d.mode || '--';
-        carDist.textContent = g.distance_m != null ? g.distance_m.toFixed(1) + ' m' : '--';
-        carPos.textContent = g.car_lat != null ? `Car at ${g.car_lat.toFixed(5)}, ${g.car_lon.toFixed(5)}` : 'Car has no GPS fix yet';
-      } catch (e) { carPos.textContent = 'Car not reachable'; }
-    }, 600);
+        const hm = d.homing || {}, tgt = hm.target || {}, bat = d.battery || {};
+        battPill.textContent = bat.percent != null ? bat.percent + '%' : 'Wi-Fi';
+        carMode.textContent = (d.mode === 'come_to_me' ? hm.stage : d.mode) || '--';
+        const rssi = hm.rssi_dbm != null ? hm.rssi_dbm : tgt.rssi_dbm;
+        rssiVal.textContent = rssi != null ? `${Math.round(rssi)} dBm` : '--';
+        const pct = rssi != null ? Math.max(0, Math.min(100, (rssi + 95) / 55 * 100)) : 0;
+        rssiBar.style.width = pct.toFixed(0) + '%';
+        const bound = tgt.name || tgt.mac;
+        boundInfo.innerHTML = bound
+          ? `<span class="dot on"></span>Bound to <b>${esc(bound)}</b>${tgt.scanning ? ' · scanning' : ''}`
+          : 'No phone bound yet. Pair your S23 Ultra with <b>orangepizero3w</b> in Bluetooth, then tap Scan.';
+        homingSub.textContent = d.reason || 'Ready.';
+        if (d.lights) {
+          lastLights = d.lights;
+          pHlAuto.classList.toggle('on', d.lights.headlights === 'auto');
+          pHlLow.classList.toggle('on', d.lights.headlights === 'low');
+          pHlHigh.classList.toggle('on', d.lights.headlights === 'high');
+          pHlOff.classList.toggle('on', d.lights.headlights === 'off');
+          pHz.classList.toggle('on', !!d.lights.hazard);
+          pUg.classList.toggle('on', d.lights.underglow === 'on');
+        }
+        const msgs = (d.chat_log || []).slice(-5);
+        chatLog.innerHTML = msgs.map(m => `<div class="msg ${m.role === 'user' ? 'u' : ''}">${esc(m.text)}</div>`).join('');
+        chatLog.scrollTop = chatLog.scrollHeight;
+      } catch (e) { homingSub.textContent = 'Car not reachable'; }
+    }, 800);
   </script>
 </body>
 </html>
@@ -1548,10 +1698,16 @@ class CameraStreamServer:
         self._https_thread: Optional[threading.Thread] = None
         self._broadcaster = _JpegBroadcaster(camera, self.fps, self.jpeg_quality, frame_annotator)
 
+    @property
+    def has_viewers(self) -> bool:
+        return self._broadcaster._clients > 0
+
     def start(self) -> None:
         parent = self
         dashboard_body = _DASHBOARD_HTML.encode("utf-8")
         phone_body = _PHONE_HTML.encode("utf-8")
+        manifest_body = _MANIFEST_JSON.encode("utf-8")
+        icon_body = _ICON_SVG.encode("utf-8")
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -1704,6 +1860,18 @@ class CameraStreamServer:
                         self._send_html(dashboard_body)
                     elif path == "/phone":
                         self._send_html(phone_body)
+                    elif path == "/manifest.json":
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/manifest+json")
+                        self.send_header("Content-Length", str(len(manifest_body)))
+                        self.end_headers()
+                        self.wfile.write(manifest_body)
+                    elif path == "/icon.svg":
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "image/svg+xml")
+                        self.send_header("Content-Length", str(len(icon_body)))
+                        self.end_headers()
+                        self.wfile.write(icon_body)
                     elif path == "/wiring":
                         w_file = Path(__file__).resolve().parent.parent.parent / "docs" / "wiring_diagram.html"
                         if w_file.exists():

@@ -59,6 +59,7 @@ class CameraStream:
         self._cached_frame: Optional[np.ndarray] = None
         self._running = False
         self._low_power = False
+        self._low_power_sleep_s = 0.12
         self._thread: Optional[threading.Thread] = None
 
     def _load_config(self) -> None:
@@ -95,9 +96,10 @@ class CameraStream:
     def connected(self) -> bool:
         return self._cap is not None
 
-    def set_low_power(self, enabled: bool) -> None:
+    def set_low_power(self, enabled: bool, sleep_s: float = 0.12) -> None:
         """Slow down camera polling in eco/idle mode to save CPU and USB power."""
         self._low_power = bool(enabled)
+        self._low_power_sleep_s = max(0.05, float(sleep_s))
 
     def _open(self) -> bool:
         if not Path(f"/dev/video{self.index}").exists():
@@ -145,7 +147,7 @@ class CameraStream:
                     self._latest_t = time.monotonic()
                     self._seq += 1
                 if self._low_power:
-                    time.sleep(0.12)
+                    time.sleep(self._low_power_sleep_s)
             else:
                 failures += 1
                 if failures >= 100:

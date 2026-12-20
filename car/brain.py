@@ -40,6 +40,7 @@ from car.hal.esp32_bridge import Esp32Bridge
 from car.hal.servo import LinearServo
 from car.health import HealthMonitor
 from car.nav.gps_nav import GpsNavigator
+from car.nav.homing import BleRssiTracker, ComeToMeNavigator
 from car.safety import SafetyDecision, SafetySupervisor
 from car.sensors.gps import GpsFix, NmeaGpsReader, QMC5883LCompass
 from car.sensors.vl53l0x import DualVL53L0X, ToFReading
@@ -86,6 +87,10 @@ class AutonomousCar:
         self.gps_nav = GpsNavigator(
             arrival_radius_m=self.settings.gps_arrival_m,
         )
+        self.ble_tracker = BleRssiTracker(
+            config_path=self.settings.models_dir.parent / "config" / "phone_beacon.json"
+        )
+        self.homing_nav = ComeToMeNavigator(target_label=self.settings.follow_target_class)
         self.stt: Optional[VoskListener] = None
         self.llm: Optional[LocalLLMBrain] = None
         self.stream_server: Optional[CameraStreamServer] = None
@@ -105,6 +110,10 @@ class AutonomousCar:
         self._voice_drive_until = 0.0
         self._manual_mood: Optional[str] = None
         self._door_open = False
+        self._lights: dict[str, Any] = {"headlights": "auto", "hazard": False, "underglow": "off"}
+        self._cam_luma: Optional[float] = None
+        self._ai_size: str = self.settings.llm_size
+        self._ai_reloading = False
         self._target_lat: Optional[float] = None
         self._target_lon: Optional[float] = None
         self._chat_log: deque[dict[str, str]] = deque(maxlen=16)
@@ -144,6 +153,9 @@ class AutonomousCar:
             "memory_count": 0,
             "battery": {"voltage_v": None, "percent": None},
             "power": {"profile": self.settings.power_profile, "eco": False},
+            "lights": {"headlights": "auto", "hazard": False, "underglow": "off", "hl_pwm": 0, "tl_pwm": 0, "ug_pwm": 0},
+            "homing": {"stage": "IDLE", "rssi_dbm": None, "target": {}},
+            "ai_model": self.settings.llm_size,
             "drive_speed": 0.55,
             "safety_bypass": False,
             "esp32": {"connected": False, "port": None, "safety": None},
@@ -180,7 +192,7 @@ class AutonomousCar:
         self._wake_until: float = 0.0
         self._chat_mode = False
         self._chat_mode_until: float = 0.0
-        self._chat_mode_ttl_s: float = 90.0
+        self._chat_mode_ttl_s: float = 300.0
         self._snapshot_dir = self.settings.models_dir.parent / "snapshots"
         self._last_low_batt_alert_t: float = 0.0
         self._last_thermal_alert_t: float = 0.0
@@ -208,6 +220,16 @@ class AutonomousCar:
                 url = str(data.get("lan_llm_url", url) or "").strip()
                 model = str(data.get("lan_llm_model", model) or model).strip()
                 timeout_s = float(data.get("lan_timeout_s", timeout_s))
+            except Exception:
+                pass
+        # Load ai.json LLM size override if persisted
+        ai_cfg = self.settings.ai_config_path
+        if ai_cfg.exists():
+            try:
+                ai_data = json.loads(ai_cfg.read_text(encoding="utf-8"))
+                saved_sz = str(ai_data.get("llm_size", "")).lower().strip()
+                if saved_sz in ("fast", "smart"):
+                    self._ai_size = saved_sz
             except Exception:
                 pass
         return LanLLMClient(url=url, model=model, style=self.settings.voice_style, timeout_s=timeout_s) if url else None
@@ -321,13 +343,28 @@ class AutonomousCar:
         except Exception as exc:
             print(f"[WARN] YOLO unavailable: {exc}")
 
-        # Start Vosk offline voice listener if mic & model exist
+        # Start Vosk offline voice listener with instant fast-command bypass (~10 ms)
+        def _is_instant_voice_cmd(raw: str) -> bool:
+            cmd = extract_wake_command(raw)
+            if cmd is None:
+                with self._state_lock:
+                    in_active = self._mode != "idle"
+                if not in_active:
+                    return False
+                cmd = raw
+            if not cmd:
+                return True
+            if self.assistant.try_fast_music_control(cmd) is not None:
+                return True
+            return fast_reply(cmd, self.settings.voice_style) is not None
+
         try:
             stt = VoskListener(
                 self.settings.vosk_model_dir,
                 on_transcript=lambda txt: self._submit_ai_prompt(txt, who="Mic"),
                 card_name=self.settings.alsa_card_name,
                 whisper_model_dir=self.settings.whisper_model_dir,
+                fast_check=_is_instant_voice_cmd,
             )
             if stt.start():
                 self.stt = stt
@@ -356,9 +393,11 @@ class AutonomousCar:
         except Exception as exc:
             print(f"[WARN] Compass unavailable: {exc}")
 
-        # Load the local LLM in background so web dashboard comes up immediately
+        # Load local LLM and warm up Piper TTS in background so dashboard opens immediately
         self._llm_thread = threading.Thread(target=self._load_llm, name="llm-loader", daemon=True)
         self._llm_thread.start()
+        if self.voice.piper_available:
+            threading.Thread(target=self.voice.warm_up, name="piper-warmup", daemon=True).start()
         self._ai_thread = threading.Thread(target=self._ai_worker, name="ai-worker", daemon=True)
         self._ai_thread.start()
 
@@ -379,21 +418,59 @@ class AutonomousCar:
             ip = detect_local_ip()
             print(f"PC Control App ready: http://{ip}:{self._stream_port}/ (HTTPS https://{ip}:{self._stream_port + 363}/)")
 
-    def _load_llm(self) -> None:
-        self._pin_big_cores()
+    def _model_path_for_size(self, size: str) -> Path:
+        fast = self.settings.models_dir / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+        if size == "fast" and fast.exists():
+            return fast
+        return self.settings.models_dir / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+
+    def _switch_llm_size(self, size: str) -> tuple[bool, str]:
+        target = "fast" if size == "fast" else "smart"
+        if target == self._ai_size and self.llm is not None and not self._ai_reloading:
+            return True, f"Already using {target} brain."
+        if self._ai_reloading:
+            return False, "Brain switch already in progress."
+        self._ai_size = target
         try:
-            brain = LocalLLMBrain(self.settings.llm_model_path, style=self.settings.voice_style)
+            cfg = self.settings.ai_config_path
+            data = json.loads(cfg.read_text(encoding="utf-8")) if cfg.exists() else {}
+            data["llm_size"] = target
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        threading.Thread(target=self._load_llm, kwargs={"announce": False, "size": target}, daemon=True).start()
+        return True, f"Switching to {target} brain."
+
+    def _load_llm(self, announce: bool = True, size: Optional[str] = None) -> None:
+        self._pin_big_cores()
+        self._ai_reloading = True
+        try:
+            chosen = size or self._ai_size
+            model_path = self._model_path_for_size(chosen)
+            old = self.llm
+            brain = LocalLLMBrain(model_path, style=self.settings.voice_style)
             if brain.available:
+                brain._warm_up()
                 self.assistant.llm = brain
                 self.llm = brain
-                print(f"Offline AI brain loaded ({self.settings.llm_model_path.name}).")
-                ready = "All systems online. I'm ready." if self.settings.voice_style == "kitt" else "I'm ready to talk!"
+                self._ai_size = chosen
+                if old is not None and old is not brain:
+                    old.close()
+                print(f"Offline AI brain loaded & warmed ({model_path.name}).")
+                ready = (
+                    "All systems online. I'm ready."
+                    if (announce and self.settings.voice_style == "kitt")
+                    else ("I'm ready to talk!" if announce else f"Switched to {chosen} brain ({model_path.name}).")
+                )
                 with self._state_lock:
                     self._chat_log.append({"role": "assistant", "who": "Car", "text": ready})
-                if self.voice.available:
+                if announce and self.voice.available:
                     self.voice.speak(ready)
         except Exception as exc:
             print(f"[WARN] Local LLM failed to load: {exc}")
+        finally:
+            self._ai_reloading = False
 
     def _soc_temp_c(self) -> Optional[float]:
         """Hottest SoC zone (CPU or NPU die) from the background health monitor."""
@@ -504,11 +581,20 @@ class AutonomousCar:
         spd_pct = int(round(getattr(self, "_drive_speed", 0.55) * 100))
         pwr_prof = getattr(getattr(self, "power", None), "profile", "auto")
         saf_str = "bypassed" if getattr(self, "_safety_bypass", False) else "active"
+        lt = getattr(self, "_lights", {"headlights": "auto", "hazard": False, "underglow": "off"})
+        lt_str = f"lights hl={lt['headlights']}, haz={'on' if lt['hazard'] else 'off'}, under={lt['underglow']}"
+        bt_str = ""
+        bt = getattr(self, "ble_tracker", None)
+        if bt is not None:
+            ti = bt.target_info()
+            if ti.get("name") or ti.get("mac"):
+                rssi = ti.get("rssi_dbm")
+                bt_str = f"; phone {ti.get('name') or ti.get('mac')} {f'{rssi}dBm' if rssi is not None else 'scanning'}"
         return (
             f"time {now_str}; {cam_str}; front {ahead}{rear_str}; "
             f"door {'open' if t['door_open'] else 'closed'}; mode {t['mode']}; "
-            f"speed {spd_pct}%; power {pwr_prof}; safety {saf_str}"
-            f"{batt_str}{temp_str}{mus_str}{t_str}; ESP32-D {esp_str}"
+            f"speed {spd_pct}%; power {pwr_prof}; safety {saf_str}; {lt_str}"
+            f"{batt_str}{temp_str}{mus_str}{t_str}{bt_str}; ESP32-D {esp_str}"
         )
 
     def _save_snapshot(self) -> Optional[str]:
@@ -549,7 +635,7 @@ class AutonomousCar:
 
     _VOICE_SOURCES = frozenset({"Mic", "Laptop mic"})
     _PROMPT_MAX_AGE_S = 15.0
-    _WAKE_WINDOW_S = 10.0
+    _WAKE_WINDOW_S = 15.0
 
     def _submit_ai_prompt(self, text: str, who: str = "User") -> None:
         clean = text.strip()
@@ -651,9 +737,10 @@ class AutonomousCar:
     def _pin_big_cores() -> None:
         try:
             avail = os.sched_getaffinity(0)
-            big = {c for c in (6, 7) if c in avail}
-            if big:
-                os.sched_setaffinity(0, big)
+            # Use cores 2..7 for 4-6 thread LLM prefill/decode; leave cores 0..1 free for 25 Hz driving/safety/HTTP/BLE
+            fast = {c for c in (2, 3, 4, 5, 6, 7) if c in avail}
+            if fast:
+                os.sched_setaffinity(0, fast)
         except OSError:
             pass
 
@@ -726,6 +813,9 @@ class AutonomousCar:
             self._chat_log.append({"role": "assistant", "who": tag, "text": _chat_text(resp)})
         if self.voice.available:
             self.voice.speak(resp.reply)
+        # Keep listening for natural multi-turn friend follow-ups without repeating "Hi Bee"
+        if who in self._VOICE_SOURCES:
+            self._wake_until = time.monotonic() + self._WAKE_WINDOW_S
 
     def _speak_streaming_reply(self, resp: AIResponse, tag: str, who: str = "User", user_text: str = "") -> None:
         """Show and speak each sentence as the LLM produces it, then run the requested action."""
@@ -760,6 +850,8 @@ class AutonomousCar:
         with self._state_lock:
             entry["text"] = _chat_text(resp)
         self._apply_ai_action(resp.action, resp.mood, resp.extra_actions)
+        if who in self._VOICE_SOURCES:
+            self._wake_until = time.monotonic() + self._WAKE_WINDOW_S
 
     def _start_voice_drive(self, thr_sign: float, steer: float, duration_s: float) -> None:
         with self._state_lock:
@@ -811,8 +903,34 @@ class AutonomousCar:
             if a and a != "none" and a not in actions:
                 actions.append(a)
         for act in actions:
-            if act in ("idle", "manual", "autonomous", "follow", "gps_follow", "sentry"):
+            if act in ("idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "sentry"):
                 self._handle_api_command("mode", {"mode": act})
+            elif act == "lights_on":
+                self._handle_api_command("lights", {"all": "on"})
+            elif act == "lights_off":
+                self._handle_api_command("lights", {"all": "off"})
+            elif act == "headlights_on":
+                self._handle_api_command("lights", {"headlights": "low"})
+            elif act == "headlights_off":
+                self._handle_api_command("lights", {"headlights": "off"})
+            elif act == "headlights_high":
+                self._handle_api_command("lights", {"headlights": "high"})
+            elif act == "headlights_low":
+                self._handle_api_command("lights", {"headlights": "low"})
+            elif act == "headlights_auto":
+                self._handle_api_command("lights", {"headlights": "auto"})
+            elif act == "hazard_on":
+                self._handle_api_command("lights", {"hazard": True})
+            elif act == "hazard_off":
+                self._handle_api_command("lights", {"hazard": False})
+            elif act == "underglow_on":
+                self._handle_api_command("lights", {"underglow": "on"})
+            elif act == "underglow_off":
+                self._handle_api_command("lights", {"underglow": "off"})
+            elif act == "brain_fast":
+                self._switch_llm_size("fast")
+            elif act == "brain_smart":
+                self._switch_llm_size("smart")
             elif act == "open_door":
                 self._handle_api_command("door", {"action": "open"})
             elif act == "close_door":
@@ -892,7 +1010,7 @@ class AutonomousCar:
     def _handle_api_command(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
         if action == "mode":
             mode = str(data.get("mode", "idle")).lower()
-            if mode not in ("idle", "manual", "autonomous", "follow", "gps_follow", "sentry"):
+            if mode not in ("idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "sentry"):
                 return {"ok": False, "error": "invalid mode"}
             with self._state_lock:
                 self._mode = mode
@@ -900,9 +1018,64 @@ class AutonomousCar:
                 self._jog_deadline = 0.0
                 self._voice_drive_until = 0.0
                 self._manual_mood = None
+            if mode == "come_to_me":
+                self.homing_nav.reset()
+                self.ble_tracker.set_active(True)
+            else:
+                self.ble_tracker.set_active(False)
             if mode == "idle" and self.motor is not None:
                 self.motor.coast()
             return {"ok": True, "mode": mode}
+
+        if action == "come_to_me":
+            if data.get("mac") or data.get("name"):
+                self.ble_tracker.bind_target(mac=data.get("mac"), name=data.get("name"))
+            if "lat" in data and "lon" in data:
+                try:
+                    with self._state_lock:
+                        self._target_lat = float(data["lat"])
+                        self._target_lon = float(data["lon"])
+                except (TypeError, ValueError):
+                    pass
+            self.power.note_activity()
+            res = self._handle_api_command("mode", {"mode": "come_to_me"})
+            self._announce_event("Car", "On my way! Tracing your signal and watching for obstacles.", beep_hz=880.0)
+            return {**res, "target": self.ble_tracker.target_info()}
+
+        if action == "ble_devices":
+            if data.get("scan", True):
+                self.ble_tracker.trigger_scan(duration_s=float(data.get("duration_s", 10.0)))
+            return {"ok": True, "devices": self.ble_tracker.list_devices(), "target": self.ble_tracker.target_info()}
+
+        if action == "ble_bind":
+            info = self.ble_tracker.bind_target(mac=data.get("mac"), name=data.get("name"))
+            return {"ok": True, "target": info}
+
+        if action == "lights":
+            with self._state_lock:
+                if data.get("all") == "on":
+                    self._lights["headlights"] = "low"
+                    self._lights["underglow"] = "on"
+                elif data.get("all") == "off":
+                    self._lights["headlights"] = "off"
+                    self._lights["hazard"] = False
+                    self._lights["underglow"] = "off"
+                if "headlights" in data:
+                    hl = str(data["headlights"]).lower()
+                    if hl in ("off", "low", "high", "auto"):
+                        self._lights["headlights"] = hl
+                if "hazard" in data:
+                    self._lights["hazard"] = bool(data["hazard"])
+                if "underglow" in data:
+                    ug = data["underglow"]
+                    self._lights["underglow"] = "on" if (ug is True or str(ug).lower() == "on") else "off"
+                out = dict(self._lights)
+            return {"ok": True, "lights": out}
+
+        if action == "ai_model":
+            sz = str(data.get("size", "smart")).lower()
+            ok, msg = self._switch_llm_size(sz)
+            return {"ok": ok, "size": self._ai_size, "message": msg}
 
         if action == "estop":
             self.power.note_activity()
@@ -1136,16 +1309,18 @@ class AutonomousCar:
                 has_motion=(t0 <= self._jog_deadline),
             )
             if self.camera is not None:
-                self.camera.set_low_power(in_eco)
+                has_view = bool(self.stream_server and self.stream_server.has_viewers)
+                self.camera.set_low_power(in_eco, sleep_s=(0.12 if has_view else 0.35))
             if self.vision_worker is not None:
-                # Throttle YOLO only in auto eco sleep (never during LLM chat so AI & vision/driving run in parallel);
-                # hard-pause only when camera is offline, thermally throttled, or forced into eco profile
+                # Pause YOLO when parked in eco sleep with nobody viewing the live stream (saves ~50% idle CPU/battery);
+                # wakes instantly when someone opens the dashboard, drives, uses come_to_me, or asks about vision
+                has_view = bool(self.stream_server and self.stream_server.has_viewers)
                 self.vision_worker.set_low_power(in_eco)
                 cam_off = (self.camera is None) or (not self.camera.connected)
                 want_pause = (
                     cam_off
                     or self.thermal.throttled
-                    or (in_eco and self.power.profile == "eco")
+                    or (in_eco and self._mode == "idle" and (not has_view or self.power.profile == "eco"))
                 )
                 if want_pause != self._yolo_paused:
                     self.vision_worker.set_paused(want_pause)
@@ -1186,7 +1361,9 @@ class AutonomousCar:
             }
 
             gaze_x: Optional[float] = None
-            if v_active and mode in ("manual", "autonomous", "follow", "gps_follow"):
+            homing_stage = "IDLE"
+            homing_rssi: Optional[float] = None
+            if v_active and mode in ("manual", "autonomous", "follow", "come_to_me", "gps_follow"):
                 # Voice/assistant directional driving uses camera + ToFs while respecting active safety limits
                 raw_thr = max(-0.55, min(1.0, v_thr)) * drive_speed
                 if raw_thr > 0.02:
@@ -1253,6 +1430,67 @@ class AutonomousCar:
                 if self.motor is not None:
                     self.motor.set_speed(applied_thr)
                 mood = "curious" if found else "listening"
+
+            elif mode == "come_to_me":
+                vis_steer, vis_clear = self._steer_with_camera_and_tof(dets, tof, allow_free_path=True)
+                homing_rssi = self.ble_tracker.latest_rssi(max_age_s=6.0)
+                if t0 < recover_until:
+                    req_thr = -0.45
+                    steer = recover_steer
+                    homing_stage = "RECOVER"
+                else:
+                    hcmd = self.homing_nav.step(
+                        now=t0,
+                        dets=dets,
+                        tof=tof,
+                        vis_steer=vis_steer,
+                        vis_clear=vis_clear,
+                        drive_speed=drive_speed,
+                        rssi_dbm=homing_rssi,
+                        gps_nav=self.gps_nav,
+                        gps_fix=gps_fix,
+                        target_lat=target_lat,
+                        target_lon=target_lon,
+                        compass_deg=compass_deg,
+                    )
+                    homing_stage = hcmd.stage
+                    if hcmd.arrived:
+                        if self.motor is not None:
+                            self.motor.brake()
+                        self.ble_tracker.set_active(False)
+                        with self._state_lock:
+                            self._mode = "idle"
+                        self._announce_event("Car", "I'm here! Need anything?", beep_hz=1046.0)
+                        applied_thr = 0.0
+                        steer = 0.0
+                        reason = "HOMING:ARRIVED"
+                        mood = "happy"
+                    else:
+                        req_thr = hcmd.throttle
+                        steer = hcmd.steer
+                if homing_stage != "ARRIVED":
+                    decision = self.safety.evaluate(req_thr, tof) if not safety_bypass else SafetyDecision(req_thr, "BYPASS", False, False, "curious")
+                    if t0 < recover_until and decision.obstacle_blocked:
+                        recover_until = t0
+                        applied_thr = 0.0
+                    elif (decision.cliff_detected or decision.obstacle_blocked) and t0 >= recover_until:
+                        if self.motor is not None:
+                            self.motor.brake()
+                        self.voice.beep_async(330 if decision.cliff_detected else 520, 0.12)
+                        if tof.front_left_mm is not None and tof.front_right_mm is not None:
+                            recover_steer = -0.85 if tof.front_left_mm < tof.front_right_mm else 0.85
+                        else:
+                            recover_steer = -0.8 if vis_steer >= 0 else 0.8
+                        recover_until = t0 + 0.55
+                        applied_thr = 0.0
+                    else:
+                        if self.steering is not None:
+                            self.steering.set_normalized(steer)
+                        if self.motor is not None:
+                            self.motor.set_speed(decision.safe_throttle)
+                        applied_thr = decision.safe_throttle
+                    reason = f"HOMING:{homing_stage} {decision.reason}".strip()
+                    mood = "curious" if homing_stage in ("APPROACH", "WARMER", "SCAN_PERSON") else decision.mood
 
             elif mode == "gps_follow":
                 # Check ToF front corners + camera/YOLO for centered obstacles
@@ -1382,6 +1620,27 @@ class AutonomousCar:
             if gaze_x is None:
                 gaze_x = steer
 
+            # Compute effective car lighting (headlights auto-on in dark room, brake boost on stop/reverse)
+            if self.camera is not None and self.camera.connected and not in_eco:
+                _fr = self.camera.get_frame()
+                if _fr is not None and _fr.size > 0:
+                    self._cam_luma = float(_fr[::24, ::24].mean())
+            with self._state_lock:
+                lt_state = dict(self._lights)
+            hl_mode = lt_state["headlights"]
+            if hl_mode == "high":
+                hl_pwm = 255
+            elif hl_mode == "low":
+                hl_pwm = 140
+            elif hl_mode == "auto":
+                hl_pwm = 140 if (self._cam_luma is not None and self._cam_luma < 75.0) else 0
+            else:
+                hl_pwm = 0
+            braking = (applied_thr < -0.04) or ("OBS:" in reason) or ("CLIFF:" in reason) or ("REAR_OBS:" in reason)
+            tl_pwm = 255 if braking else (95 if hl_pwm > 0 else 0)
+            ug_pwm = 0 if (in_eco or lt_state["underglow"] != "on") else 220
+            hz_on = bool(lt_state["hazard"])
+
             if self.esp32 is not None:
                 blk = 55 if in_eco else (235 if mood in ("speaking", "alert", "cliff_panic") else 200)
                 esp_req_thr = (jog_thr if (mode == "manual" and jog_active and jog_bypass) else applied_thr)
@@ -1394,6 +1653,10 @@ class AutonomousCar:
                     bypass_safety=(mode == "manual" and jog_bypass),
                     backlight=blk,
                     eco=in_eco,
+                    headlight_pwm=hl_pwm,
+                    taillight_pwm=tl_pwm,
+                    underglow_pwm=ug_pwm,
+                    hazard=hz_on,
                 )
             elif in_eco and mode == "idle":
                 if self.steering is not None:
@@ -1463,6 +1726,20 @@ class AutonomousCar:
                         "percent": esp_t.batt_pct if esp_t is not None else None,
                     },
                     "power": {"profile": self.power.profile, "eco": in_eco},
+                    "lights": {
+                        "headlights": hl_mode,
+                        "hazard": hz_on,
+                        "underglow": lt_state["underglow"],
+                        "hl_pwm": hl_pwm,
+                        "tl_pwm": tl_pwm,
+                        "ug_pwm": ug_pwm,
+                    },
+                    "homing": {
+                        "stage": homing_stage,
+                        "rssi_dbm": round(homing_rssi, 1) if homing_rssi is not None else None,
+                        "target": self.ble_tracker.target_info(),
+                    },
+                    "ai_model": self._ai_size,
                     "drive_speed": drive_speed,
                     "safety_bypass": safety_bypass,
                     "esp32": {
@@ -1472,7 +1749,7 @@ class AutonomousCar:
                     },
                 }
 
-            target_period = 0.10 if mode == "idle" else period
+            target_period = (0.25 if in_eco else 0.10) if mode == "idle" else period
             elapsed = time.monotonic() - t0
             if elapsed < target_period:
                 time.sleep(target_period - elapsed)
@@ -1574,6 +1851,7 @@ class AutonomousCar:
             self.gps.close()
         if self.compass is not None:
             self.compass.close()
+        self.ble_tracker.stop()
         if self.vision_worker is not None:
             self.vision_worker.stop()
         if self.stream_server is not None:
@@ -1603,7 +1881,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Orange Pi Zero 3W AI Autonomous Toy Car")
     parser.add_argument(
         "--mode",
-        choices=["idle", "manual", "autonomous", "follow", "gps_follow", "face-demo", "teleop"],
+        choices=["idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "face-demo", "teleop"],
         default="idle",
     )
     parser.add_argument("--no-stream", action="store_true", help="Disable PC Control Web App")
@@ -1620,7 +1898,7 @@ def main() -> None:
 
     try:
         car.start()
-        if args.mode in ("idle", "manual", "autonomous", "follow", "gps_follow"):
+        if args.mode in ("idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow"):
             car.run_control_loop(initial_mode=args.mode)
         elif args.mode == "face-demo":
             car.run_face_demo()

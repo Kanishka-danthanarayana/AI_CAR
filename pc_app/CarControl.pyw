@@ -35,7 +35,7 @@ DISCOVERY_PORT = 8766
 BEACON_PORT = 8767
 DISCOVERY_MAGIC = b"CAR_AGENT_DISCOVER"
 FALLBACK_HOSTS = ("orangepizero3w.local",)
-MODES = ("idle", "manual", "autonomous", "follow", "gps_follow", "face-demo")
+MODES = ("idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "face-demo")
 POLL_S = 3.0
 WEB_READY_TIMEOUT_S = 120.0
 
@@ -205,7 +205,7 @@ MONO = "Consolas"
 
 MODE_LABELS = {
     "idle": "Idle", "manual": "Manual", "autonomous": "Autonomous",
-    "follow": "Follow", "gps_follow": "GPS follow", "face-demo": "Face demo",
+    "follow": "Follow", "come_to_me": "Come to me", "gps_follow": "GPS follow", "face-demo": "Face demo",
 }
 
 

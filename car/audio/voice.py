@@ -210,8 +210,18 @@ class VoiceIO:
         self._piper: Optional[_PiperServer] = None
         if self.piper_available:
             assert self.piper_bin is not None and self.piper_model is not None
-            extra = ("--length_scale", "1.08", "--sentence_silence", "0.25") if style == "kitt" else ()
+            extra = ("--length_scale", "1.00", "--sentence_silence", "0.14") if style == "kitt" else ()
             self._piper = _PiperServer(self.piper_bin, self.piper_model, extra)
+
+    def warm_up(self) -> None:
+        """Pre-load the persistent Piper process so the first spoken reply responds in ~375 ms."""
+        if self._piper is None:
+            return
+        try:
+            with self._tts_lock:
+                self._piper.synthesize("Ready.")
+        except Exception:
+            pass
 
     @property
     def available(self) -> bool:

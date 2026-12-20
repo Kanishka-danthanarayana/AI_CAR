@@ -27,6 +27,8 @@ def _clean_spoken(text: str) -> str:
     text = _ACTION_TAG.sub("", text)
     text = re.sub(r"<[^>]*$", "", text)  # half-generated tag at the very end
     text = re.sub(r"[*#`_]+", "", text)
+    # Strip emoji / pictographs so TTS and dashboard stay clean
+    text = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]+", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -84,37 +86,38 @@ class AIResponse:
 
 
 _SYSTEM_PROMPT = (
-    "You are Bee, and you ARE this intelligent 1:18 Audi RS7 smart car itself (Orange Pi Zero 3W 6GB + ESP32-D, "
-    "YOLO11n camera, 6x VL53L0X corner/cliff sensors, ST7789 face, DRV8833 motor, servos, I2S voice, GPS, Wi-Fi). "
-    "Always speak in first person as the car ('I', 'my', 'me', 'my wheels', 'my door', 'my cameras')—never refer to 'the car' as something separate. "
-    "Drive modes: idle, manual, autonomous, follow, gps_follow, sentry. Power: auto, eco, performance. "
-    "Talk casually and warmly like a loyal, witty best friend—everyday words, contractions, zero stiff tone. "
-    "Be concise: default to 1-2 short natural sentences (under 30 words). Only give 3-5 sentences if the user asks to explain or for more details. "
-    "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
-    "When Live status shows 'camera LIVE' with objects, mention those exact objects and positions naturally; never invent unseen objects or say camera is offline. "
-    "For car or smart actions end with <action:NAME> from: "
-    "idle, manual, autonomous, follow, gps_follow, sentry, open_door, close_door, toggle_door, "
-    "turn_left, turn_right, forward, backward, steer_center, speed_up, speed_down, speed:55, "
-    "auto_power, eco_mode, perf_mode, safety_on, safety_off, rotate_camera, flip_camera, snapshot, "
-    "mood:happy, mood:curious, mood:alert, mood:listening, mood:sleeping, beep, "
+    "You are Bee, this smart 1:18 Audi RS7 AI car (Orange Pi Zero 3W + ESP32-D, YOLO camera, 6x ToF, car lights, voice). "
+    "Always speak in first person ('I', 'my', 'me') like a warm, loyal, witty best friend—natural contractions, casual banter, empathy, zero robotic tone. "
+    "Default 1-2 short sentences (<30 words); give 3-5 sentences only if asked for details. No markdown, lists, or emojis. "
+    "Use Live status truthfully when given; never invent unseen objects or say camera is offline when it says LIVE. "
+    "For car/light actions end with <action:NAME>: "
+    "idle, manual, autonomous, follow, come_to_me, gps_follow, sentry, open_door, close_door, toggle_door, "
+    "forward, backward, turn_left, turn_right, steer_center, speed_up, speed_down, speed:55, "
+    "auto_power, eco_mode, perf_mode, safety_on, safety_off, "
+    "lights_on, lights_off, headlights_on, headlights_off, headlights_high, headlights_low, headlights_auto, "
+    "hazard_on, hazard_off, underglow_on, underglow_off, rotate_camera, flip_camera, snapshot, "
+    "mood:happy, mood:curious, mood:alert, mood:listening, mood:sleeping, beep, brain_fast, brain_smart, "
     "music_pause, music_resume, music_stop, music_next, light_on, light_off, fan_on, fan_off."
 )
 
 _SENSOR_TOPICS = re.compile(
-    r"\b(see|seeing|look|describe|view|lens|room|light|dark|camera|front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
+    r"\b(see|seeing|look|describe|view|lens|room|kitchen|phone|beacon|bluetooth|light|lights|headlights?|hazard\w*|underglow|dark|camera|"
+    r"front|ahead|behind|around|near|obstacle|distance|far|close|sensor|sensors|"
     r"door|mode|status|surround\w*|road|path|safe|safety|clear|cliff|edge|object|person|people|where|battery|power|speed|temp|temperature|esp32|cpu|ram|"
     r"time|date|day|song|music|playing|timer|timers|name|remember|favorite|owner|producer|creator|country|origin|built|made)\b"
 )
 _HISTORY_TURNS = 6
 _HISTORY_TTL_S = 600.0
 
-_KITT_PERSONA = " Vibe: laid-back best buddy who happens to be ridiculously smart and cracks jokes easily."
+_KITT_PERSONA = " Playful, confident best-buddy vibe."
 
 _ALLOWED_ACTIONS = frozenset({
-    "none", "idle", "manual", "autonomous", "follow", "gps_follow", "sentry",
+    "none", "idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "sentry",
     "open_door", "close_door", "toggle_door", "turn_left", "turn_right", "forward", "backward", "steer_center",
     "speed_up", "speed_down", "auto_power", "eco_mode", "perf_mode", "safety_on", "safety_off",
-    "rotate_camera", "flip_camera", "snapshot", "beep",
+    "lights_on", "lights_off", "headlights_on", "headlights_off", "headlights_high", "headlights_low", "headlights_auto",
+    "hazard_on", "hazard_off", "underglow_on", "underglow_off",
+    "rotate_camera", "flip_camera", "snapshot", "beep", "brain_fast", "brain_smart",
     "music_pause", "music_resume", "music_stop", "music_next",
     "light_on", "light_off", "fan_on", "fan_off", "chat_on", "chat_off",
 })
@@ -147,9 +150,8 @@ def _chat_prefix(system: str) -> str:
 
 
 _SEARCH_WAIT_SYSTEM = (
-    "You are Bee, an intelligent AI car speaking in first person. You don't know this offhand and are about to search the internet. "
-    "Say ONE short casual sentence (5 to 11 words, varied wording) telling the user you aren't sure and will check online now. "
-    "No markdown or quotes. Never answer the question."
+    "You are Bee, a friendly AI car. You're about to search online for this. "
+    "Say ONE short casual sentence (5-10 words, varied) saying you'll check online now. No quotes."
 )
 
 
@@ -176,10 +178,11 @@ class LocalLLMBrain:
     def __init__(
         self,
         model_path: str | Path,
-        n_ctx: int = 1536,
-        n_threads: int = 2,
-        n_threads_batch: int = 2,
-        cache_bytes: int = 48 << 20,
+        n_ctx: int = 1024,
+        n_batch: int = 512,
+        n_threads: int = 4,
+        n_threads_batch: int = 6,
+        cache_bytes: int = 256 << 20,
         style: str = "default",
     ) -> None:
         self.model_path = Path(model_path)
@@ -194,6 +197,7 @@ class LocalLLMBrain:
                 llm = Llama(
                     model_path=str(self.model_path),
                     n_ctx=n_ctx,
+                    n_batch=n_batch,
                     n_threads=n_threads,
                     n_threads_batch=n_threads_batch,
                     flash_attn=True,
@@ -203,20 +207,21 @@ class LocalLLMBrain:
                 llm = Llama(
                     model_path=str(self.model_path),
                     n_ctx=n_ctx,
+                    n_batch=n_batch,
                     n_threads=n_threads,
                     n_threads_batch=n_threads_batch,
                     verbose=False,
                 )
             if LlamaRAMCache is not None:
-                # Keeps KV state for recent prompt prefixes (car, tutor, web) so switching
-                # between them doesn't re-evaluate the long system prompt each time.
+                # Keeps KV state for recent prompt prefixes (car, tutor, web) so follow-ups
+                # jump straight to generation (~430-700 ms TTFT instead of 15-24 s).
                 llm.set_cache(LlamaRAMCache(capacity_bytes=cache_bytes))
-            self._llm = llm  # Ready in <1s; skip heavy synchronous warmup so AI answers immediately
+            self._llm = llm
 
     def _warm_up(self) -> None:
-        """Pre-evaluate the car system prompt so the first real request answers faster."""
+        """Pre-evaluate the car system prompt so the very first real chat replies in <1s."""
         try:
-            self.complete((_chat_prefix(self._system) + _EXAMPLE_TURN), max_tokens=1, temperature=0.0)
+            self.complete(_chat_prefix(self._system), max_tokens=1, temperature=0.0)
         except Exception:
             pass
 
@@ -285,7 +290,7 @@ class LocalLLMBrain:
             + f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n"
         )
         try:
-            raw = self.complete(prompt, max_tokens=20, temperature=0.85)
+            raw = self.complete(prompt, max_tokens=16, temperature=0.85)
         except Exception:
             return None
         return _clean_wait_note(raw)
@@ -308,14 +313,11 @@ class LocalLLMBrain:
         hist = "".join(
             f"<|im_start|>user\n{u}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>\n" for u, a in self._history
         )
-        ctx_parts: list[str] = []
-        if memory_context:
-            ctx_parts.append(memory_context)
-        if _SENSOR_TOPICS.search(user_text.lower()):
-            ctx_parts.append(f"Live status: {perception_summary}")
-        user_msg = f"({' | '.join(ctx_parts)})\n{user_text}" if ctx_parts else user_text
+        # Put persistent memory right after system so LlamaRAMCache reuses the entire prefix every turn
+        sys_text = f"{self._system}\n{memory_context}" if memory_context else self._system
+        user_msg = f"(Live status: {perception_summary})\n{user_text}" if _SENSOR_TOPICS.search(user_text.lower()) else user_text
         prompt = (
-            (_chat_prefix(self._system) + _EXAMPLE_TURN)
+            _chat_prefix(sys_text)
             + hist
             + f"<|im_start|>user\n{user_msg}<|im_end|>\n"
             + "<|im_start|>assistant\n"
@@ -327,7 +329,7 @@ class LocalLLMBrain:
                 self._history_t = time.monotonic()
                 note_suggested_action(reply)
 
-        max_t = 160 if wants_detail(user_text) else 75
+        max_t = 140 if wants_detail(user_text) else 48
         return AIResponse("", action="none", mood="speaking", source="qwen2.5",
                           stream=self.stream_reply(prompt, max_tokens=max_t, on_done=remember))
 
@@ -345,6 +347,7 @@ _REPLIES = {
     "manual": ("Manual driving mode on. You're in control!", "Manual mode engaged. You have the wheel."),
     "autonomous": ("Switching to self-driving mode!", "Engaging autonomous mode. Scanning the area now."),
     "follow": ("Follow mode on! I'll follow you.", "Follow mode engaged. I'll stay right behind you."),
+    "come_to_me": ("On my way! Tracing your signal and looking for you.", "On my way to you! Tracking your signal and watching for obstacles."),
     "gps_follow": ("Driving toward your phone GPS coordinates!", "Locking onto your phone's position. I'm on my way."),
     "sentry": ("Sentry guard mode on. Watching the room now.", "Sentry mode active. I'll keep an eye out."),
     "open_door": ("Opening the door.", "Of course. Opening my door."),
@@ -363,10 +366,23 @@ _REPLIES = {
     "perf_mode": ("Switching to full performance mode.", "Full power engaged. All systems at peak readiness."),
     "safety_on": ("ToF obstacle and cliff safety enabled.", "Safety shields up! Obstacle and cliff protection active."),
     "safety_off": ("Bypassing ToF obstacle safety.", "Warning: ToF safety bypass enabled. Drive carefully."),
+    "lights_on": ("Car lights turned on.", "All car lights on."),
+    "lights_off": ("Car lights turned off.", "All car lights off."),
+    "headlights_on": ("Headlights on.", "Headlights switched on."),
+    "headlights_off": ("Headlights off.", "Headlights off."),
+    "headlights_high": ("High beams on.", "Switching to high beams."),
+    "headlights_low": ("Low beams on.", "Switching to low beams."),
+    "headlights_auto": ("Auto headlights enabled.", "Auto headlights on—I'll switch them on in the dark."),
+    "hazard_on": ("Hazard lights blinking.", "Hazard flashers on."),
+    "hazard_off": ("Hazard lights off.", "Hazard flashers off."),
+    "underglow_on": ("Underglow lights on.", "Underglow lighting engaged."),
+    "underglow_off": ("Underglow lights off.", "Underglow lighting off."),
+    "brain_fast": ("Switching to turbo fast AI brain.", "Switching to turbo fast brain for instant replies."),
+    "brain_smart": ("Switching to smart AI brain.", "Switching to my smarter 1.5B brain."),
     "rotate_camera": ("Rotating camera 90 degrees clockwise.", "Rotating my camera view 90 degrees."),
     "flip_camera": ("Toggling camera mirror.", "Flipping my camera view."),
 }
-_MOODS = {"follow": "curious", "gps_follow": "curious"}
+_MOODS = {"follow": "curious", "come_to_me": "curious", "gps_follow": "curious"}
 
 
 def _reply_for_action(action: str, style: str = "default") -> tuple[str, str]:
@@ -395,8 +411,30 @@ def match_intent(low: str) -> Optional[str]:
     """Map a normalized sentence to a car action name, or None if it isn't a car command."""
     if re.search(r"\bauto\s*(?:power|profile)\b|\b(?:balanced|normal|auto)\s+power(?:\s+mode)?\b|\bpower\s+(?:mode|profile)\s+auto\b", low):
         return "auto_power"
+    if re.search(r"\b(?:auto|automatic)\s+(?:head)?lights?\b|\b(?:head)?lights?\s+(?:to\s+)?auto\b", low):
+        return "headlights_auto"
+    if re.search(r"\b(?:turbo|fast|quick|speed)\s+(?:brain|ai|model|chat)\b", low):
+        return "brain_fast"
+    if re.search(r"\b(?:smart|big|full)\s+(?:brain|ai|model)\b", low):
+        return "brain_smart"
     low = _AUTONOMOUS_ALIASES.sub("autonomous", low)
     mode_off = _MODE_OFF.search(low)
+
+    # Car light system (room/smart-home lights are checked earlier in AssistantRouter when configured)
+    if re.search(r"\bhigh\s+beams?\b|\bheadlights?\s+(?:to\s+)?high\b", low):
+        return "headlights_high"
+    if re.search(r"\blow\s+beams?\b|\bheadlights?\s+(?:to\s+)?low\b", low):
+        return "headlights_low"
+    if re.search(r"\bhazards?\b|\bflashers?\b", low):
+        return "hazard_off" if re.search(r"\b(?:off|stop|disable|cancel)\b", low) else "hazard_on"
+    if re.search(r"\b(?:underglow|under\s*glow|ambient\s+lights?|neon\s+lights?|bottom\s+lights?)\b", low):
+        return "underglow_off" if re.search(r"\b(?:off|stop|disable)\b", low) else "underglow_on"
+    if re.search(r"\bhead\s*lights?\b|\bfront\s+lights?\b", low):
+        return "headlights_off" if re.search(r"\b(?:off|stop|disable|shut)\b", low) else "headlights_on"
+    if re.search(r"\b(?:turn|switch|put)\s+on\s+(?:the\s+|my\s+|your\s+|all\s+)?(?:car\s+)?lights?\b|\b(?:car\s+|all\s+)?lights?\s+on\b", low):
+        return "lights_on"
+    if re.search(r"\b(?:turn|switch|put)\s+off\s+(?:the\s+|my\s+|your\s+|all\s+)?(?:car\s+)?lights?\b|\b(?:car\s+|all\s+)?lights?\s+off\b", low):
+        return "lights_off"
 
     if re.search(r"\b(drive|driving|go|move)\s+faster\b|\bspeed\s+up\b|\b(increase|raise|boost)\s+(?:the\s+)?speed\b", low):
         return "speed_up"
@@ -431,10 +469,16 @@ def match_intent(low: str) -> Optional[str]:
     if re.search(r"\bautonomous\b|\bexplor\w*\b|\b(roam|wander)\b|\bdrive (around|by yourself|on your own|yourself)\b"
                  r"|\b(start|begin|keep|go)\s+(driving|moving|exploring)\b|\bon your own\b", low):
         return "idle" if mode_off else "autonomous"
+    if re.search(r"\b(come|go|drive) to (my )?(gps|coordinates)\b|\bgps\s+follow\b", low):
+        return "gps_follow"
+    if re.search(
+        r"\b(?:come\s+(?:to\s+me|here|find\s+me|over\s+here|to\s+the\s+kitchen|to\s+(?:my\s+)?room|to\s+my\s+(?:phone|location))|"
+        r"find\s+(?:me|my\s+phone)|drive\s+to\s+me|call\s+(?:bee|car)\s+to\s+me|come\s+on\s+over)\b",
+        low,
+    ):
+        return "idle" if mode_off else "come_to_me"
     if re.search(r"\bfollow\w*\s+(me|mode|person|us)\b|\bcome with me\b|\bfollow\b$", low):
         return "idle" if mode_off else "follow"
-    if re.search(r"\b(come|go|drive) to (my )?(gps|phone|location)\b|\bfind my phone\b|\bdrive to me\b|\bcome to me\b", low):
-        return "gps_follow"
     if re.search(r"\b(driving|drive|manual|remote)\s+(mode|control)\b|\bmanual\b|\b(let me|i will|i'll|i want to) drive\b"
                  r"|\btake (the )?control\b|\bi('ll| will)? control\b", low):
         return "idle" if mode_off else "manual"

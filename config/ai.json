@@ -1,5 +1,6 @@
 {
   "lan_llm_url": "",
   "lan_llm_model": "",
-  "lan_timeout_s": 2.5
+  "lan_timeout_s": 2.5,
+  "llm_size": "smart"
 }

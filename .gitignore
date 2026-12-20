@@ -15,6 +15,7 @@ logs/
 config/agent_token
 config/certs/
 config/bee_memory.json
+config/phone_beacon.json
 snapshots/
 
 # PlatformIO / IDE build artifacts

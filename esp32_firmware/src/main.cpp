@@ -44,19 +44,29 @@ static constexpr int PIN_SERVO_DOOR = 14;
 
 static constexpr int PIN_BATT_ADC   = 34;  // 2S LiPo -> 100k -> GPIO34 -> 47k -> GND
 
-// -------------------- PWM Channels --------------------
-static constexpr int CH_MOTOR_IN1   = 0;
-static constexpr int CH_MOTOR_IN2   = 1;
-static constexpr int CH_SERVO_STR   = 2;
-static constexpr int CH_SERVO_DOOR  = 3;
-static constexpr int CH_TFT_BLK     = 4;
+// Car light system PWM outputs
+static constexpr int PIN_LIGHT_HEAD  = 19;  // Front matrix headlights (always free)
+static constexpr int PIN_LIGHT_TAIL  = 25;  // Taillights/Brake (only when hasTcaMux == true)
+static constexpr int PIN_LIGHT_UNDER = 26;  // Ambient underglow (only when hasTcaMux == true)
 
-static constexpr int MOTOR_PWM_FREQ = 20000;
-static constexpr int MOTOR_PWM_BITS = 10;   // 0..1023
-static constexpr int SERVO_PWM_FREQ = 50;
-static constexpr int SERVO_PWM_BITS = 16;   // 0..65535 (20ms period)
-static constexpr int BLK_PWM_FREQ   = 5000;
-static constexpr int BLK_PWM_BITS   = 8;
+// -------------------- PWM Channels --------------------
+static constexpr int CH_MOTOR_IN1    = 0;
+static constexpr int CH_MOTOR_IN2    = 1;
+static constexpr int CH_SERVO_STR    = 2;
+static constexpr int CH_SERVO_DOOR   = 3;
+static constexpr int CH_TFT_BLK      = 4;
+static constexpr int CH_LIGHT_HEAD   = 5;
+static constexpr int CH_LIGHT_TAIL   = 6;
+static constexpr int CH_LIGHT_UNDER  = 7;
+
+static constexpr int MOTOR_PWM_FREQ  = 20000;
+static constexpr int MOTOR_PWM_BITS  = 10;   // 0..1023
+static constexpr int SERVO_PWM_FREQ  = 50;
+static constexpr int SERVO_PWM_BITS  = 16;   // 0..65535 (20ms period)
+static constexpr int BLK_PWM_FREQ    = 5000;
+static constexpr int BLK_PWM_BITS    = 8;
+static constexpr int LIGHT_PWM_FREQ  = 5000;
+static constexpr int LIGHT_PWM_BITS  = 8;
 
 // -------------------- Calibration & Thresholds --------------------
 static constexpr float MAX_THROTTLE      = 0.75f;
@@ -108,6 +118,11 @@ bool  targetDoorOpen = false;
 bool  bypassSafety   = false;
 bool  ecoMode        = false;
 uint8_t targetBlk    = 200;
+uint8_t targetHeadlight = 0;
+uint8_t targetTaillight = 0;
+uint8_t targetUnderglow = 0;
+bool    targetHazard    = false;
+bool    lightsRearAttached = false;
 String targetMood    = "sleeping";
 float targetGaze     = 0.0f;
 String statusBanner  = "BOOT";
@@ -461,6 +476,10 @@ static void handleJsonLine(const char *line) {
   if (!doc["b"].isNull())      bypassSafety   = ((int)doc["b"] != 0);
   if (!doc["g"].isNull())      targetGaze     = constrain((float)doc["g"], -1.0f, 1.0f);
   if (!doc["l"].isNull())      targetBlk      = (uint8_t)constrain((int)doc["l"], 0, 255);
+  if (!doc["hl"].isNull())     targetHeadlight = (uint8_t)constrain((int)doc["hl"], 0, 255);
+  if (!doc["tl"].isNull())     targetTaillight = (uint8_t)constrain((int)doc["tl"], 0, 255);
+  if (!doc["ug"].isNull())     targetUnderglow = (uint8_t)constrain((int)doc["ug"], 0, 255);
+  if (!doc["hz"].isNull())     targetHazard    = ((int)doc["hz"] != 0);
   if (!doc["p"].isNull())      ecoMode        = (String((const char *)doc["p"]) == "eco");
   if (!doc["m"].isNull())      targetMood     = String((const char *)doc["m"]);
 }
@@ -507,6 +526,10 @@ void setup() {
   ledcAttachPin(PIN_TFT_BLK, CH_TFT_BLK);
   setBacklight(180);
 
+  ledcSetup(CH_LIGHT_HEAD, LIGHT_PWM_FREQ, LIGHT_PWM_BITS);
+  ledcAttachPin(PIN_LIGHT_HEAD, CH_LIGHT_HEAD);
+  ledcWrite(CH_LIGHT_HEAD, 0);
+
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_BATT_ADC, ADC_11db);
 
@@ -517,6 +540,16 @@ void setup() {
   tft.fillScreen(tft.color565(8, 10, 16));
 
   initTofSensors();
+  // Only repurpose GPIO25/26 as taillight/underglow PWM when TCA9548A mux is detected
+  if (hasTcaMux) {
+    ledcSetup(CH_LIGHT_TAIL, LIGHT_PWM_FREQ, LIGHT_PWM_BITS);
+    ledcAttachPin(PIN_LIGHT_TAIL, CH_LIGHT_TAIL);
+    ledcWrite(CH_LIGHT_TAIL, 0);
+    ledcSetup(CH_LIGHT_UNDER, LIGHT_PWM_FREQ, LIGHT_PWM_BITS);
+    ledcAttachPin(PIN_LIGHT_UNDER, CH_LIGHT_UNDER);
+    ledcWrite(CH_LIGHT_UNDER, 0);
+    lightsRearAttached = true;
+  }
   lastPiCmdMs = 0;
 }
 
@@ -556,6 +589,18 @@ void loop() {
     uint8_t blk = ecoMode ? min((uint8_t)65, targetBlk) : targetBlk;
     if (lowBattLockout) blk = min((uint8_t)40, blk);
     setBacklight(blk);
+
+    // Drive car lighting system (hazard blinks @ 2 Hz; brake/reverse auto-boosts taillights)
+    bool hzOn = ((now / 250) % 2) == 0;
+    uint8_t hlOut = targetHazard ? (hzOn ? max((uint8_t)180, targetHeadlight) : (uint8_t)0) : targetHeadlight;
+    bool braking = (actualThrottle < -0.04f) || (safetyReason == "OBSTACLE_STOP") || (safetyReason == "CLIFF_DROP") || (safetyReason == "REAR_STOP");
+    uint8_t tlOut = braking ? (uint8_t)255 : (targetHazard ? (hzOn ? (uint8_t)220 : (uint8_t)0) : targetTaillight);
+    uint8_t ugOut = ecoMode ? (uint8_t)0 : targetUnderglow;
+    ledcWrite(CH_LIGHT_HEAD, hlOut);
+    if (lightsRearAttached) {
+      ledcWrite(CH_LIGHT_TAIL, tlOut);
+      ledcWrite(CH_LIGHT_UNDER, ugOut);
+    }
   }
 
   // ~15 Hz expressive ST7789 face update (only redraws on changes)
