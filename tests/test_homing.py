@@ -109,6 +109,56 @@ def main() -> None:
     st_obj = _json.loads(raw_st.decode("utf-8"))
     assert st_obj["m"] == "come_to_me" and st_obj["s"] == -61.4 and st_obj["hl"] == "high" and st_obj["hz"] == 1 and st_obj["b"] == 82
 
+    # 5b. Multiplexed Bluetooth RFCOMM tunnel loopback (full HTTP over single socket)
+    import socket as _sock
+    import threading as _thr
+    from http.server import BaseHTTPRequestHandler as _H, HTTPServer as _S
+    from car.nav.ble_gatt import (
+        FRAME_CLOSE, FRAME_DATA, FRAME_HEADER, FRAME_OPEN, FRAME_PING, FRAME_PONG,
+        _RfcommMuxSession, pack_frame, recv_exact,
+    )
+
+    class _EchoHandler(_H):
+        def log_message(self, *_a): return
+        def do_GET(self):
+            body = b"OK:" + self.path.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = _S(("127.0.0.1", 0), _EchoHandler)
+    srv_port = srv.server_address[1]
+    _thr.Thread(target=srv.serve_forever, daemon=True).start()
+    bt_server, bt_client = _sock.socketpair()
+    mux = _RfcommMuxSession(bt_server, target_port=srv_port)
+    mux.start()
+    try:
+        # Ping/Pong keepalive
+        bt_client.sendall(pack_frame(FRAME_PING, 0))
+        ft, sid, ln = FRAME_HEADER.unpack(recv_exact(bt_client, FRAME_HEADER.size))
+        assert ft == FRAME_PONG and ln == 0
+        # HTTP GET round-trip over stream 7
+        bt_client.sendall(pack_frame(FRAME_OPEN, 7))
+        bt_client.sendall(pack_frame(FRAME_DATA, 7, b"GET /hello HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))
+        got = bytearray()
+        while True:
+            hdr = recv_exact(bt_client, FRAME_HEADER.size)
+            assert hdr is not None
+            ft, sid, ln = FRAME_HEADER.unpack(hdr)
+            data = recv_exact(bt_client, ln) if ln else b""
+            assert sid == 7
+            if ft == FRAME_DATA:
+                got.extend(data)
+            elif ft == FRAME_CLOSE:
+                break
+        assert b"OK:/hello" in got, f"Unexpected tunneled response: {got!r}"
+    finally:
+        mux.close()
+        bt_client.close()
+        srv.shutdown()
+        srv.server_close()
+
     # 6. Full S23 Ultra phone UI & APK download route smoke check
     stream_src = (Path(__file__).resolve().parent.parent / "car" / "vision" / "stream.py").read_text(encoding="utf-8")
     for token in (

@@ -1652,7 +1652,6 @@ _PHONE_HTML = """<!doctype html>
       <span class="chip" id="thermalPill"><span class="k">Temp</span><span id="thermalVal">--</span></span>
       <span class="chip" id="batteryPill"><span class="k">Batt</span><span id="batteryVal">--</span></span>
       <button class="chip" id="powerPill" onclick="cyclePower()"><span class="k">Power</span><span id="powerVal">Auto</span></button>
-      <button class="chip" id="brainPill" onclick="toggleBrain()"><span class="k">AI</span><span id="brainVal">1.5B</span></button>
       <span class="chip" id="rssiChip"><span class="k">BLE</span><span id="rssiTop">--</span></span>
     </div>
   </header>
@@ -2021,12 +2020,14 @@ _PHONE_HTML = """<!doctype html>
   const BEE_ST  = '7b3e0003-b3e0-4c6a-9a11-7b3e00010000';
   const enc = new TextEncoder(), dec = new TextDecoder();
   const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+  const isBtTunnel = isHttp && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
   const hasNativeBle = () => !!(window.BeeNativeBle && window.BeeNativeBle.isAvailable && window.BeeNativeBle.isAvailable());
   const modeNames = {idle:'Idle', manual:'Manual', autonomous:'Auto AI', follow:'Follow', come_to_me:'Come', gps_follow:'GPS', sentry:'Sentry'};
 
   let activeTab = 'tab-drive';
-  let bleDevice = null, bleCmd = null, bleConnected = false, bleConnecting = false, wifiOk = false;
-  let wifiFailStreak = 0, connMode = (hasNativeBle() && window.BeeNativeBle.getConnMode) ? window.BeeNativeBle.getConnMode() : (localStorage.getItem('connMode') || 'wifi');
+  let bleDevice = null, bleCmd = null, bleConnected = isBtTunnel, bleConnecting = false, wifiOk = isHttp;
+  let wifiFailStreak = 0;
+  let connMode = isBtTunnel ? 'bt' : ((hasNativeBle() && window.BeeNativeBle.getConnMode) ? window.BeeNativeBle.getConnMode() : (localStorage.getItem('connMode') || 'wifi'));
   let lastLat = null, lastLon = null, gpsWatch = null, lastBleReply = '';
   let lastLights = {headlights:'auto', hazard:false, underglow:'off'};
   let curPowerProfile = 'auto', curBrain = 'smart', curUiVer = null, wasDisconnected = false;
@@ -2069,7 +2070,8 @@ _PHONE_HTML = """<!doctype html>
   function reconnectCam(delayMs = 0) {
     if (activeTab !== 'tab-drive' || document.hidden || !isHttp) return;
     if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; }
-    const go = () => { camRetryTimer = null; camImg.src = '/stream.mjpg?t=' + Date.now(); };
+    const q = isBtTunnel ? '?bt=1&t=' : '?t=';
+    const go = () => { camRetryTimer = null; camImg.src = '/stream.mjpg' + q + Date.now(); };
     if (delayMs > 0) camRetryTimer = setTimeout(go, delayMs); else go();
   }
   camImg.addEventListener('error', () => { camWrap.classList.add('nosignal'); if (activeTab === 'tab-drive' && wifiOk) reconnectCam(2200); });
@@ -2212,22 +2214,19 @@ _PHONE_HTML = """<!doctype html>
 
   async function sendCmd(action, payload) {
     const body = payload || {};
-    if (connMode === 'bt') {
-      if (!bleConnected) {
-        $('homingSub').textContent = 'Bluetooth disconnected — tap BT to reconnect.';
-        return null;
-      }
-      const jsonStr = JSON.stringify({a: action, ...body});
-      if (hasNativeBle()) {
-        try { return {ok: !!window.BeeNativeBle.send(jsonStr), via:'native-ble'}; } catch (_) { return null; }
-      } else if (bleCmd) {
-        try {
-          const pkt = enc.encode(jsonStr);
-          if (bleCmd.writeValueWithoutResponse) await bleCmd.writeValueWithoutResponse(pkt);
-          else await bleCmd.writeValue(pkt);
-          return {ok:true, via:'ble'};
-        } catch (_) { bleConnected = false; bleCmd = null; updateConnBadge(); return null; }
-      }
+    // Over HTTP (both Wi-Fi AND the Bluetooth RFCOMM tunnel!) every command uses full HTTP JSON
+    if (isHttp) {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4500);
+      try {
+        const r = await fetch('/api/' + action, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal:ctl.signal
+        });
+        return await r.json();
+      } catch (_) { return null; }
+      finally { clearTimeout(timer); }
+    }
+    if (connMode === 'bt' && !bleConnected) {
+      $('homingSub').textContent = 'Bluetooth disconnected — tap BT to reconnect.';
       return null;
     }
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
@@ -2536,9 +2535,9 @@ _PHONE_HTML = """<!doctype html>
     $('micBtn').textContent = `Mic: ${micOn ? 'On' : 'Off'}`;
     $('micBtn').classList.toggle('primary', micOn);
     if ($('audioHint') && !nativeMicMsg) {
-      $('audioHint').textContent = wifiOk
-        ? 'Wi-Fi mode: live car speaker, music & 16 kHz mic.'
-        : 'Bluetooth mode: phone TTS speaker & tap-to-speak mic.';
+      $('audioHint').textContent = isBtTunnel
+        ? 'Bluetooth tunnel: full car voice, music & 16 kHz mic.'
+        : 'Wi-Fi mode: full car voice, music & 16 kHz mic.';
     }
   }
   function togglePhoneSpeaker() {
@@ -2740,16 +2739,19 @@ _PHONE_HTML = """<!doctype html>
     if (hasNativeBle()) { $('nativeHostInfo').textContent = 'Scanning Wi-Fi for Orange Pi...'; window.BeeNativeBle.rediscoverPi(); }
   }
 
-  // Main Wi-Fi Telemetry Poll (only active in Wi-Fi mode, with 3-strike tolerance)
+  // Unified HTTP Telemetry Poll (runs identically on BOTH Wi-Fi AND Bluetooth RFCOMM tunnel!)
   let refreshBusy = false;
   async function refresh() {
-    if (refreshBusy || !isHttp || connMode !== 'wifi') return;
+    if (refreshBusy || !isHttp) return;
     refreshBusy = true;
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 3500);
     try {
       const r = await fetch('/api/status', {cache:'no-store', signal:ctl.signal});
       const d = await r.json();
       wifiFailStreak = 0;
+      if (d.bt_mac && hasNativeBle() && window.BeeNativeBle.saveBtMac) {
+        try { window.BeeNativeBle.saveBtMac(d.bt_mac); } catch (_) {}
+      }
       if (d.ui_ver) {
         if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
         curUiVer = d.ui_ver;
@@ -2797,7 +2799,6 @@ _PHONE_HTML = """<!doctype html>
       $('pwrPerf').classList.toggle('on', curPowerProfile === 'performance');
 
       curBrain = d.ai_model || 'smart';
-      $('brainVal').textContent = curBrain === 'fast' ? '0.5B' : '1.5B';
       $('aiSmart').classList.toggle('on', curBrain !== 'fast');
       $('aiFast').classList.toggle('on', curBrain === 'fast');
 
@@ -2893,13 +2894,13 @@ _PHONE_HTML = """<!doctype html>
 
   paintAudioButtons();
   updateConnBadge();
-  if (phoneSpeakerOn && isHttp && connMode === 'wifi') audioLoop();
+  if (phoneSpeakerOn && isHttp) audioLoop();
   if (isHttp) {
-    if (connMode === 'wifi') refresh();
-    setInterval(refresh, 650);
+    refresh();
+    setInterval(refresh, isBtTunnel ? 850 : 650);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});
   } else {
-    $('homingSub').textContent = connMode === 'bt' ? 'Bluetooth mode active — connecting to Bee-Car...' : 'Wi-Fi unreachable. Tap BT to connect over Bluetooth.';
+    $('homingSub').textContent = connMode === 'bt' ? 'Bluetooth mode — connecting to Bee-Car...' : 'Tap Wi-Fi or BT above to connect.';
   }
 </script>
 </body>
@@ -3090,7 +3091,8 @@ class CameraStreamServer:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _stream_mjpeg(self) -> None:
+            def _stream_mjpeg(self, query: str = "") -> None:
+                min_interval = 0.25 if "bt=1" in query else 0.0
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Age", "0")
                 self.send_header("Cache-Control", "no-cache, private")
@@ -3106,6 +3108,7 @@ class CameraStreamServer:
                 bc = parent._broadcaster
                 bc.subscribe()
                 seq = -1
+                last_sent = 0.0
                 try:
                     while True:
                         seq, data = bc.wait_next(seq)
@@ -3113,6 +3116,11 @@ class CameraStreamServer:
                             if not bc._running:
                                 break
                             continue
+                        if min_interval > 0.0:
+                            now = time.monotonic()
+                            if now - last_sent < min_interval:
+                                continue
+                            last_sent = now
                         self.wfile.write(
                             b"--FRAME\r\nContent-Type: image/jpeg\r\n"
                             + f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
@@ -3317,7 +3325,7 @@ class CameraStreamServer:
                             payload["apk"] = apk_info
                         self._send_json(payload)
                     elif path == "/stream.mjpg":
-                        self._stream_mjpeg()
+                        self._stream_mjpeg(query)
                     elif path == "/audio/next":
                         self._send_audio(query)
                     elif path == "/music/stream":

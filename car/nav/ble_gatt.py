@@ -1,11 +1,16 @@
-"""BlueZ Bluetooth LE GATT server advertising as 'Bee-Car' for 1-tap phone control & homing."""
+"""BlueZ BLE GATT ('Bee-Car') + multiplexed Bluetooth RFCOMM HTTP tunnel server."""
 
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
+import socket
+import struct
 import subprocess
 import threading
+import time
 from typing import Any, Callable, Optional
 
 from car.nav.homing import _parse_hcitool_rssi
@@ -13,6 +18,20 @@ from car.nav.homing import _parse_hcitool_rssi
 BEE_SERVICE_UUID = "7b3e0001-b3e0-4c6a-9a11-7b3e00010000"
 BEE_CMD_CHAR_UUID = "7b3e0002-b3e0-4c6a-9a11-7b3e00010000"
 BEE_STATUS_CHAR_UUID = "7b3e0003-b3e0-4c6a-9a11-7b3e00010000"
+
+# Unified full-speed HTTP-over-Bluetooth RFCOMM tunnel profile (SPP)
+BEE_SPP_UUID = "7b3e0001-b3e0-4c6a-9a11-7b3e00010099"
+BEE_SPP_CHANNEL = 22
+
+FRAME_HEADER = struct.Struct(">BII")  # (type: uint8, stream_id: uint32, length: uint32)
+FRAME_OPEN = 1
+FRAME_DATA = 2
+FRAME_CLOSE = 3
+FRAME_PING = 4
+FRAME_PONG = 5
+MAX_FRAME_LEN = 256 * 1024
+
+_DEV_MAC_RE = re.compile(r"dev_([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})$")
 
 try:
     import dbus
@@ -24,6 +43,177 @@ except ImportError:
     dbus = None  # type: ignore[assignment]
     GLib = None  # type: ignore[assignment]
     _HAS_BLUEZ = False
+
+
+def pack_frame(ftype: int, sid: int, data: bytes = b"") -> bytes:
+    """Encode one binary multiplexer frame (9-byte big-endian header + payload)."""
+    return FRAME_HEADER.pack(ftype & 0xFF, sid & 0xFFFFFFFF, len(data)) + data
+
+
+def recv_exact(sock: socket.socket, n: int) -> Optional[bytes]:
+    """Read exactly `n` bytes from `sock`, returning None on EOF/error."""
+    buf = bytearray()
+    while len(buf) < n:
+        try:
+            chunk = sock.recv(n - len(buf))
+        except OSError:
+            return None
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _mac_from_bluez_path(path: str) -> str:
+    m = _DEV_MAC_RE.search(path or "")
+    return m.group(1).replace("_", ":").upper() if m else ""
+
+
+class _RfcommMuxSession:
+    """Multiplexes multiple local TCP streams (HTTP, MJPEG, audio, mic) over one RFCOMM socket."""
+
+    def __init__(
+        self,
+        bt_sock: socket.socket,
+        target_port: int = 8080,
+        target_host: str = "127.0.0.1",
+        on_close: Optional[Callable[[], None]] = None,
+    ) -> None:
+        self._bt = bt_sock
+        self._target_host = target_host
+        self._target_port = int(target_port)
+        self._on_close = on_close
+        self._write_lock = threading.Lock()
+        self._streams_lock = threading.Lock()
+        self._streams: dict[int, socket.socket] = {}
+        self._closed = False
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._read_loop, name="bt-rfcomm-mux", daemon=True)
+        self._thread.start()
+
+    def _send_frame(self, ftype: int, sid: int, data: bytes = b"") -> bool:
+        pkt = pack_frame(ftype, sid, data)
+        with self._write_lock:
+            if self._closed:
+                return False
+            try:
+                self._bt.sendall(pkt)
+                return True
+            except OSError:
+                return False
+
+    def _open_stream(self, sid: int) -> None:
+        try:
+            tcp = socket.create_connection((self._target_host, self._target_port), timeout=4.0)
+            tcp.settimeout(None)
+            try:
+                tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+        except OSError:
+            self._send_frame(FRAME_CLOSE, sid)
+            return
+        with self._streams_lock:
+            if self._closed:
+                try:
+                    tcp.close()
+                except OSError:
+                    pass
+                return
+            old = self._streams.pop(sid, None)
+            self._streams[sid] = tcp
+        if old is not None:
+            try:
+                old.close()
+            except OSError:
+                pass
+        threading.Thread(target=self._pump_tcp_to_bt, args=(sid, tcp), name=f"bt-s-{sid}", daemon=True).start()
+
+    def _pump_tcp_to_bt(self, sid: int, tcp: socket.socket) -> None:
+        try:
+            while not self._closed:
+                try:
+                    chunk = tcp.recv(8192)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                if not self._send_frame(FRAME_DATA, sid, chunk):
+                    break
+        finally:
+            self._close_stream(sid, notify_peer=True, expected=tcp)
+
+    def _close_stream(self, sid: int, *, notify_peer: bool, expected: Optional[socket.socket] = None) -> None:
+        with self._streams_lock:
+            sock = self._streams.get(sid)
+            if sock is not None and (expected is None or sock is expected):
+                self._streams.pop(sid, None)
+            else:
+                sock = None
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if notify_peer and not self._closed:
+            self._send_frame(FRAME_CLOSE, sid)
+
+    def _read_loop(self) -> None:
+        try:
+            while not self._closed:
+                hdr = recv_exact(self._bt, FRAME_HEADER.size)
+                if hdr is None:
+                    break
+                ftype, sid, length = FRAME_HEADER.unpack(hdr)
+                if length > MAX_FRAME_LEN:
+                    break
+                payload = recv_exact(self._bt, length) if length > 0 else b""
+                if payload is None:
+                    break
+                if ftype == FRAME_OPEN:
+                    threading.Thread(target=self._open_stream, args=(sid,), daemon=True).start()
+                elif ftype == FRAME_DATA:
+                    with self._streams_lock:
+                        tcp = self._streams.get(sid)
+                    if tcp is not None:
+                        try:
+                            tcp.sendall(payload)
+                        except OSError:
+                            self._close_stream(sid, notify_peer=True, expected=tcp)
+                elif ftype == FRAME_CLOSE:
+                    self._close_stream(sid, notify_peer=False)
+                elif ftype == FRAME_PING:
+                    self._send_frame(FRAME_PONG, 0)
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        with self._streams_lock:
+            socks = list(self._streams.values())
+            self._streams.clear()
+        for s in socks:
+            try:
+                s.close()
+            except OSError:
+                pass
+        try:
+            self._bt.close()
+        except OSError:
+            pass
+        if self._on_close is not None:
+            try:
+                self._on_close()
+            except Exception:
+                pass
+
+    @property
+    def active(self) -> bool:
+        return not self._closed
 
 
 def parse_ble_command(raw: bytes) -> Optional[tuple[str, dict[str, Any]]]:
@@ -73,7 +263,7 @@ def pack_ble_status(status: dict[str, Any]) -> bytes:
 
 
 class BeeBleGattServer:
-    """Advertises 'Bee-Car' over BLE GATT so a phone connects directly with zero Wi-Fi setup."""
+    """Advertises 'Bee-Car' over BLE GATT AND hosts the full RFCOMM HTTP tunnel (SPP)."""
 
     def __init__(
         self,
@@ -83,6 +273,7 @@ class BeeBleGattServer:
         on_rssi: Optional[Callable[[str, str, int], None]] = None,
         local_name: str = "Bee-Car",
         adapter_path: str = "/org/bluez/hci0",
+        http_port: int = 8080,
     ) -> None:
         self._command_handler = command_handler
         self._status_provider = status_provider
@@ -90,11 +281,15 @@ class BeeBleGattServer:
         self._on_rssi = on_rssi
         self.local_name = local_name
         self.adapter_path = adapter_path
+        self.http_port = int(http_port)
+        self.adapter_mac: Optional[str] = None
         self.active = False
+        self.spp_active = False
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._loop: Optional[object] = None
         self._bound_connected: set[str] = set()
+        self._spp_session: Optional[_RfcommMuxSession] = None
 
     @property
     def available(self) -> bool:
@@ -110,6 +305,9 @@ class BeeBleGattServer:
 
     def stop(self) -> None:
         self._running = False
+        sess, self._spp_session = self._spp_session, None
+        if sess is not None:
+            sess.close()
         loop = self._loop
         if loop is not None and _HAS_BLUEZ:
             try:
@@ -120,6 +318,7 @@ class BeeBleGattServer:
             self._thread.join(timeout=2.0)
             self._thread = None
         self.active = False
+        self.spp_active = False
 
     def _poll_connected_phones(self, bus: Any, om: Any) -> None:
         try:
@@ -192,6 +391,12 @@ class BeeBleGattServer:
         try:
             adapter_props = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.freedesktop.DBus.Properties")
             _ensure_discoverable(adapter_props)
+            try:
+                addr = str(adapter_props.Get("org.bluez.Adapter1", "Address") or "").strip().upper()
+                if addr and addr != "00:00:00:00:00:00":
+                    self.adapter_mac = addr
+            except Exception:
+                pass
         except Exception:
             adapter_props = None
 
@@ -336,14 +541,60 @@ class BeeBleGattServer:
             def GetManagedObjects(self) -> dict[str, Any]:
                 return {obj.PATH: obj.get_properties() for obj in self._objs}
 
+        class _BeeSppProfile(dbus.service.Object):
+            PATH = "/org/bee/spp_profile"
+
+            def __init__(self, b: Any) -> None:
+                super().__init__(b, self.PATH)
+
+            @dbus.service.method("org.bluez.Profile1", in_signature="", out_signature="")
+            def Release(self) -> None:
+                server.spp_active = False
+
+            @dbus.service.method("org.bluez.Profile1", in_signature="oha{sv}", out_signature="")
+            def NewConnection(self, device_path: str, fd: Any, _props: dict[str, Any]) -> None:
+                raw_fd = fd.take()
+                try:
+                    bt_sock = socket.fromfd(raw_fd, socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+                finally:
+                    try:
+                        os.close(raw_fd)
+                    except OSError:
+                        pass
+                old = server._spp_session
+                if old is not None:
+                    old.close()
+                mac = _mac_from_bluez_path(str(device_path))
+                if mac and server._on_phone_connected is not None:
+                    try:
+                        server._on_phone_connected(mac, "Phone")
+                    except Exception:
+                        pass
+                print(f"[BT] RFCOMM tunnel connected: {mac or device_path}", flush=True)
+
+                def _on_done() -> None:
+                    print(f"[BT] RFCOMM tunnel closed: {mac or device_path}", flush=True)
+
+                sess = _RfcommMuxSession(bt_sock, target_port=server.http_port, on_close=_on_done)
+                server._spp_session = sess
+                sess.start()
+
+            @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
+            def RequestDisconnection(self, _device_path: str) -> None:
+                sess, server._spp_session = server._spp_session, None
+                if sess is not None:
+                    sess.close()
+
         svc = _BeeService(bus)
         st_char = _BeeStatusChar(bus, svc.PATH)
         cmd_char = _BeeCmdChar(bus, svc.PATH, st_char)
         app = _BeeApp(bus, svc, [cmd_char, st_char])
         adv = _BeeAdvertisement(bus)
+        spp = _BeeSppProfile(bus)
 
         gatt_mgr = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.bluez.GattManager1")
         ad_mgr = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.bluez.LEAdvertisingManager1")
+        prof_mgr = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.ProfileManager1")
         om = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
 
         def _on_app_ok() -> None:
@@ -361,6 +612,24 @@ class BeeBleGattServer:
 
         gatt_mgr.RegisterApplication(app.PATH, {}, reply_handler=_on_app_ok, error_handler=_on_app_err)
         ad_mgr.RegisterAdvertisement(adv.PATH, {}, reply_handler=_on_adv_ok, error_handler=_on_adv_err)
+
+        try:
+            prof_mgr.RegisterProfile(
+                spp.PATH,
+                BEE_SPP_UUID,
+                {
+                    "Name": "Bee-Car Tunnel",
+                    "Role": "server",
+                    "RequireAuthentication": dbus.Boolean(False),
+                    "RequireAuthorization": dbus.Boolean(False),
+                    "AutoConnect": dbus.Boolean(True),
+                    "Channel": dbus.UInt16(BEE_SPP_CHANNEL),
+                },
+            )
+            server.spp_active = True
+            print(f"Bluetooth RFCOMM tunnel ready (ch {BEE_SPP_CHANNEL}, mac={server.adapter_mac}).", flush=True)
+        except Exception as exc:
+            print(f"[WARN] Bluetooth RFCOMM RegisterProfile failed: {exc}", flush=True)
 
         tick_count = 0
 
@@ -384,6 +653,14 @@ class BeeBleGattServer:
             loop.run()
         finally:
             server.active = False
+            server.spp_active = False
+            sess, server._spp_session = server._spp_session, None
+            if sess is not None:
+                sess.close()
+            try:
+                prof_mgr.UnregisterProfile(spp.PATH)
+            except Exception:
+                pass
             try:
                 ad_mgr.UnregisterAdvertisement(adv.PATH)
             except Exception:

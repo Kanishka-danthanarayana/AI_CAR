@@ -411,6 +411,7 @@ class AutonomousCar:
                 on_phone_connected=lambda mac, name: self.ble_tracker.bind_target(mac=mac, name=name),
                 on_rssi=lambda mac, name, rssi: self.ble_tracker.ingest_sample(mac, name, rssi, connected=True),
                 local_name="Bee-Car",
+                http_port=self._stream_port,
             )
             if gatt.start():
                 self.ble_gatt = gatt
@@ -538,7 +539,10 @@ class AutonomousCar:
 
     def _get_status(self) -> dict[str, Any]:
         with self._state_lock:
-            return dict(self._telemetry)
+            out = dict(self._telemetry)
+        if self.ble_gatt is not None and self.ble_gatt.adapter_mac:
+            out["bt_mac"] = self.ble_gatt.adapter_mac
+        return out
 
     def _perception_summary(self, refresh_vision: bool = False) -> str:
         t = self._get_status()
