@@ -204,6 +204,50 @@ def main() -> None:
             stub.shutdown()
             stub.server_close()
 
+        # Verify bounded-Range chunk proxy defeats YouTube's 403 on plain GET and bytes=0-
+        import re as _re
+        big_payload = b"0123456789ABCDEF" * 40000  # 640 KB (> 512 KB single chunk)
+
+        class _StrictRangeAudio(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                m = _re.match(r"^bytes=(\d+)-(\d+)$", rng or "")
+                if not m:
+                    self.send_error(403)
+                    return
+                s, e = int(m.group(1)), min(int(m.group(2)), len(big_payload) - 1)
+                part = big_payload[s : e + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {s}-{e}/{len(big_payload)}")
+                self.send_header("Content-Length", str(len(part)))
+                self.end_headers()
+                self.wfile.write(part)
+
+        strict_stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StrictRangeAudio)
+        threading.Thread(target=strict_stub.serve_forever, daemon=True).start()
+        try:
+            proxy_port = music._ensure_proxy_port()
+            with music._lock:
+                music._generation = 100
+                music._stream_url = f"http://127.0.0.1:{strict_stub.server_port}/strict.m4a"
+                music._stream_headers = {}
+                music._content_type = "audio/mp4"
+            # Plain GET (like mpv)
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/?gen=100", timeout=5) as resp:
+                body = resp.read()
+                assert resp.status == 200 and body == big_payload
+            # Open-ended Range: bytes=0- (like Chrome/Phone <audio>)
+            req_open = urllib.request.Request(f"http://127.0.0.1:{proxy_port}/?gen=100", headers={"Range": "bytes=0-"})
+            with urllib.request.urlopen(req_open, timeout=5) as resp:
+                body = resp.read()
+                assert resp.status == 206 and body == big_payload
+        finally:
+            music.stop()
+            strict_stub.shutdown()
+            strict_stub.server_close()
+
     web_res = search_web_text("Orange Pi")
     print(f"Live web search returned: {bool(web_res)} ({len(web_res or '')} chars)")
     assert web_res is not None and len(web_res) > 20

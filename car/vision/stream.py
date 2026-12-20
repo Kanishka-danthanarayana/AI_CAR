@@ -3854,47 +3854,15 @@ class CameraStreamServer:
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
                 url, headers, content_type, active_gen = info
-                req_hdrs = dict(headers)
-                range_hdr = self.headers.get("Range")
-                if range_hdr:
-                    req_hdrs["Range"] = range_hdr
-                req = urllib.request.Request(url, headers=req_hdrs)
-                try:
-                    from car.audio.music import urlopen_ipv4
-                    resp = urlopen_ipv4(req, timeout=15)
-                except urllib.error.HTTPError as err:
-                    try:
-                        self.send_error(err.code)
-                    except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
-                        pass
-                    return
-                except Exception:
-                    try:
-                        self.send_error(HTTPStatus.BAD_GATEWAY)
-                    except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
-                        pass
-                    return
-                try:
-                    self.send_response(resp.status)
-                    self.send_header("Content-Type", content_type)
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Accept-Ranges", resp.headers.get("Accept-Ranges", "bytes"))
-                    for h in ("Content-Length", "Content-Range"):
-                        val = resp.headers.get(h)
-                        if val:
-                            self.send_header(h, val)
-                    self.end_headers()
-                    while True:
-                        if provider(active_gen) is None:
-                            break
-                        chunk = resp.read(32 * 1024)
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
-                except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
-                    pass
-                finally:
-                    resp.close()
+                from car.audio.music import proxy_audio_stream
+                proxy_audio_stream(
+                    self,
+                    url,
+                    headers,
+                    content_type,
+                    is_active=lambda: provider(active_gen) is not None,
+                    no_store=True,
+                )
 
             def _is_bt_request(self) -> bool:
                 try:

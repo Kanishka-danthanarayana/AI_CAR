@@ -18,7 +18,7 @@ import urllib.request
 from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from car.config import detect_alsa_card
 
@@ -94,6 +94,144 @@ _IPV4_OPENER = urllib.request.build_opener(
 def urlopen_ipv4(req: urllib.request.Request, timeout: float = 15.0) -> http.client.HTTPResponse:
     """Fetch `req` over IPv4 (including redirects) to avoid YouTube 403 IPv4/IPv6 mismatches."""
     return _IPV4_OPENER.open(req, timeout=timeout)
+
+
+_PROXY_CHUNK_BYTES = 512 * 1024  # Bounded Range chunk size (avoids YouTube 403 on plain GET / bytes=0-)
+
+
+def _parse_range_header(range_hdr: Optional[str]) -> tuple[bool, int, Optional[int]]:
+    """Parse an HTTP Range header into `(has_range, start, end)`."""
+    if not range_hdr:
+        return False, 0, None
+    m = re.match(r"^\s*bytes=(\d*)-(\d*)\s*$", range_hdr, re.I)
+    if not m or (not m.group(1) and not m.group(2)):
+        return False, 0, None
+    start = int(m.group(1)) if m.group(1) else 0
+    end = int(m.group(2)) if m.group(2) else None
+    return True, start, end
+
+
+def _parse_total_len(resp: http.client.HTTPResponse) -> Optional[int]:
+    """Return total resource byte length from Content-Range or a 200 Content-Length header."""
+    cr = resp.headers.get("Content-Range") or ""
+    m = re.search(r"/(\d+)\s*$", cr)
+    if m:
+        return int(m.group(1))
+    if resp.status == 200:
+        cl = resp.headers.get("Content-Length") or ""
+        if cl.isdigit():
+            return int(cl)
+    return None
+
+
+def _send_error_quiet(handler: BaseHTTPRequestHandler, code: int) -> None:
+    try:
+        handler.send_error(code)
+    except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+        pass
+
+
+def proxy_audio_stream(
+    handler: BaseHTTPRequestHandler,
+    url: str,
+    headers: dict[str, str],
+    content_type: str,
+    is_active: Callable[[], bool],
+    no_store: bool = False,
+) -> None:
+    """Proxy an upstream audio URL using bounded 512 KB IPv4 Range requests.
+
+    YouTube CDN rejects plain GET and open-ended `Range: bytes=0-` with HTTP 403 on some tracks,
+    while allowing bounded `Range: bytes=START-END` chunks. This presents a seamless 200/206
+    byte stream to both `mpv` and browser/WebView `<audio>` players.
+    """
+    has_range, start, req_end = _parse_range_header(handler.headers.get("Range"))
+    first_end = min(req_end, start + _PROXY_CHUNK_BYTES - 1) if req_end is not None else (start + _PROXY_CHUNK_BYTES - 1)
+    first_req = urllib.request.Request(url, headers={**headers, "Range": f"bytes={start}-{first_end}"})
+    try:
+        resp = urlopen_ipv4(first_req, timeout=15)
+    except urllib.error.HTTPError as err:
+        _send_error_quiet(handler, err.code)
+        return
+    except Exception:
+        _send_error_quiet(handler, HTTPStatus.BAD_GATEWAY)
+        return
+
+    upstream_status = resp.status
+    total_len = _parse_total_len(resp)
+    final_end: Optional[int]
+    if total_len is not None:
+        final_end = min(req_end, total_len - 1) if req_end is not None else (total_len - 1)
+    elif upstream_status == 200:
+        final_end = None
+    else:
+        final_end = first_end
+
+    sent_bytes = 0
+    client_gone = False
+    try:
+        if has_range and total_len is not None and final_end is not None:
+            handler.send_response(HTTPStatus.PARTIAL_CONTENT)
+            handler.send_header("Content-Range", f"bytes {start}-{final_end}/{total_len}")
+            handler.send_header("Content-Length", str(max(0, final_end - start + 1)))
+        elif has_range and upstream_status == 206:
+            handler.send_response(HTTPStatus.PARTIAL_CONTENT)
+            for h in ("Content-Range", "Content-Length"):
+                val = resp.headers.get(h)
+                if val:
+                    handler.send_header(h, val)
+        else:
+            handler.send_response(HTTPStatus.OK)
+            if total_len is not None and final_end is not None:
+                handler.send_header("Content-Length", str(max(0, final_end - start + 1)))
+            else:
+                val = resp.headers.get("Content-Length")
+                if val:
+                    handler.send_header("Content-Length", val)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Accept-Ranges", "bytes")
+        if no_store:
+            handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+
+        while is_active():
+            chunk = resp.read(32 * 1024)
+            if not chunk:
+                break
+            handler.wfile.write(chunk)
+            sent_bytes += len(chunk)
+    except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+        client_gone = True
+    finally:
+        resp.close()
+
+    if client_gone or upstream_status != 206 or total_len is None or final_end is None:
+        return
+
+    # Transparently fetch remaining bounded 512 KB chunks until final_end or client disconnect.
+    while not client_gone and is_active() and (start + sent_bytes) <= final_end:
+        next_start = start + sent_bytes
+        next_end = min(final_end, next_start + _PROXY_CHUNK_BYTES - 1)
+        chunk_req = urllib.request.Request(url, headers={**headers, "Range": f"bytes={next_start}-{next_end}"})
+        try:
+            c_resp = urlopen_ipv4(chunk_req, timeout=15)
+        except Exception:
+            break
+        try:
+            got_any = False
+            while is_active():
+                data = c_resp.read(32 * 1024)
+                if not data:
+                    break
+                got_any = True
+                handler.wfile.write(data)
+                sent_bytes += len(data)
+            if not got_any:
+                break
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+            client_gone = True
+        finally:
+            c_resp.close()
 
 
 _CONTENT_TYPES = {
@@ -258,48 +396,17 @@ class MusicPlayer:
                         gen = None
                     info = player.get_stream_info(gen)
                     if info is None:
-                        self.send_error(HTTPStatus.NOT_FOUND)
+                        _send_error_quiet(self, HTTPStatus.NOT_FOUND)
                         return
                     url, headers, content_type, active_gen = info
-                    req_hdrs = dict(headers)
-                    range_hdr = self.headers.get("Range")
-                    if range_hdr:
-                        req_hdrs["Range"] = range_hdr
-                    req = urllib.request.Request(url, headers=req_hdrs)
-                    try:
-                        resp = urlopen_ipv4(req, timeout=15)
-                    except urllib.error.HTTPError as err:
-                        try:
-                            self.send_error(err.code)
-                        except (BrokenPipeError, ConnectionResetError, OSError):
-                            pass
-                        return
-                    except Exception:
-                        try:
-                            self.send_error(HTTPStatus.BAD_GATEWAY)
-                        except (BrokenPipeError, ConnectionResetError, OSError):
-                            pass
-                        return
-                    try:
-                        self.send_response(resp.status)
-                        self.send_header("Content-Type", content_type)
-                        self.send_header("Accept-Ranges", resp.headers.get("Accept-Ranges", "bytes"))
-                        for h in ("Content-Length", "Content-Range"):
-                            val = resp.headers.get(h)
-                            if val:
-                                self.send_header(h, val)
-                        self.end_headers()
-                        while True:
-                            if player.get_stream_info(active_gen) is None:
-                                break
-                            chunk = resp.read(32 * 1024)
-                            if not chunk:
-                                break
-                            self.wfile.write(chunk)
-                    except (BrokenPipeError, ConnectionResetError, OSError):
-                        pass
-                    finally:
-                        resp.close()
+                    proxy_audio_stream(
+                        self,
+                        url,
+                        headers,
+                        content_type,
+                        is_active=lambda: player.get_stream_info(active_gen) is not None,
+                        no_store=False,
+                    )
 
             ThreadingHTTPServer.allow_reuse_address = True
             srv = ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
