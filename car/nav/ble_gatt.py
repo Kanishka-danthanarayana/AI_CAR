@@ -379,6 +379,7 @@ class BeeBleGattServer:
             srv.listen(2)
             srv.settimeout(1.0)
             self._direct_srv = srv
+            self.active = True
             print(f"[BT] Direct RFCOMM (ch {BEE_DIRECT_RFCOMM_CHANNEL}) listening.", flush=True)
         except OSError as exc:
             print(f"[WARN] Direct RFCOMM (ch {BEE_DIRECT_RFCOMM_CHANNEL}) bind failed: {exc}", flush=True)
@@ -650,40 +651,20 @@ class BeeBleGattServer:
                 if sess is not None:
                     sess.close()
 
-        svc = _BeeService(bus)
-        st_char = _BeeStatusChar(bus, svc.PATH)
-        cmd_char = _BeeCmdChar(bus, svc.PATH, st_char)
-        app = _BeeApp(bus, svc, [cmd_char, st_char])
-        adv = _BeeAdvertisement(bus)
+        # Pure Classic RFCOMM mode (no LEAdvertisement1 / GattManager1):
+        # Prevents Orange Pi UWE5622 dual-mode LE+ACL collision ("Device is already marked as connected").
         spp = _BeeSppProfile(bus)
-
-        gatt_mgr = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.bluez.GattManager1")
-        ad_mgr = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.bluez.LEAdvertisingManager1")
         prof_mgr = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.ProfileManager1")
         om = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
 
-        def _on_app_ok() -> None:
-            server.active = True
-            print(f"BLE GATT server active and advertising as '{server.local_name}'.", flush=True)
-
-        def _on_app_err(exc: Any) -> None:
-            print(f"[WARN] BLE GATT RegisterApplication failed: {exc}", flush=True)
-
-        def _on_adv_ok() -> None:
-            pass
-
-        def _on_adv_err(exc: Any) -> None:
-            print(f"[WARN] BLE LEAdvertising failed: {exc}", flush=True)
-
         def _on_spp_ok() -> None:
             server.spp_active = True
+            server.active = True
             print(f"Bluetooth RFCOMM tunnel ready (ch {BEE_SPP_CHANNEL}, mac={server.adapter_mac}).", flush=True)
 
         def _on_spp_err(exc: Any) -> None:
             print(f"[WARN] Bluetooth RFCOMM RegisterProfile failed: {exc}", flush=True)
 
-        gatt_mgr.RegisterApplication(app.PATH, {}, reply_handler=_on_app_ok, error_handler=_on_app_err)
-        ad_mgr.RegisterAdvertisement(adv.PATH, {}, reply_handler=_on_adv_ok, error_handler=_on_adv_err)
         prof_mgr.RegisterProfile(
             spp.PATH,
             BEE_SPP_UUID,
@@ -713,7 +694,6 @@ class BeeBleGattServer:
                 except Exception:
                     pass
             server._poll_connected_phones(bus, om)
-            st_char.push_notify()
             return True
 
         GLib.timeout_add(900, _tick)
@@ -727,13 +707,5 @@ class BeeBleGattServer:
                 sess.close()
             try:
                 prof_mgr.UnregisterProfile(spp.PATH)
-            except Exception:
-                pass
-            try:
-                ad_mgr.UnregisterAdvertisement(adv.PATH)
-            except Exception:
-                pass
-            try:
-                gatt_mgr.UnregisterApplication(app.PATH)
             except Exception:
                 pass

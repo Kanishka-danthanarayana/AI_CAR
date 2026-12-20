@@ -6,13 +6,10 @@ import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.le.BluetoothLeScanner;
-import android.bluetooth.le.ScanCallback;
-import android.bluetooth.le.ScanFilter;
-import android.bluetooth.le.ScanResult;
-import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -26,7 +23,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ParcelUuid;
 import android.provider.Settings;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
@@ -55,11 +51,9 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
 
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "bee_car_prefs";
@@ -75,8 +69,6 @@ public class MainActivity extends Activity {
     private static final String BT_TUNNEL_URL = "http://127.0.0.1:" + BtTunnel.LOCAL_PORT + "/phone";
     private static final int REQ_PERMS = 1001;
 
-    private static final UUID BEE_SVC_UUID = UUID.fromString("7b3e0001-b3e0-4c6a-9a11-7b3e00010000");
-
     private WebView webView;
     private SharedPreferences prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -85,13 +77,12 @@ public class MainActivity extends Activity {
     private volatile String connMode = "wifi";
     private volatile boolean offlineFallbackShown = false;
 
-    // Bluetooth RFCOMM full-speed HTTP tunnel (gives identical UI, voice, mic & sensors as Wi-Fi!)
+    // Pure Classic Bluetooth RFCOMM HTTP tunnel (no BLE scan — avoids UWE5622 LE+ACL collision!)
     private BtTunnel btTunnel;
-    private BluetoothLeScanner activeScanner;
-    private ScanCallback activeScanCb;
+    private BluetoothAdapter discoveryAdapter;
+    private BroadcastReceiver discoveryReceiver;
     private boolean scanning = false;
     private Runnable scanTimeoutTask;
-    private Runnable fallbackScanTask;
     private int btRetries = 0;
 
     // Native 16 kHz hardware-AEC mic streamer (streams over active Wi-Fi OR BT tunnel origin)
@@ -343,15 +334,15 @@ public class MainActivity extends Activity {
             mainHandler.removeCallbacks(scanTimeoutTask);
             scanTimeoutTask = null;
         }
-        if (fallbackScanTask != null) {
-            mainHandler.removeCallbacks(fallbackScanTask);
-            fallbackScanTask = null;
+        if (discoveryReceiver != null) {
+            try { unregisterReceiver(discoveryReceiver); } catch (Exception ignored) {}
+            discoveryReceiver = null;
         }
-        if (scanning && activeScanner != null && activeScanCb != null) {
-            try { activeScanner.stopScan(activeScanCb); } catch (Exception ignored) {}
+        if (scanning && discoveryAdapter != null) {
+            try { discoveryAdapter.cancelDiscovery(); } catch (Exception ignored) {}
         }
         scanning = false;
-        activeScanCb = null;
+        discoveryAdapter = null;
     }
 
     private void closeBtTunnel() {
@@ -399,53 +390,32 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {}
 
-        // 3. Quick BLE discovery to grab Bee-Car's public Bluetooth address
-        BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
-        if (scanner == null) {
-            emitBleState("error", "Bluetooth scanner unavailable.");
-            return;
-        }
-        activeScanner = scanner;
+        // 3. Classic Bluetooth discovery (avoids LE+ACL collision on Orange Pi UWE5622)
+        discoveryAdapter = adapter;
         scanning = true;
-        emitBleState("connecting", "Scanning for Bee-Car...");
+        emitBleState("connecting", "Searching for Bee-Car (Bluetooth)...");
 
-        activeScanCb = new ScanCallback() {
+        discoveryReceiver = new BroadcastReceiver() {
             @Override
-            public void onScanResult(int callbackType, ScanResult result) {
-                BluetoothDevice dev = result.getDevice();
+            public void onReceive(Context context, Intent intent) {
+                if (!BluetoothDevice.ACTION_FOUND.equals(intent.getAction())) return;
+                BluetoothDevice dev = (Build.VERSION.SDK_INT >= 33)
+                        ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class)
+                        : getLegacyBtDevice(intent);
                 if (dev == null) return;
                 String name = dev.getName();
-                boolean hasSvc = result.getScanRecord() != null
-                        && result.getScanRecord().getServiceUuids() != null
-                        && result.getScanRecord().getServiceUuids().contains(new ParcelUuid(BEE_SVC_UUID));
-                if (hasSvc || (name != null && name.startsWith("Bee"))) {
+                if (name != null && (name.startsWith("Bee") || name.toLowerCase(Locale.US).contains("orangepi"))) {
                     stopBtScan();
                     startTunnelToDevice(dev);
                 }
             }
-
-            @Override
-            public void onScanFailed(int errorCode) {
-                stopBtScan();
-                emitBleState("error", "Bluetooth scan failed (" + errorCode + ").");
-            }
         };
-
         try {
-            ScanFilter filter = new ScanFilter.Builder().setServiceUuid(new ParcelUuid(BEE_SVC_UUID)).build();
-            ScanSettings settings = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
-            scanner.startScan(Collections.singletonList(filter), settings, activeScanCb);
-            fallbackScanTask = () -> {
-                if (!scanning || activeScanner == null || activeScanCb == null) return;
-                try {
-                    activeScanner.stopScan(activeScanCb);
-                    activeScanner.startScan(null, settings, activeScanCb);
-                } catch (Exception ignored) {}
-            };
-            mainHandler.postDelayed(fallbackScanTask, 2500);
+            registerReceiver(discoveryReceiver, new IntentFilter(BluetoothDevice.ACTION_FOUND));
+            adapter.startDiscovery();
         } catch (Exception e) {
             stopBtScan();
-            emitBleState("error", "Scan error: " + e.getMessage());
+            emitBleState("error", "Bluetooth discovery error: " + e.getMessage());
             return;
         }
 
@@ -454,7 +424,12 @@ public class MainActivity extends Activity {
             stopBtScan();
             emitBleState("disconnected", "Bee-Car not found. Make sure the Pi is powered on.");
         };
-        mainHandler.postDelayed(scanTimeoutTask, 8000);
+        mainHandler.postDelayed(scanTimeoutTask, 10000);
+    }
+
+    @SuppressWarnings("deprecation")
+    private BluetoothDevice getLegacyBtDevice(Intent intent) {
+        return intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
     }
 
     private void startTunnelToDevice(final BluetoothDevice dev) {
@@ -742,9 +717,16 @@ public class MainActivity extends Activity {
                 stopMicInternal();
                 btRetries = 0;
                 if ("bt".equals(next)) {
-                    connectBtTunnel();
+                    // Keep warm RFCOMM tunnel alive across Wi-Fi <-> BT switches for instant switching!
+                    if (btTunnel != null && btTunnel.isConnected()) {
+                        offlineFallbackShown = false;
+                        emitBleState("connected", "Bluetooth tunnel ready.");
+                        webView.loadUrl(BT_TUNNEL_URL + "?t=" + System.currentTimeMillis());
+                    } else {
+                        connectBtTunnel();
+                    }
                 } else {
-                    closeBtTunnel();
+                    // Keep btTunnel warm in background instead of tearing down ACL on every Wi-Fi switch
                     discoverAndLoad();
                 }
             });
