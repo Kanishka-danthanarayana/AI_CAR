@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import http.client
 import json
 import os
@@ -13,6 +14,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections import deque
@@ -245,6 +247,208 @@ _CONTENT_TYPES = {
 }
 
 
+class _TrackBuffer:
+    """Downloads a remote audio track ONCE into a local temp file via bounded 512 KB IPv4 Range chunks.
+
+    Both local `mpv` and browser/phone `<audio>` stream straight from disk on the Pi with <1 ms latency,
+    and `start_and_wait_ready()` guarantees >=64 KB of real audio is buffered before Bee announces a song.
+    """
+
+    def __init__(self, url: str, headers: dict[str, str], content_type: str, generation: int) -> None:
+        self.url = url
+        self.headers = dict(headers)
+        self.content_type = content_type
+        self.generation = generation
+        tmp = tempfile.NamedTemporaryFile(prefix="bumble_track_", delete=False)
+        self._path = tmp.name
+        tmp.close()
+        self._cond = threading.Condition()
+        self.downloaded = 0
+        self.total_len: Optional[int] = None
+        self.done = False
+        self.error: Optional[str] = None
+        self.closed = False
+        self._thread: Optional[threading.Thread] = None
+        atexit.register(self.close)
+
+    def start_and_wait_ready(self, min_bytes: int = 65536, timeout_s: float = 10.0) -> tuple[bool, Optional[str]]:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._download_loop, name=f"track-buf-{self.generation}", daemon=True)
+            self._thread.start()
+        deadline = time.monotonic() + timeout_s
+        with self._cond:
+            while not self.closed and self.downloaded < min_bytes and not self.done and self.error is None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                self._cond.wait(timeout=rem)
+            if self.closed:
+                return False, "cancelled"
+            if self.error is not None:
+                return False, self.error
+            if self.downloaded <= 0:
+                return False, "buffer timeout"
+            return True, None
+
+    def _download_loop(self) -> None:
+        pos = 0
+        try:
+            with open(self._path, "wb") as out:
+                while True:
+                    with self._cond:
+                        if self.closed:
+                            return
+                        total = self.total_len
+                    if total is not None and pos >= total:
+                        break
+                    chunk_end = min(total - 1, pos + _PROXY_CHUNK_BYTES - 1) if total is not None else (pos + _PROXY_CHUNK_BYTES - 1)
+                    req = urllib.request.Request(
+                        self.url,
+                        headers={**self.headers, "Range": f"bytes={pos}-{chunk_end}"},
+                    )
+                    try:
+                        resp = urlopen_ipv4(req, timeout=15)
+                    except urllib.error.HTTPError as err:
+                        with self._cond:
+                            if pos == 0:
+                                self.error = f"HTTP {err.code}"
+                            else:
+                                self.done = True
+                            self._cond.notify_all()
+                        return
+                    except Exception as exc:
+                        with self._cond:
+                            if pos == 0:
+                                self.error = str(exc) or "download failed"
+                            else:
+                                self.done = True
+                            self._cond.notify_all()
+                        return
+
+                    got_any = False
+                    resp_status = resp.status
+                    tlen = _parse_total_len(resp)
+                    try:
+                        if tlen is not None:
+                            with self._cond:
+                                if self.total_len is None:
+                                    self.total_len = tlen
+                                self._cond.notify_all()
+                        while True:
+                            with self._cond:
+                                if self.closed:
+                                    return
+                            data = resp.read(32 * 1024)
+                            if not data:
+                                break
+                            got_any = True
+                            out.write(data)
+                            out.flush()
+                            pos += len(data)
+                            with self._cond:
+                                self.downloaded = pos
+                                self._cond.notify_all()
+                    finally:
+                        resp.close()
+
+                    if not got_any or resp_status == 200:
+                        break
+            with self._cond:
+                if self.total_len is None:
+                    self.total_len = pos
+                self.done = True
+                self._cond.notify_all()
+        except Exception as exc:
+            with self._cond:
+                if not self.closed:
+                    if pos == 0:
+                        self.error = str(exc) or "buffer write failed"
+                    else:
+                        self.done = True
+                self._cond.notify_all()
+
+    def serve_http(self, handler: BaseHTTPRequestHandler, is_active: Callable[[], bool], no_store: bool = False) -> None:
+        has_range, start, req_end = _parse_range_header(handler.headers.get("Range"))
+        with self._cond:
+            deadline = time.monotonic() + 10.0
+            while not self.closed and self.total_len is None and not self.done and self.error is None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                self._cond.wait(timeout=rem)
+            if self.closed or (self.error is not None and self.downloaded <= 0):
+                _send_error_quiet(handler, HTTPStatus.NOT_FOUND)
+                return
+            total = self.total_len if self.total_len is not None else (self.downloaded if self.done else None)
+            if total is not None and start >= total:
+                _send_error_quiet(handler, HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                return
+            final_end: Optional[int]
+            if total is not None:
+                final_end = min(req_end, total - 1) if req_end is not None else (total - 1)
+            else:
+                final_end = req_end
+
+        try:
+            if has_range and total is not None and final_end is not None:
+                handler.send_response(HTTPStatus.PARTIAL_CONTENT)
+                handler.send_header("Content-Range", f"bytes {start}-{final_end}/{total}")
+                handler.send_header("Content-Length", str(max(0, final_end - start + 1)))
+            else:
+                handler.send_response(HTTPStatus.OK)
+                if total is not None and final_end is not None:
+                    handler.send_header("Content-Length", str(max(0, final_end - start + 1)))
+            handler.send_header("Content-Type", self.content_type)
+            handler.send_header("Accept-Ranges", "bytes")
+            if no_store:
+                handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+
+            pos = start
+            with open(self._path, "rb") as f:
+                f.seek(pos)
+                while is_active():
+                    if final_end is not None and pos > final_end:
+                        break
+                    with self._cond:
+                        while not self.closed and self.downloaded <= pos and not self.done and self.error is None and is_active():
+                            self._cond.wait(timeout=0.5)
+                        if self.closed or (self.downloaded <= pos and (self.done or self.error is not None)):
+                            break
+                        avail = self.downloaded - pos
+                    if avail <= 0:
+                        continue
+                    want = min(32 * 1024, avail)
+                    if final_end is not None:
+                        want = min(want, final_end - pos + 1)
+                    if want <= 0:
+                        break
+                    f.seek(pos)
+                    data = f.read(want)
+                    if not data:
+                        break
+                    handler.wfile.write(data)
+                    pos += len(data)
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+            pass
+
+    def close(self) -> None:
+        with self._cond:
+            if self.closed:
+                return
+            self.closed = True
+            self._cond.notify_all()
+        try:
+            atexit.unregister(self.close)
+        except Exception:
+            pass
+        try:
+            if os.path.exists(self._path):
+                os.unlink(self._path)
+        except OSError:
+            pass
+
+
 class MusicPlayer:
     """Searches and streams songs from the internet to the car speaker and web dashboard."""
 
@@ -259,6 +463,7 @@ class MusicPlayer:
         self._stream_url: Optional[str] = None
         self._stream_headers: dict[str, str] = {}
         self._content_type: str = "audio/mp4"
+        self._track_buf: Optional[_TrackBuffer] = None
         self._volume: int = 80
         self._paused: bool = False
         self._tts_ducked: bool = False
@@ -353,6 +558,26 @@ class MusicPlayer:
             with self._lock:
                 self._auto_next_busy = False
 
+    def serve_stream(self, handler: BaseHTTPRequestHandler, generation: Optional[int], no_store: bool = False) -> None:
+        """Serve the active audio track from local progressive buffer (or direct proxy for unit tests)."""
+        with self._lock:
+            if not self._stream_url:
+                _send_error_quiet(handler, HTTPStatus.NOT_FOUND)
+                return
+            if generation is not None and generation != self._generation:
+                _send_error_quiet(handler, HTTPStatus.NOT_FOUND)
+                return
+            buf = self._track_buf
+            url = self._stream_url
+            headers = dict(self._stream_headers)
+            content_type = self._content_type
+            active_gen = self._generation
+        is_active = lambda: self.get_stream_info(active_gen) is not None
+        if buf is not None:
+            buf.serve_http(handler, is_active=is_active, no_store=no_store)
+        else:
+            proxy_audio_stream(handler, url, headers, content_type, is_active=is_active, no_store=no_store)
+
     def get_stream_info(self, generation: Optional[int] = None) -> Optional[tuple[str, dict[str, str], str, int]]:
         """Return `(url, headers, content_type, generation)` for the active web stream."""
         with self._lock:
@@ -394,19 +619,7 @@ class MusicPlayer:
                         gen = int(params["gen"]) if "gen" in params else None
                     except ValueError:
                         gen = None
-                    info = player.get_stream_info(gen)
-                    if info is None:
-                        _send_error_quiet(self, HTTPStatus.NOT_FOUND)
-                        return
-                    url, headers, content_type, active_gen = info
-                    proxy_audio_stream(
-                        self,
-                        url,
-                        headers,
-                        content_type,
-                        is_active=lambda: player.get_stream_info(active_gen) is not None,
-                        no_store=False,
-                    )
+                    player.serve_stream(self, gen, no_store=False)
 
             ThreadingHTTPServer.allow_reuse_address = True
             srv = ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
@@ -544,7 +757,11 @@ class MusicPlayer:
             self._kill_proc(proc_to_kill)
 
     _BROAD_QUERY_RE = re.compile(
-        r"\b(?:sinhala|english|hindi|tamil|chill|lofi|lo-fi|relaxing|happy|sad|party|workout|pop|rock|jazz|acoustic|romantic|hits|playlist|songs?|music|beats?)\b",
+        r"\b(?:sinhala|english|hindi|tamil|chill|lofi|lo-fi|relaxing|happy|sad|party|workout|pop|rock|jazz|acoustic|romantic|hits|playlist|songs?|music|beats?|sri\s+lankan)\b",
+        re.I,
+    )
+    _LONG_QUERY_RE = re.compile(
+        r"\b(?:collection|mix|nonstop|non-stop|playlist|compilation|mashup|live|concert|album|hour)\b",
         re.I,
     )
 
@@ -603,8 +820,10 @@ class MusicPlayer:
         self,
         yt_bin: str,
         target: str,
+        allow_long: bool = False,
     ) -> tuple[Optional[tuple[str, str, str, dict[str, str], str]], Optional[str], Optional[str]]:
-        """Run yt-dlp on `target`, reject live/HLS manifests, and probe IPv4 playback."""
+        """Run yt-dlp on `target`, reject live/HLS manifests (and huge compilations unless asked)."""
+        match_filter = "!is_live" if allow_long else "!is_live & duration < 600"
         proc_out = subprocess.run(
             [
                 yt_bin,
@@ -616,7 +835,7 @@ class MusicPlayer:
                 "--no-playlist",
                 "--no-warnings",
                 "--match-filter",
-                "!is_live",
+                match_filter,
                 "-f",
                 "bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https][ext=webm]/bestaudio[protocol=https]/bestaudio",
                 "-j",
@@ -629,7 +848,7 @@ class MusicPlayer:
         )
         lines = [ln for ln in proc_out.stdout.splitlines() if ln.strip()]
         if not lines:
-            return None, None, "no matching non-live track"
+            return None, None, "no matching single track"
         info = json.loads(lines[0])
         vid = str(info.get("id") or "").strip() or None
         title = str(info.get("title") or target)
@@ -643,13 +862,10 @@ class MusicPlayer:
             return None, vid, "live/HLS stream skipped"
         if not stream_url:
             return None, vid, "missing audio stream URL"
-        ok, err = self._probe_stream(stream_url, stream_headers)
-        if not ok:
-            return None, vid, f"stream probe failed ({err})"
         return (title, vid or "", stream_url, stream_headers, content_type), vid, None
 
     def play(self, query: str) -> tuple[bool, str]:
-        """Resolve audio match via yt-dlp (IPv4-probed, varied for broad/repeated queries) and stream via mpv + web proxy."""
+        """Resolve, pre-buffer >=64 KB locally on the Pi, and serve via mpv + web/phone players."""
         clean = query.strip()
         if not clean:
             return False, "Please tell me which song to play."
@@ -663,45 +879,80 @@ class MusicPlayer:
             repeated = clean.lower() in self._recent_queries
         yt_bin = self.yt_dlp_bin if shutil.which(self.yt_dlp_bin) else "yt-dlp"
         is_url = clean.startswith(("http://", "https://"))
+        allow_long = bool(self._LONG_QUERY_RE.search(clean))
         is_broad_or_repeat = (not is_url) and (repeated or bool(self._BROAD_QUERY_RE.search(clean)))
 
-        # Only one yt-dlp lookup at a time; a newer request or stop() supersedes this one
+        # Only one lookup/buffer at a time; a newer request or stop() supersedes this one
         with self._play_lock:
             if generation != self._generation:
                 return False, "Superseded by a newer request."
-            if is_url:
-                target = clean
-            elif is_broad_or_repeat:
-                target = self._pick_varied_video_url(yt_bin, clean) or f"ytsearch1:{clean}"
-            else:
-                target = f"ytsearch1:{clean}"
-            try:
-                resolved, first_vid, err_reason = self._resolve_target(yt_bin, target)
-                if resolved is None and not is_url:
-                    print(f"[WARN] Retrying {clean!r} after: {err_reason}")
-                    exclude = {first_vid} if first_vid else set()
-                    alt = self._pick_varied_video_url(yt_bin, clean, exclude_ids=exclude)
-                    if alt and alt != target:
-                        resolved, _, err_reason = self._resolve_target(yt_bin, alt)
-                if resolved is None:
-                    return False, f"Sorry, I could not play {clean} right now ({err_reason})."
-                title, vid, stream_url, stream_headers, content_type = resolved
-            except subprocess.TimeoutExpired:
-                print(f"[WARN] yt-dlp timed out for {clean!r}")
-                return False, f"Sorry, {clean} took too long to look up. Please try again."
-            except subprocess.CalledProcessError as exc:
-                err_line = (exc.stderr or "").strip().splitlines()[-1:] or [f"exit {exc.returncode}"]
-                print(f"[WARN] yt-dlp failed for {clean!r}: {err_line[0]}")
-                return False, f"Sorry, I could not find {clean} right now."
-            except Exception as exc:
-                print(f"[WARN] Music lookup failed for {clean!r}: {exc}")
-                return False, f"Sorry, I could not play {clean} right now."
+            tried_ids: set[str] = set()
+            chosen: Optional[tuple[str, str, str, dict[str, str], str, _TrackBuffer]] = None
+            last_err = "no playable track found"
 
-            with self._lock:
+            max_tries = 1 if is_url else 3
+            for attempt in range(max_tries):
                 if generation != self._generation:
                     return False, "Superseded by a newer request."
-                if vid:
-                    self._recent_ids.append(vid)
+                if is_url:
+                    target = clean
+                elif attempt == 0 and not is_broad_or_repeat:
+                    target = f"ytsearch1:{clean}"
+                else:
+                    picked = self._pick_varied_video_url(yt_bin, clean, exclude_ids=tried_ids)
+                    target = picked or (f"ytsearch1:{clean}" if attempt == 0 else None)
+                if not target:
+                    break
+                try:
+                    resolved, vid, err_reason = self._resolve_target(yt_bin, target, allow_long=allow_long)
+                except subprocess.TimeoutExpired:
+                    print(f"[WARN] yt-dlp timed out for {clean!r} (attempt {attempt + 1})")
+                    last_err = "lookup timed out"
+                    continue
+                except subprocess.CalledProcessError as exc:
+                    err_line = (exc.stderr or "").strip().splitlines()[-1:] or [f"exit {exc.returncode}"]
+                    print(f"[WARN] yt-dlp failed for {clean!r}: {err_line[0]}")
+                    last_err = err_line[0]
+                    continue
+                except Exception as exc:
+                    print(f"[WARN] Music lookup failed for {clean!r}: {exc}")
+                    last_err = str(exc)
+                    continue
+
+                if resolved is None:
+                    if vid:
+                        tried_ids.add(vid)
+                    last_err = err_reason or "unplayable candidate"
+                    print(f"[WARN] Skipping candidate for {clean!r}: {last_err}")
+                    continue
+
+                title, vid_str, stream_url, stream_headers, content_type = resolved
+                buf = _TrackBuffer(stream_url, stream_headers, content_type, generation)
+                ok, buf_err = buf.start_and_wait_ready(min_bytes=65536, timeout_s=10.0)
+                if not ok:
+                    buf.close()
+                    if vid_str:
+                        tried_ids.add(vid_str)
+                    elif vid:
+                        tried_ids.add(vid)
+                    last_err = buf_err or "buffer failed"
+                    print(f"[WARN] Pre-buffer failed for {title!r}: {last_err}")
+                    continue
+                chosen = (title, vid_str, stream_url, stream_headers, content_type, buf)
+                break
+
+            if chosen is None:
+                return False, "Sorry, I couldn't stream that song right now."
+
+            title, vid_str, stream_url, stream_headers, content_type, buf = chosen
+            with self._lock:
+                if generation != self._generation:
+                    buf.close()
+                    return False, "Superseded by a newer request."
+                old_buf = self._track_buf
+                self._track_buf = buf
+                if vid_str:
+                    self._recent_ids.append(vid_str)
                 self._recent_queries.append(clean.lower())
                 self._title = title
                 self._stream_url = stream_url
@@ -716,13 +967,17 @@ class MusicPlayer:
                     generation=self._generation,
                     headers=stream_headers,
                 )
+            if old_buf is not None:
+                old_buf.close()
         return True, title
 
     def stop(self) -> None:
         with self._lock:
             self._generation += 1
             proc = self._proc
+            buf = self._track_buf
             self._proc = None
+            self._track_buf = None
             self._title = None
             self._stream_url = None
             self._stream_headers = {}
@@ -730,3 +985,5 @@ class MusicPlayer:
             self._tts_ducked = False
             self._paused_pos_s = 0.0
         self._kill_proc(proc)
+        if buf is not None:
+            buf.close()

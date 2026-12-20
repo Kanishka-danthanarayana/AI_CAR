@@ -59,8 +59,8 @@ _MUSIC_RESUME_RE = re.compile(
     r"(?:\s*,?\s+(?:please|bumble|bee|bea|car))?$"
 )
 _MUSIC_NEXT_RE = re.compile(
-    r"^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+)?(?:song|music|track))?(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
-    r"|^(?:(?:hey|hi|try|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*play\s+(?:another|next|a\s+different|different|new)\s+(?:song|music|track)(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
+    r"^(?:(?:hey|hi|try|pay|lay|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:next|skip|change)(?:\s+(?:the\s+|this\s+|a\s+)?(?:song|music|track))?(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
+    r"|^(?:(?:hey|hi|try|pay|lay|ok|okay|bumble|bee|bea|car|please|can\s+you)\s*,?\s+)*(?:play\s+)?(?:another|next|a\s+different|different|new)\s+(?:song|music|track)(?:\s*,?\s*(?:please|for\s+me|bee|bea))?$"
 )
 _MUSIC_VOL_SET_RE = re.compile(
     r"(?:set\s+)?(?:the\s+)?(?:music\s+|song\s+)?volume(?:\s+(?:to|at))?\s+(\d{1,3})\s*%?"
@@ -143,11 +143,11 @@ class AssistantRouter:
     @staticmethod
     def _clean_song_query(rest: str) -> str:
         low = rest.lower()
-        if re.search(r"\b(?:kazun|kasun)\s+kalhar\w*", low):
+        if re.search(r"\b(?:kazun|kasun)\s+(?:kalhar\w*|kanhar\w*)|\bcousin\s+call\s+her\b", low):
             return "Kasun Kalhara"
         if re.search(r"\b(?:clarence|clarens|clarice)\b.*(?:wije\w*|goodness|soul|video|song|which)", low):
             return "Clarence Wijewardena"
-        return rest
+        return re.sub(r"\bsrilankan\b", "Sri Lankan", rest, flags=re.I)
 
     def _parse_music_command(
         self,

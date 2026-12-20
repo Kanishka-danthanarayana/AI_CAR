@@ -452,6 +452,7 @@ class AutonomousCar:
                 audio_relay=self.audio_relay,
                 mic_sink=self._on_laptop_mic,
                 music_stream_provider=self.music.get_stream_info,
+                music_streamer=lambda h, g: self.music.serve_stream(h, g, no_store=True),
                 bt_tunnel_active=lambda: bool(self.ble_gatt and self.ble_gatt._spp_session and self.ble_gatt._spp_session.active),
                 on_mic_bt=self._set_last_mic_bt,
             )
@@ -1046,9 +1047,8 @@ class AutonomousCar:
             elif act == "music_stop":
                 self.music.stop()
             elif act == "music_next":
-                nxt = self.music.pop_queued()
-                if nxt:
-                    self.music.play(nxt)
+                nxt = self.music.pop_queued() or self.assistant.pick_random_song()
+                threading.Thread(target=self.music.play, args=(nxt,), daemon=True).start()
             elif act == "music_vol_up":
                 self.music.adjust_volume(15)
             elif act == "music_vol_down":

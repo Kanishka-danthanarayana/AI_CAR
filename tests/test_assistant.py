@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from car.ai.assistant import _DEFAULT_SONGS, AssistantRouter
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import search_web_text
-from car.audio.music import MusicPlayer
-from car.audio.stt import VoskListener, _collapse_repeat, extract_wake_command
+from car.audio.music import MusicPlayer, _TrackBuffer
+from car.audio.stt import VoskListener, _collapse_repeat, _is_loop_hallucination, extract_wake_command
 from car.smarthome.devices import SmartHomeController
 
 
@@ -52,6 +52,8 @@ def main() -> None:
     assert p_try is not None and p_try[0] == "play" and p_try[1] in _DEFAULT_SONGS
     p_that = router._parse_music_command("Play that song")
     assert p_that is not None and p_that[0] == "play" and p_that[1] in _DEFAULT_SONGS
+    p_hey_another = router._parse_music_command("hey another song")
+    assert p_hey_another is not None and p_hey_another[0] == "play" and p_hey_another[1] in _DEFAULT_SONGS
     assert router._parse_music_command("stop the music.") == ("stop", "")
     assert router._parse_music_command("Stop this song, Bill") == ("stop", "")
     assert router._parse_music_command("Close the song") == ("stop", "")
@@ -86,6 +88,8 @@ def main() -> None:
     norm = VoskListener._normalize_audio(np.concatenate([silence, tone]).tobytes(), 16000)
     assert norm is not None and float(np.max(np.abs(norm))) <= 0.921
     assert _collapse_repeat("stop moving, stop moving") == "stop moving"
+    assert _is_loop_hallucination("I'm not taking any, I can't do it, I can't do it, I can't do it, I can't do it")
+    assert not _is_loop_hallucination("Hi Bee, play a song")
     assert VoskListener._is_meaningful("Pause")
     assert not VoskListener._is_meaningful("uh")
 
@@ -133,6 +137,9 @@ def main() -> None:
 
         # Music queue & phonetic cleanup
         assert smart_router._clean_song_query("kazun kalharis") == "Kasun Kalhara"
+        assert smart_router._clean_song_query("kasun kanhara song") == "Kasun Kalhara"
+        assert smart_router._clean_song_query("cousin call her a song") == "Kasun Kalhara"
+        assert smart_router._clean_song_query("another srilankan song") == "another Sri Lankan song"
         assert smart_router._clean_song_query("clarence wijewardana") == "Clarence Wijewardena"
         r_q1 = smart_router.handle("queue believer", "mode=idle")
         assert "position 1" in r_q1.reply and music.list_queue() == ["believer"]
@@ -241,6 +248,21 @@ def main() -> None:
             # Open-ended Range: bytes=0- (like Chrome/Phone <audio>)
             req_open = urllib.request.Request(f"http://127.0.0.1:{proxy_port}/?gen=100", headers={"Range": "bytes=0-"})
             with urllib.request.urlopen(req_open, timeout=5) as resp:
+                body = resp.read()
+                assert resp.status == 206 and body == big_payload
+
+            # Verify local progressive _TrackBuffer buffers >=64KB once and serves both GET & bytes=0-
+            tbuf = _TrackBuffer(f"http://127.0.0.1:{strict_stub.server_port}/strict.m4a", {}, "audio/mp4", 101)
+            ok_buf, err_buf = tbuf.start_and_wait_ready(min_bytes=65536, timeout_s=5.0)
+            assert ok_buf and err_buf is None, f"_TrackBuffer failed: {err_buf}"
+            with music._lock:
+                music._generation = 101
+                music._track_buf = tbuf
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/?gen=101", timeout=5) as resp:
+                body = resp.read()
+                assert resp.status == 200 and body == big_payload
+            req_open2 = urllib.request.Request(f"http://127.0.0.1:{proxy_port}/?gen=101", headers={"Range": "bytes=0-"})
+            with urllib.request.urlopen(req_open2, timeout=5) as resp:
                 body = resp.read()
                 assert resp.status == 206 and body == big_payload
         finally:

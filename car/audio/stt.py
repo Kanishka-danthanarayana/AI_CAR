@@ -41,6 +41,28 @@ def _collapse_repeat(text: str) -> str:
     return text
 
 
+def _is_loop_hallucination(text: str) -> bool:
+    """Reject Whisper runaway repetition loops like "I can't do it, I can't do it, ..."."""
+    words = re.findall(r"[a-z']+", text.lower())
+    if len(words) < 6:
+        return False
+    for span in (1, 2, 3, 4, 5):
+        if len(words) < span * 3:
+            continue
+        counts: dict[tuple[str, ...], int] = {}
+        for i in range(len(words) - span + 1):
+            ng = tuple(words[i : i + span])
+            counts[ng] = counts.get(ng, 0) + 1
+            if counts[ng] >= 4:
+                return True
+        # Also catch 3 back-to-back exact repeats of a 2-5 word phrase
+        if span >= 2:
+            for i in range(len(words) - span * 3 + 1):
+                if words[i : i + span] == words[i + span : i + span * 2] == words[i + span * 2 : i + span * 3]:
+                    return True
+    return False
+
+
 _WHISPER_HALLUCINATIONS = frozenset({
     "you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "subscribe",
     "please subscribe", "thank you very much", "okay", "so",
@@ -292,6 +314,7 @@ class VoskListener:
                 language="en",
                 beam_size=1,
                 temperature=0.0,
+                compression_ratio_threshold=2.0,
                 vad_filter=False,
                 without_timestamps=True,
                 condition_on_previous_text=False,
@@ -308,6 +331,8 @@ class VoskListener:
             return None
         text = re.sub(r"[.!?,;:]+$", "", text).strip()
         if re.sub(r"[^a-z ]", "", text.lower()).strip() in _WHISPER_HALLUCINATIONS:
+            return ""
+        if _is_loop_hallucination(text):
             return ""
         return _collapse_repeat(text)
 

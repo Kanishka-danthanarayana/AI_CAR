@@ -1102,6 +1102,34 @@ _DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    function tryPlayWebMusic(gen, attempt = 0) {
+      if (!webMusicEl || webMusicGen !== gen || lastServerPaused || !laptopSpeakerOn) return;
+      webMusicEl.play().then(() => {
+        webMusicBlocked = false;
+        if (playPcBtn) playPcBtn.style.display = 'none';
+        if (musicHintEl) musicHintEl.style.display = 'none';
+      }).catch(err => {
+        if (err && err.name === 'NotAllowedError') {
+          webMusicBlocked = true;
+          if (playPcBtn) playPcBtn.style.display = 'inline-flex';
+          if (musicHintEl) {
+            musicHintEl.textContent = 'Click anywhere or tap play to enable browser audio.';
+            musicHintEl.style.display = 'block';
+          }
+          return;
+        }
+        if (attempt < 3 && webMusicGen === gen && !lastServerPaused) {
+          setTimeout(() => tryPlayWebMusic(gen, attempt + 1), 250 * (attempt + 1));
+        } else if (webMusicGen === gen) {
+          if (playPcBtn) playPcBtn.style.display = 'inline-flex';
+          if (musicHintEl) {
+            musicHintEl.textContent = 'Audio interrupted — tap "Play on PC".';
+            musicHintEl.style.display = 'block';
+          }
+        }
+      });
+    }
+
     function syncWebMusic(mus) {
       if (musicPauseBtn) {
         musicPauseBtn.disabled = !mus.playing;
@@ -1138,18 +1166,7 @@ _DASHBOARD_HTML = """<!doctype html>
           lastServerPaused = false;
           if (laptopSpeakerOn && (webMusicAutoTriedGen !== gen || justResumed)) {
             webMusicAutoTriedGen = gen;
-            webMusicEl.play().then(() => {
-              webMusicBlocked = false;
-              if (playPcBtn) playPcBtn.style.display = 'none';
-              if (musicHintEl) musicHintEl.style.display = 'none';
-            }).catch(() => {
-              webMusicBlocked = true;
-              if (playPcBtn) playPcBtn.style.display = 'inline-flex';
-              if (musicHintEl) {
-                musicHintEl.textContent = 'Browser paused autoplay — click "Play on PC" (or tap anywhere).';
-                musicHintEl.style.display = 'block';
-              }
-            });
+            tryPlayWebMusic(gen, 0);
           } else if (!laptopSpeakerOn && webMusicEl.paused) {
             if (playPcBtn) playPcBtn.style.display = 'inline-flex';
             if (musicHintEl) {
@@ -1164,9 +1181,8 @@ _DASHBOARD_HTML = """<!doctype html>
           webMusicAutoTriedGen = 0;
           webMusicBlocked = false;
           lastServerPaused = false;
+          // Pause without stripping src/calling load() so browser autoplay unlock persists across tracks.
           webMusicEl.pause();
-          webMusicEl.removeAttribute('src');
-          webMusicEl.load();
           if (musicBarWrap) musicBarWrap.style.display = 'none';
           if (playPcBtn) playPcBtn.style.display = 'none';
           if (musicHintEl) musicHintEl.style.display = 'none';
@@ -1174,6 +1190,11 @@ _DASHBOARD_HTML = """<!doctype html>
       }
     }
     if (webMusicEl) {
+      webMusicEl.addEventListener('canplay', () => {
+        if (webMusicGen > 0 && webMusicEl.paused && !lastServerPaused && laptopSpeakerOn && !webMusicBlocked) {
+          tryPlayWebMusic(webMusicGen, 1);
+        }
+      });
       webMusicEl.onplay = () => {
         webMusicUnlocked = true;
         webMusicBlocked = false;
@@ -1259,6 +1280,7 @@ _DASHBOARD_HTML = """<!doctype html>
     // Laptop mic: stream 16 kHz mono PCM to the car's speech recognizer
     let micStream = null, micCtx = null, micQueue = [], micSending = false, micErrAt = 0;
     async function toggleLaptopMic() {
+      unlockWebAudio();
       if (micStream) { stopLaptopMic(); return; }
       if (!window.isSecureContext || !navigator.mediaDevices) {
         const url = `https://${location.hostname}:8443/`;
@@ -3168,6 +3190,26 @@ _PHONE_HTML = """<!doctype html>
         .catch(() => { webMusicUnlocked = false; webMusicEl.muted = false; webMusicEl.removeAttribute('src'); });
     }
   }
+  function tryPlayWebMusic(gen, attempt = 0) {
+    if (webMusicGen !== gen || lastServerPaused || !phoneSpeakerOn) return;
+    webMusicEl.play().then(() => {
+      webMusicBlocked = false; playPhoneBtn.style.display = 'none'; musicHintEl.style.display = 'none';
+    }).catch(err => {
+      if (err && err.name === 'NotAllowedError') {
+        webMusicBlocked = true; playPhoneBtn.style.display = 'inline-flex';
+        musicHintEl.textContent = 'Tap anywhere or play to enable audio.';
+        musicHintEl.style.display = 'block';
+        return;
+      }
+      if (attempt < 3 && webMusicGen === gen && !lastServerPaused) {
+        setTimeout(() => tryPlayWebMusic(gen, attempt + 1), 250 * (attempt + 1));
+      } else if (webMusicGen === gen) {
+        playPhoneBtn.style.display = 'inline-flex';
+        musicHintEl.textContent = 'Audio interrupted — tap play.';
+        musicHintEl.style.display = 'block';
+      }
+    });
+  }
   function syncWebMusic(mus) {
     $('musicPauseBtn').disabled = !mus.playing;
     $('musicPauseBtn').textContent = mus.paused ? 'Resume' : 'Pause';
@@ -3187,18 +3229,23 @@ _PHONE_HTML = """<!doctype html>
         const justResumed = lastServerPaused; lastServerPaused = false;
         if (phoneSpeakerOn && (webMusicAutoTriedGen !== gen || justResumed)) {
           webMusicAutoTriedGen = gen;
-          webMusicEl.play().then(() => { webMusicBlocked = false; playPhoneBtn.style.display = 'none'; musicHintEl.style.display = 'none'; })
-            .catch(() => { webMusicBlocked = true; playPhoneBtn.style.display = 'inline-flex'; musicHintEl.textContent = 'Tap play to start audio.'; musicHintEl.style.display = 'block'; });
+          tryPlayWebMusic(gen, 0);
         } else if (!phoneSpeakerOn && webMusicEl.paused) {
           playPhoneBtn.style.display = 'inline-flex'; musicHintEl.textContent = 'Enable Speaker or tap play.'; musicHintEl.style.display = 'block';
         }
       }
     } else if (webMusicGen !== 0 || !webMusicEl.paused || musicBarWrap.style.display !== 'none') {
       webMusicGen = 0; webMusicAutoTriedGen = 0; webMusicBlocked = false; lastServerPaused = false;
-      webMusicEl.pause(); webMusicEl.removeAttribute('src'); webMusicEl.load();
+      // Pause without clearing src/calling load() so unlocked audio persists across songs.
+      webMusicEl.pause();
       musicBarWrap.style.display = 'none'; playPhoneBtn.style.display = 'none'; musicHintEl.style.display = 'none';
     }
   }
+  webMusicEl.addEventListener('canplay', () => {
+    if (webMusicGen > 0 && webMusicEl.paused && !lastServerPaused && phoneSpeakerOn && !webMusicBlocked) {
+      tryPlayWebMusic(webMusicGen, 1);
+    }
+  });
   webMusicEl.onplay = () => { webMusicUnlocked = true; webMusicBlocked = false; playPhoneBtn.style.display = 'none'; musicHintEl.style.display = 'none'; };
   webMusicEl.onended = () => { if (webMusicGen > 0) webMusicGen = 0; };
   ['pointerdown','keydown'].forEach(ev => document.addEventListener(ev, unlockWebAudio));
@@ -3282,6 +3329,7 @@ _PHONE_HTML = """<!doctype html>
     sendCmd('chat', {text: t});
   };
   async function togglePhoneMic() {
+    unlockWebAudio();
     if (hasNativeBle() && (window.BeeNativeBle.startWifiMic || window.BeeNativeBle.startBleVoice)) {
       if (nativeMicOn) {
         try { window.BeeNativeBle.stopMic(); } catch (_) {}
@@ -3720,6 +3768,7 @@ class CameraStreamServer:
         audio_relay: Optional[AudioRelay] = None,
         mic_sink: Optional[Callable[[bytes], None]] = None,
         music_stream_provider: Optional[Callable[[Optional[int]], Optional[tuple[str, dict[str, str], str, int]]]] = None,
+        music_streamer: Optional[Callable[[Any, Optional[int]], None]] = None,
         bt_tunnel_active: Optional[Callable[[], bool]] = None,
         on_mic_bt: Optional[Callable[[bool], None]] = None,
     ) -> None:
@@ -3727,6 +3776,7 @@ class CameraStreamServer:
         self.audio_relay = audio_relay
         self.mic_sink = mic_sink
         self.music_stream_provider = music_stream_provider
+        self.music_streamer = music_streamer
         self.bt_tunnel_active = bt_tunnel_active
         self.on_mic_bt = on_mic_bt
         self.host = host
@@ -3840,15 +3890,18 @@ class CameraStreamServer:
                     self.wfile.write(wav)
 
             def _stream_music(self, query: str) -> None:
-                provider = parent.music_stream_provider
-                if provider is None:
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                    return
                 params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
                 try:
                     gen = int(params["gen"]) if "gen" in params else None
                 except ValueError:
                     gen = None
+                if parent.music_streamer is not None:
+                    parent.music_streamer(self, gen)
+                    return
+                provider = parent.music_stream_provider
+                if provider is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
                 info = provider(gen)
                 if info is None:
                     self.send_error(HTTPStatus.NOT_FOUND)
