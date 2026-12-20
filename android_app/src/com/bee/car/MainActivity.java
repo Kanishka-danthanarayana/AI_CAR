@@ -38,6 +38,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -68,6 +69,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
@@ -134,6 +136,9 @@ public class MainActivity extends Activity {
                     tts.setLanguage(Locale.getDefault());
                     ttsReady = true;
                 }
+                selectMaleTtsVoice();
+                tts.setPitch(0.84f);
+                tts.setSpeechRate(0.95f);
             }
         });
 
@@ -206,6 +211,43 @@ public class MainActivity extends Activity {
         setContentView(webView);
         requestAppPermissions();
         discoverAndLoad();
+    }
+
+    private void selectMaleTtsVoice() {
+        if (tts == null) return;
+        try {
+            Set<Voice> voices = tts.getVoices();
+            if (voices == null || voices.isEmpty()) return;
+            String[] maleHints = new String[] {
+                "en-us-x-iom", "en-us-x-tpd", "en-us-x-iol", "en-us-x-iob",
+                "en-gb-x-rjs", "en-gb-x-gbd", "male", "man", "guy", "ryan"
+            };
+            Voice best = null;
+            int bestScore = -1;
+            for (Voice v : voices) {
+                if (v == null || v.getLocale() == null) continue;
+                String lang = v.getLocale().getLanguage();
+                if (!"en".equalsIgnoreCase(lang)) continue;
+                String name = v.getName() != null ? v.getName().toLowerCase(Locale.US) : "";
+                boolean isMale = false;
+                for (String hint : maleHints) {
+                    if (name.contains(hint)) { isMale = true; break; }
+                }
+                if (!isMale) continue;
+                int score = 1;
+                if (!v.isNetworkConnectionRequired()) score += 4;
+                if ("US".equalsIgnoreCase(v.getLocale().getCountry())) score += 2;
+                if (v.getQuality() >= Voice.QUALITY_HIGH) score += 1;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = v;
+                }
+            }
+            if (best != null) {
+                tts.setVoice(best);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private boolean isLocalPiHost(String host) {

@@ -2259,7 +2259,7 @@ _PHONE_HTML = """<!doctype html>
       lastBleReply = s.reply;
       $('chatBox').innerHTML += `<div class="msg-a"><b>Bee (BLE)</b>${esc(s.reply)}</div>`;
       $('chatBox').scrollTop = $('chatBox').scrollHeight;
-      if (phoneSpeakerOn && hasNativeBle() && window.BeeNativeBle.speak) {
+      if (!isHttp && phoneSpeakerOn && hasNativeBle() && window.BeeNativeBle.speak) {
         try { window.BeeNativeBle.speak(s.reply); } catch (_) {}
       }
     }

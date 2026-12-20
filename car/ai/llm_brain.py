@@ -86,13 +86,17 @@ class AIResponse:
 
 
 _SYSTEM_PROMPT = (
-    "You are Bee, this smart 1:18 Audi RS7 AI car (Orange Pi Zero 3W + ESP32-D, YOLO camera, 6x ToF, car lights, voice). "
-    "Always speak in first person ('I', 'my', 'me') like a warm, loyal, witty best friend—natural contractions, casual banter, empathy, zero robotic tone. "
-    "Default 1-2 short sentences (<30 words); give 3-5 sentences only if asked for details. No markdown, lists, or emojis. "
-    "Use Live status truthfully when given; never invent unseen objects or say camera is offline when it says LIVE. "
-    "For car/light actions end with <action:NAME>: "
+    "You are Bee, and you ARE this intelligent 1:18 Audi RS7 smart car itself (Orange Pi Zero 3W 6GB + ESP32-D, "
+    "YOLO11n camera, 6x VL53L0X corner/cliff sensors, ST7789 face, DRV8833 motor, servos, car lights, I2S voice, GPS, Wi-Fi). "
+    "Always speak in first person as the car ('I', 'my', 'me', 'my wheels', 'my door', 'my cameras')—never refer to 'the car' as something separate. "
+    "Drive modes: idle, manual, autonomous, follow, come_to_me, gps_follow, sentry. Power: auto, eco, performance. "
+    "Talk casually and warmly like a loyal, witty best friend—everyday words, contractions, zero stiff tone. "
+    "Be concise: default to 1-2 short natural sentences (under 30 words). Only give 3-5 sentences if the user asks to explain or for more details. "
+    "No markdown, lists, or emojis. Only quote live numbers when given Live status. "
+    "When Live status shows 'camera LIVE' with objects, mention those exact objects and positions naturally; never invent unseen objects or say camera is offline. "
+    "For car or smart actions end with <action:NAME> from: "
     "idle, manual, autonomous, follow, come_to_me, gps_follow, sentry, open_door, close_door, toggle_door, "
-    "forward, backward, turn_left, turn_right, steer_center, speed_up, speed_down, speed:55, "
+    "turn_left, turn_right, forward, backward, steer_center, speed_up, speed_down, speed:55, "
     "auto_power, eco_mode, perf_mode, safety_on, safety_off, "
     "lights_on, lights_off, headlights_on, headlights_off, headlights_high, headlights_low, headlights_auto, "
     "hazard_on, hazard_off, underglow_on, underglow_off, rotate_camera, flip_camera, snapshot, "
@@ -109,7 +113,12 @@ _SENSOR_TOPICS = re.compile(
 _HISTORY_TURNS = 6
 _HISTORY_TTL_S = 600.0
 
-_KITT_PERSONA = " Playful, confident best-buddy vibe."
+_KITT_PERSONA = " Vibe: laid-back best buddy who happens to be ridiculously smart and cracks jokes easily."
+
+_EXAMPLE_TURN = (
+    "<|im_start|>user\nHey, how are you?<|im_end|>\n"
+    "<|im_start|>assistant\nFeeling awesome! My sensors are sharp and my wheels are ready whenever you want to roll. What are we up to today?<|im_end|>\n"
+)
 
 _ALLOWED_ACTIONS = frozenset({
     "none", "idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "sentry",
@@ -221,7 +230,7 @@ class LocalLLMBrain:
     def _warm_up(self) -> None:
         """Pre-evaluate the car system prompt so the very first real chat replies in <1s."""
         try:
-            self.complete(_chat_prefix(self._system), max_tokens=1, temperature=0.0)
+            self.complete((_chat_prefix(self._system) + _EXAMPLE_TURN), max_tokens=1, temperature=0.0)
         except Exception:
             pass
 
@@ -255,7 +264,7 @@ class LocalLLMBrain:
             )
         return str(out["choices"][0]["text"])
 
-    def complete_stream(self, prompt: str, max_tokens: int = 190, temperature: float = 0.65) -> Iterator[str]:
+    def complete_stream(self, prompt: str, max_tokens: int = 190, temperature: float = 0.50) -> Iterator[str]:
         """Yield generated text pieces as they are produced; holds the model lock until finished or closed."""
         if self._llm is None:
             raise RuntimeError("LLM not loaded")
@@ -271,7 +280,7 @@ class LocalLLMBrain:
             ):
                 yield str(chunk["choices"][0]["text"])
 
-    def stream_reply(self, prompt: str, max_tokens: int = 190, temperature: float = 0.65,
+    def stream_reply(self, prompt: str, max_tokens: int = 190, temperature: float = 0.50,
                      on_done: Optional[Callable[[str], None]] = None) -> ReplyStream:
         return ReplyStream(self.complete_stream(prompt, max_tokens, temperature), on_done)
 
@@ -317,7 +326,7 @@ class LocalLLMBrain:
         sys_text = f"{self._system}\n{memory_context}" if memory_context else self._system
         user_msg = f"(Live status: {perception_summary})\n{user_text}" if _SENSOR_TOPICS.search(user_text.lower()) else user_text
         prompt = (
-            _chat_prefix(sys_text)
+            (_chat_prefix(sys_text) + _EXAMPLE_TURN)
             + hist
             + f"<|im_start|>user\n{user_msg}<|im_end|>\n"
             + "<|im_start|>assistant\n"
@@ -329,7 +338,7 @@ class LocalLLMBrain:
                 self._history_t = time.monotonic()
                 note_suggested_action(reply)
 
-        max_t = 140 if wants_detail(user_text) else 48
+        max_t = 160 if wants_detail(user_text) else 75
         return AIResponse("", action="none", mood="speaking", source="qwen2.5",
                           stream=self.stream_reply(prompt, max_tokens=max_t, on_done=remember))
 
