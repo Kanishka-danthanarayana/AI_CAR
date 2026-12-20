@@ -189,6 +189,12 @@ def main() -> None:
     for token in ("VOICE_RECOGNITION", "ArrayBlockingQueue", "setTtsPlaying", "bee-mic-send"):
         assert token in main_java, f"Missing {token} in MainActivity.java"
 
+    # 9. v1.10 transparent proportional drag joystick on phone Car tab (desktop pad untouched)
+    phone_html = stream_src.split("_PHONE_HTML =", 1)[1]
+    for token in ("carJoy", "joyRing", "joyKnob", "joyHud"):
+        assert token in phone_html, f"Missing {token} in _PHONE_HTML"
+    assert '<div class="pad">' not in phone_html, "Old 3x3 manual pad should be removed from _PHONE_HTML"
+
     print("All homing tests passed!")
 
 

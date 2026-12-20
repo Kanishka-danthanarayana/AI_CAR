@@ -1553,17 +1553,9 @@ _PHONE_HTML = """<!doctype html>
     .tag.spacer { margin-left:auto; }
     .det { display:flex; flex-wrap:wrap; gap:3px; }
 
-    /* Split Drive Controls (Pad left, sliders/actions right) */
-    .drive-split { display:grid; grid-template-columns:1.18fr 1fr; gap:8px; align-items:stretch; }
-    .drive-side { display:flex; flex-direction:column; justify-content:space-between; gap:5px; min-width:0; }
-    .pad { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; touch-action:none; }
-    .jog-btn {
-      height:39px; border-radius:9px; font-size:17px; font-weight:700; padding:0;
-      background:var(--card2); border:1px solid var(--border2); color:var(--text);
-      touch-action:none; user-select:none; -webkit-user-select:none;
-    }
-    .jog-btn.pressed { background:var(--accent); border-color:var(--accent2); color:#fff; transform:scale(.95); box-shadow:0 3px 10px rgba(76,141,255,.35); }
-    .jog-btn.stop { background:var(--danger-soft); border-color:rgba(239,68,68,.45); color:#fca5a5; font-size:10px; font-weight:800; letter-spacing:.05em; }
+    /* Compact Drive Controls (Speed/ToF/Door/Mood) */
+    .drive-ctrl { display:flex; flex-direction:column; gap:6px; }
+    .drive-ctrl-row { display:flex; align-items:center; gap:7px; min-width:0; }
 
     /* Assistant Chat (fills remaining Bee tab height) */
     .chat-box {
@@ -1605,11 +1597,58 @@ _PHONE_HTML = """<!doctype html>
     .carview.alert #bodyShell { stroke:var(--danger); animation:alertPulse .6s ease-in-out infinite alternate; }
     @keyframes alertPulse { to { stroke-width:4; } }
     .car-banner {
-      position:absolute; left:8px; right:8px; bottom:20px; display:none; text-align:center;
+      position:absolute; left:8px; right:8px; bottom:20px; z-index:5; pointer-events:none; display:none; text-align:center;
       padding:3px 7px; border-radius:999px; font-size:9.5px; font-weight:700;
       background:var(--danger-soft); border:1px solid rgba(239,68,68,.5); color:#fca5a5;
     }
     .carview.alert .car-banner { display:block; }
+
+    /* Transparent Proportional Drag Joystick over Audi RS7 View */
+    .joy-overlay {
+      position:absolute; inset:0; z-index:4;
+      display:flex; align-items:center; justify-content:center;
+      touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab;
+    }
+    .joy-overlay.dragging { cursor:grabbing; }
+    .joy-ring {
+      position:relative; width:168px; height:168px; border-radius:50%;
+      background:rgba(15,23,42,.12); border:1.5px dashed rgba(148,163,184,.36);
+      box-shadow:inset 0 0 24px rgba(76,141,255,.08);
+      pointer-events:none; transition:border-color .15s, background .15s;
+    }
+    .joy-overlay.dragging .joy-ring {
+      border-style:solid; border-color:rgba(76,141,255,.7); background:rgba(76,141,255,.09);
+    }
+    .joy-cross-h {
+      position:absolute; left:14%; right:14%; top:50%; height:1px; margin-top:-0.5px;
+      background:rgba(148,163,184,.18);
+    }
+    .joy-cross-v {
+      position:absolute; top:14%; bottom:14%; left:50%; width:1px; margin-left:-0.5px;
+      background:rgba(148,163,184,.18);
+    }
+    .joy-vec {
+      position:absolute; left:50%; top:50%; height:2px; width:0;
+      transform-origin:0 50%; background:rgba(96,165,250,.65); border-radius:2px; opacity:0;
+    }
+    .joy-knob {
+      position:absolute; left:50%; top:50%; width:54px; height:54px; margin:-27px 0 0 -27px;
+      border-radius:50%;
+      background:radial-gradient(circle, rgba(96,165,250,.48) 0%, rgba(76,141,255,.20) 72%);
+      border:2px solid rgba(147,197,253,.75);
+      box-shadow:0 4px 16px rgba(0,0,0,.35);
+      backdrop-filter:blur(2px); transition:transform .16s ease-out;
+    }
+    .joy-overlay.dragging .joy-knob {
+      transition:none; border-color:#93c5fd;
+      background:radial-gradient(circle, rgba(96,165,250,.68) 0%, rgba(76,141,255,.30) 72%);
+    }
+    .joy-hud {
+      position:absolute; top:8px; right:8px; pointer-events:none;
+      font-size:9.5px; font-weight:700; color:#cbd5e1;
+      background:rgba(11,13,17,.58); border:1px solid rgba(148,163,184,.24);
+      border-radius:999px; padding:2px 8px;
+    }
 
     /* BT list */
     .ble-list { flex:1; min-height:0; overflow-y:auto; margin-top:4px; }
@@ -1740,30 +1779,18 @@ _PHONE_HTML = """<!doctype html>
       </div>
 
       <div class="card">
-        <div class="drive-split">
-          <div class="pad">
-            <button class="jog-btn" data-t="1" data-s="-0.8">&#8598;</button>
-            <button class="jog-btn" data-t="1" data-s="0">&#8593;</button>
-            <button class="jog-btn" data-t="1" data-s="0.8">&#8599;</button>
-            <button class="jog-btn" data-t="0" data-s="-1">&#8592;</button>
-            <button class="jog-btn stop" onclick="sendEstop()">STOP</button>
-            <button class="jog-btn" data-t="0" data-s="1">&#8594;</button>
-            <button class="jog-btn" data-t="-1" data-s="-0.8">&#8601;</button>
-            <button class="jog-btn" data-t="-1" data-s="0">&#8595;</button>
-            <button class="jog-btn" data-t="-1" data-s="0.8">&#8600;</button>
+        <div class="drive-ctrl">
+          <div class="drive-ctrl-row">
+            <span class="label" style="flex:none;">Speed</span>
+            <input id="speedSlider" class="grow" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" onchange="sendCmd('speed',{percent:Number(this.value)})" />
+            <b id="speedLbl" class="num" style="flex:none;width:30px;text-align:right;font-size:11px;">55%</b>
+            <label class="switch" style="flex:none;"><input id="safetyBypass" type="checkbox" onchange="sendCmd('safety',{bypass:this.checked})" /><span class="track"></span>Bypass ToF</label>
           </div>
-          <div class="drive-side">
-            <div>
-              <div class="row"><span class="label">Speed</span><b id="speedLbl" class="num" style="margin-left:auto;font-size:11px;">55%</b></div>
-              <input id="speedSlider" type="range" min="20" max="100" value="55" style="width:100%;margin-top:4px;" oninput="speedLbl.textContent=this.value+'%'" onchange="sendCmd('speed',{percent:Number(this.value)})" />
-            </div>
-            <label class="switch"><input id="safetyBypass" type="checkbox" onchange="sendCmd('safety',{bypass:this.checked})" /><span class="track"></span>Bypass ToF</label>
-            <div class="g3">
-              <button class="xs" onclick="sendCmd('door',{action:'toggle'})">Door</button>
-              <button class="xs" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
-              <button class="xs" onclick="sendCmd('beep',{})">Beep</button>
-            </div>
-            <select id="moodSel" onchange="sendCmd('mood',{mood:this.value})" style="padding:4px 6px;font-size:10.5px;">
+          <div class="drive-ctrl-row">
+            <button class="xs" onclick="sendCmd('door',{action:'toggle'})">Door</button>
+            <button class="xs" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
+            <button class="xs" onclick="sendCmd('beep',{})">Beep</button>
+            <select id="moodSel" class="grow" onchange="sendCmd('mood',{mood:this.value})" style="padding:4px 6px;font-size:10.5px;">
               <option value="happy">Mood: Happy</option>
               <option value="curious">Mood: Curious</option>
               <option value="alert">Mood: Alert</option>
@@ -1914,6 +1941,15 @@ _PHONE_HTML = """<!doctype html>
             <text id="rearTofLabel" x="130" y="279" text-anchor="middle" class="svgtxt"></text>
             <text id="cliffLabel" x="130" y="294" text-anchor="middle" class="svgtxt">--</text>
           </svg>
+          <div class="joy-overlay" id="carJoy" aria-label="Proportional drive joystick">
+            <div class="joy-ring" id="joyRing">
+              <div class="joy-cross-h"></div>
+              <div class="joy-cross-v"></div>
+              <div class="joy-vec" id="joyVec"></div>
+              <div class="joy-knob" id="joyKnob"></div>
+            </div>
+            <div class="joy-hud" id="joyHud">Drag to drive</div>
+          </div>
           <div class="car-banner" id="carBanner"></div>
         </div>
         <div class="g3" style="margin-top:6px;flex:none;">
@@ -2116,6 +2152,7 @@ _PHONE_HTML = """<!doctype html>
     activeTab = id;
     document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === id));
     document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+    if (id !== 'tab-car') stopJog();
     if (id === 'tab-drive' && wifiOk) reconnectCam(50);
     else if (id !== 'tab-drive') stopCam();
   }
@@ -2643,40 +2680,111 @@ _PHONE_HTML = """<!doctype html>
     sendCmd('target_gps', {lat, lon, accuracy_m:1});
   }
 
-  // Touch-safe 3x3 Jog Pad
-  let activeJog = null, jogTimer = null;
-  function sendJogStep() {
+  // Transparent Proportional Drag Joystick over Audi RS7 View
+  let activeJog = null, jogTimer = null, joyPid = null;
+  let lastJogSendT = 0, lastSentThr = 0, lastSentStr = 0;
+  function sendJogStep(force = false) {
     if (!activeJog) return;
-    const spd = Number($('speedSlider').value) / 100.0;
+    const maxSpd = Number($('speedSlider').value) / 100.0;
     const bypass = $('safetyBypass').checked;
-    sendCmd('jog', {throttle: activeJog.t * spd, steer: activeJog.s, hold_ms: 350, bypass_safety: bypass});
+    const thr = Math.round(activeJog.t * maxSpd * 1000) / 1000;
+    const str = Math.round(activeJog.s * 1000) / 1000;
+    lastJogSendT = performance.now();
+    lastSentThr = thr;
+    lastSentStr = str;
+    sendCmd('jog', {throttle: thr, steer: str, hold_ms: 380, bypass_safety: bypass});
   }
-  function startJog(t, s, btn) {
+  function updateJoyFromPointer(e) {
+    const ring = $('joyRing'), knob = $('joyKnob'), vec = $('joyVec'), hud = $('joyHud');
+    if (!ring || !knob || !vec || !hud) return;
+    const rect = ring.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = Math.max(36, rect.width / 2 - 22);
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    let dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = dx * maxR / dist;
+      dy = dy * maxR / dist;
+      dist = maxR;
+    }
+    knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const angle = Math.atan2(dy, dx);
+    vec.style.transform = `rotate(${angle.toFixed(3)}rad)`;
+    vec.style.width = `${dist.toFixed(1)}px`;
+    vec.style.opacity = dist > 4 ? '1' : '0';
+
+    const mag = dist / maxR;
+    let t = 0, s = 0;
+    if (mag >= 0.08 && dist > 0) {
+      const eff = (mag - 0.08) / 0.92;
+      t = (-dy / dist) * eff;
+      s = (dx / dist) * eff;
+    }
     activeJog = {t, s};
-    document.querySelectorAll('.jog-btn').forEach(b => b.classList.remove('pressed'));
-    if (btn) btn.classList.add('pressed');
-    sendJogStep();
-    if (!jogTimer) jogTimer = setInterval(sendJogStep, 150);
+
+    const maxSpdPct = Number($('speedSlider').value);
+    const maxSpd = maxSpdPct / 100.0;
+    const thrPct = Math.round(Math.abs(t) * maxSpdPct);
+    const strPct = Math.round(Math.abs(s) * 100);
+    if (t === 0 && s === 0) {
+      hud.textContent = 'HOLD';
+    } else if (thrPct >= 2 && strPct >= 10) {
+      hud.textContent = `${t > 0 ? 'FWD' : 'REV'} ${thrPct}% · ${s > 0 ? 'R' : 'L'} ${strPct}%`;
+    } else if (thrPct >= 2) {
+      hud.textContent = `${t > 0 ? 'FWD' : 'REV'} ${thrPct}%`;
+    } else {
+      hud.textContent = `STEER ${s > 0 ? 'R' : 'L'} ${strPct}%`;
+    }
+
+    carAnim.thr = t * maxSpd;
+    carAnim.steer = s;
+    $('wFL').style.transform = $('wFR').style.transform = `rotate(${(s * 32).toFixed(1)}deg)`;
+
+    if (performance.now() - lastJogSendT >= 90 &&
+        (Math.abs(t * maxSpd - lastSentThr) >= 0.04 || Math.abs(s - lastSentStr) >= 0.05)) {
+      sendJogStep();
+    }
   }
   function stopJog() {
     if (jogTimer) { clearInterval(jogTimer); jogTimer = null; }
+    joyPid = null;
+    const joy = $('carJoy'), knob = $('joyKnob'), vec = $('joyVec'), hud = $('joyHud');
+    if (joy) joy.classList.remove('dragging');
+    if (knob) knob.style.transform = '';
+    if (vec) { vec.style.width = '0'; vec.style.opacity = '0'; }
+    if (hud) hud.textContent = 'Drag to drive';
     if (activeJog) {
       activeJog = null;
-      document.querySelectorAll('.jog-btn').forEach(b => b.classList.remove('pressed'));
-      sendCmd('jog', {throttle:0, steer:0, hold_ms:250});
+      carAnim.thr = 0;
+      carAnim.steer = 0;
+      lastSentThr = 0;
+      lastSentStr = 0;
+      sendCmd('jog', {throttle: 0, steer: 0, hold_ms: 250});
     }
   }
-  document.querySelectorAll('.jog-btn[data-t]').forEach(btn => {
-    const t = Number(btn.dataset.t), s = Number(btn.dataset.s);
-    btn.addEventListener('pointerdown', e => {
+  const carJoyEl = $('carJoy');
+  if (carJoyEl) {
+    carJoyEl.addEventListener('pointerdown', e => {
       e.preventDefault();
-      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
-      startJog(t, s, btn);
+      joyPid = e.pointerId;
+      try { carJoyEl.setPointerCapture(e.pointerId); } catch (_) {}
+      carJoyEl.classList.add('dragging');
+      updateJoyFromPointer(e);
+      sendJogStep(true);
+      if (!jogTimer) jogTimer = setInterval(() => sendJogStep(true), 160);
     });
-    btn.addEventListener('pointerup', stopJog);
-    btn.addEventListener('pointercancel', stopJog);
-    btn.addEventListener('lostpointercapture', stopJog);
-  });
+    carJoyEl.addEventListener('pointermove', e => {
+      if (joyPid !== e.pointerId) return;
+      e.preventDefault();
+      updateJoyFromPointer(e);
+    });
+    const endJoy = e => { if (joyPid === e.pointerId) stopJog(); };
+    carJoyEl.addEventListener('pointerup', endJoy);
+    carJoyEl.addEventListener('pointercancel', endJoy);
+    carJoyEl.addEventListener('lostpointercapture', endJoy);
+  }
   window.addEventListener('blur', stopJog);
 
   // Lights & RSSI helpers
