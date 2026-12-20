@@ -540,8 +540,9 @@ class AutonomousCar:
     def _get_status(self) -> dict[str, Any]:
         with self._state_lock:
             out = dict(self._telemetry)
-        if self.ble_gatt is not None and self.ble_gatt.adapter_mac:
-            out["bt_mac"] = self.ble_gatt.adapter_mac
+        gatt = getattr(self, "ble_gatt", None)
+        if gatt is not None and gatt.adapter_mac:
+            out["bt_mac"] = gatt.adapter_mac
         return out
 
     def _perception_summary(self, refresh_vision: bool = False) -> str:
