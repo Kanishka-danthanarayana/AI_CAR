@@ -743,7 +743,7 @@ _DASHBOARD_HTML = """<!doctype html>
     }
 
     const modeNames = {idle: 'Idle', manual: 'Manual', autonomous: 'Auto AI', follow: 'Follow', come_to_me: 'Come to me', gps_follow: 'To GPS', sentry: 'Sentry'};
-    phoneLink.innerHTML = `Phone <a href="https://${esc(location.hostname)}:8443/phone" target="_blank" style="color:var(--accent);text-decoration:none;">Web</a> · <a href="http://${esc(location.hostname)}:8080/download/BeeCar.apk" style="color:var(--accent);text-decoration:none;">APK</a>`;
+    phoneLink.innerHTML = `Phone <a href="https://${esc(location.hostname)}:8443/phone" target="_blank" style="color:var(--accent);text-decoration:none;">Web</a> · <a href="http://${esc(location.hostname)}:8080/apk" style="color:var(--accent);text-decoration:none;">APK</a>`;
 
     const camImg = document.getElementById('camImg');
     const camWrap = document.getElementById('camWrap');
@@ -3016,6 +3016,59 @@ class CameraStreamServer:
                     except Exception as exc:
                         print(f"[WARN] Laptop mic processing failed: {exc}")
 
+            def _apk_page_html(self) -> bytes:
+                apk_file = Path(__file__).resolve().parent.parent.parent / "android_app" / "BeeCar.apk"
+                size_kb = f"{apk_file.stat().st_size / 1024:.1f} KB" if apk_file.exists() else "missing"
+                html = (
+                    '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
+                    '<meta name="viewport" content="width=device-width,initial-scale=1" />'
+                    '<title>Download Bee Car App</title>'
+                    '<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;'
+                    'background:#0b0d11;color:#eef1f6;font-family:system-ui,sans-serif;padding:20px;}'
+                    '.card{max-width:360px;width:100%;background:#151920;border:1px solid #242a35;'
+                    'border-radius:18px;padding:22px;text-align:center;}'
+                    'a.btn{display:block;margin-top:16px;padding:15px;border-radius:12px;'
+                    'background:#4c8dff;color:#fff;text-decoration:none;font-weight:800;font-size:16px;}'
+                    'a.alt{display:block;margin-top:10px;padding:11px;border-radius:10px;'
+                    'background:#1b2029;border:1px solid #2f3746;color:#cbd5e1;text-decoration:none;font-size:13px;}'
+                    'p{color:#8a93a6;font-size:13px;line-height:1.45;margin:10px 0 0;}</style></head>'
+                    f'<body><div class="card"><h2 style="margin:0;">Bee Car App</h2>'
+                    f'<p>Native Android APK ({size_kb}). Auto-finds your Orange Pi and supports offline Bluetooth.</p>'
+                    f'<a class="btn" href="/download/BeeCar.apk">Download BeeCar.apk ({size_kb})</a>'
+                    '<a class="alt" href="/phone">Open Web App Instead</a>'
+                    '<p>After downloading, tap the file and choose <b>Install</b>.</p></div></body></html>'
+                )
+                return html.encode("utf-8")
+
+            def _send_apk_headers(self, size: int) -> None:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/vnd.android.package-archive")
+                self.send_header("Content-Disposition", 'attachment; filename="BeeCar.apk"')
+                self.send_header("Accept-Ranges", "none")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+
+            def do_HEAD(self) -> None:  # noqa: N802
+                path, _, _ = self.path.partition("?")
+                pl = path.lower()
+                try:
+                    if pl in ("/download/beecar.apk", "/beecar.apk"):
+                        apk_file = Path(__file__).resolve().parent.parent.parent / "android_app" / "BeeCar.apk"
+                        if apk_file.exists():
+                            self._send_apk_headers(apk_file.stat().st_size)
+                        else:
+                            self.send_error(HTTPStatus.NOT_FOUND)
+                    elif pl in ("/", "/index.html", "/phone", "/apk"):
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                        self.end_headers()
+                    else:
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    pass
+
             def do_GET(self) -> None:  # noqa: N802
                 path, _, query = self.path.partition("?")
                 try:
@@ -3047,16 +3100,13 @@ class CameraStreamServer:
                             self._send_html(w_file.read_bytes())
                         else:
                             self.send_error(HTTPStatus.NOT_FOUND)
-                    elif path == "/download/BeeCar.apk":
+                    elif path.lower() == "/apk":
+                        self._send_html(self._apk_page_html())
+                    elif path.lower() in ("/download/beecar.apk", "/beecar.apk"):
                         apk_file = Path(__file__).resolve().parent.parent.parent / "android_app" / "BeeCar.apk"
                         if apk_file.exists():
                             data = apk_file.read_bytes()
-                            self.send_response(HTTPStatus.OK)
-                            self.send_header("Content-Type", "application/vnd.android.package-archive")
-                            self.send_header("Content-Disposition", 'attachment; filename="BeeCar.apk"')
-                            self.send_header("Cache-Control", "no-store")
-                            self.send_header("Content-Length", str(len(data)))
-                            self.end_headers()
+                            self._send_apk_headers(len(data))
                             self.wfile.write(data)
                         else:
                             self.send_error(HTTPStatus.NOT_FOUND)
