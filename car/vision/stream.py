@@ -663,7 +663,7 @@ _DASHBOARD_HTML = """<!doctype html>
     function playSong() {
       unlockWebAudio();
       const el = document.getElementById('songText');
-      const query = el.value.trim() || 'relaxing lofi chill beats';
+      const query = el.value.trim();
       postApi('/api/music', {action:'play', query});
     }
     function startTutor() {
@@ -2756,7 +2756,7 @@ _PHONE_HTML = """<!doctype html>
     el.value = '';
   }
   function speakText() { const el = $('chatText'); if (!el.value.trim()) return; sendCmd('speak', {text:el.value.trim()}); el.value = ''; }
-  function playSong() { unlockWebAudio(); const q = $('songText').value.trim() || 'relaxing lofi chill beats'; sendCmd('music', {action:'play', query:q}); }
+  function playSong() { unlockWebAudio(); const q = $('songText').value.trim(); sendCmd('music', {action:'play', query:q}); }
   function startTutor() { sendCmd('tutor', {topic: $('tutorText').value.trim() || 'English speaking'}); }
   function setManualWaypoint() {
     const lat = Number($('wpLat').value), lon = Number($('wpLon').value);

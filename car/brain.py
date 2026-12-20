@@ -1276,7 +1276,7 @@ class AutonomousCar:
             act = str(data.get("action", "stop")).lower()
             via = str(data.get("via", "")).lower()
             if act == "play":
-                query = str(data.get("query", "")).strip() or "lo-fi beats"
+                query = str(data.get("query", "")).strip()
                 if self._is_bt_only(via):
                     reply = self.assistant._wifi_needed_reply("music", query).reply
                     with self._state_lock:
@@ -1284,6 +1284,8 @@ class AutonomousCar:
                     if self.voice.available:
                         threading.Thread(target=self.voice.speak, args=(reply,), daemon=True).start()
                     return {"ok": False, "wifi_required": True, "message": reply}
+                if not query:
+                    query = self.assistant.pick_random_song()
                 threading.Thread(target=self.music.play, args=(query,), daemon=True).start()
                 return {"ok": True, "status": "starting"}
             if act == "pause":

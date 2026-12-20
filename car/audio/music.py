@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import re
 import shutil
 import socket
 import subprocess
@@ -52,6 +54,8 @@ class MusicPlayer:
         self._tts_ducked: bool = False
         self._paused_pos_s: float = 0.0
         self._queue: deque[str] = deque(maxlen=25)
+        self._recent_ids: deque[str] = deque(maxlen=20)
+        self._recent_queries: deque[str] = deque(maxlen=6)
         self._auto_next_busy: bool = False
         self._proxy_lock = threading.Lock()
         self._proxy_server: Optional[ThreadingHTTPServer] = None
@@ -340,8 +344,47 @@ class MusicPlayer:
         if proc_to_kill is not None:
             self._kill_proc(proc_to_kill)
 
+    _BROAD_QUERY_RE = re.compile(
+        r"\b(?:sinhala|english|hindi|tamil|chill|lofi|lo-fi|relaxing|happy|sad|party|workout|pop|rock|jazz|acoustic|romantic|hits|playlist|songs?|music|beats?)\b",
+        re.I,
+    )
+
+    def _pick_varied_video_url(self, yt_bin: str, clean: str) -> Optional[str]:
+        """Pick a fresh non-repeating video from top 6 YouTube search results."""
+        try:
+            proc = subprocess.run(
+                [
+                    yt_bin,
+                    "--force-ipv4",
+                    "--socket-timeout",
+                    "10",
+                    "--flat-playlist",
+                    "--print",
+                    "id",
+                    "--no-warnings",
+                    f"ytsearch6:{clean}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
+            )
+            ids = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+            if not ids:
+                return None
+            with self._lock:
+                recent = set(self._recent_ids)
+                last_id = self._recent_ids[-1] if self._recent_ids else None
+            fresh = [vid for vid in ids if vid not in recent]
+            if not fresh:
+                fresh = [vid for vid in ids if vid != last_id] or ids
+            return f"https://www.youtube.com/watch?v={random.choice(fresh)}"
+        except Exception as exc:
+            print(f"[WARN] Varied music search failed for {clean!r}, falling back to ytsearch1: {exc}")
+            return None
+
     def play(self, query: str) -> tuple[bool, str]:
-        """Resolve top audio match via yt-dlp and stream via mpv + web proxy."""
+        """Resolve audio match via yt-dlp (varied for broad/repeated queries) and stream via mpv + web proxy."""
         clean = query.strip()
         if not clean:
             return False, "Please tell me which song to play."
@@ -352,13 +395,21 @@ class MusicPlayer:
         with self._lock:
             self._generation += 1
             generation = self._generation
+            repeated = clean.lower() in self._recent_queries
         yt_bin = self.yt_dlp_bin if shutil.which(self.yt_dlp_bin) else "yt-dlp"
-        target = clean if clean.startswith(("http://", "https://")) else f"ytsearch1:{clean}"
+        is_url = clean.startswith(("http://", "https://"))
+        is_broad_or_repeat = (not is_url) and (repeated or bool(self._BROAD_QUERY_RE.search(clean)))
 
         # Only one yt-dlp lookup at a time; a newer request or stop() supersedes this one
         with self._play_lock:
             if generation != self._generation:
                 return False, "Superseded by a newer request."
+            if is_url:
+                target = clean
+            elif is_broad_or_repeat:
+                target = self._pick_varied_video_url(yt_bin, clean) or f"ytsearch1:{clean}"
+            else:
+                target = f"ytsearch1:{clean}"
             try:
                 proc_out = subprocess.run(
                     [
@@ -385,6 +436,7 @@ class MusicPlayer:
                     return False, f"Could not find {clean} right now."
                 info = json.loads(lines[0])
                 title = str(info.get("title") or clean)
+                vid = str(info.get("id") or "").strip()
                 stream_url = str(info.get("url") or "")
                 ext = str(info.get("ext") or "m4a").lower()
                 raw_hdrs = info.get("http_headers") or {}
@@ -406,6 +458,9 @@ class MusicPlayer:
             with self._lock:
                 if generation != self._generation:
                     return False, "Superseded by a newer request."
+                if vid:
+                    self._recent_ids.append(vid)
+                self._recent_queries.append(clean.lower())
                 self._title = title
                 self._stream_url = stream_url
                 self._stream_headers = stream_headers

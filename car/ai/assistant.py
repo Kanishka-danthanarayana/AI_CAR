@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 from collections import deque
 from datetime import datetime
@@ -19,6 +20,26 @@ _DEFAULT_SONGS = (
     "Alan Walker Faded",
     "The Weeknd Blinding Lights",
     "Ed Sheeran Shape of You",
+    "Daft Punk Get Lucky",
+    "Imagine Dragons Believer",
+    "Bruno Mars Uptown Funk",
+    "Dua Lipa Levitating",
+    "OneRepublic Counting Stars",
+    "Avicii Wake Me Up",
+    "Post Malone Sunflower",
+    "Maroon 5 Sugar",
+    "Billie Eilish Birds of a Feather",
+    "Harry Styles As It Was",
+    "Sia Unstoppable",
+    "Linkin Park Numb",
+    "Kasun Kalhara Mal Mitak",
+    "Clarence Wijewardena Gamen Liyumak",
+    "Yohani Manike Mage Hithe",
+    "Rookantha Gunathilake Dawasak Da",
+    "Daddy Ai Kale",
+    "Sanuka Wickramasinghe Saragaye",
+    "Lofi Girl Chill Beats",
+    "Acoustic Guitar Relaxing Instrumental",
 )
 
 _MUSIC_STOP_RE = re.compile(
@@ -86,7 +107,29 @@ class AssistantRouter:
         self.tutor_active: bool = False
         self.tutor_topic: str = ""
         self._tutor_history: deque[tuple[str, str]] = deque(maxlen=4)
-        self._song_idx: int = 0
+        self._song_deck: list[str] = []
+        self._recent_songs: deque[str] = deque(maxlen=12)
+
+    def pick_random_song(self, advance: bool = True) -> str:
+        """Pick a fresh non-repeating song from a shuffled deck of defaults + user favorites."""
+        seen: set[str] = set()
+        candidates: list[str] = []
+        favs = self.memory.list_favorites() if self.memory is not None else []
+        for s in (*_DEFAULT_SONGS, *favs):
+            k = s.strip().lower()
+            if k and k not in seen:
+                seen.add(k)
+                candidates.append(s.strip())
+        if not self._song_deck:
+            recent = {r.lower() for r in self._recent_songs}
+            deck = [c for c in candidates if c.lower() not in recent] or list(candidates)
+            random.shuffle(deck)
+            self._song_deck = deck
+        if not advance:
+            return self._song_deck[-1]
+        pick = self._song_deck.pop()
+        self._recent_songs.append(pick)
+        return pick
 
     def _record_turn(self, user_text: str, reply: str) -> None:
         if self.llm is not None:
@@ -139,10 +182,7 @@ class AssistantRouter:
             queued = self.music.pop_queued() if advance else None
             if queued:
                 return "play", queued
-            query = _DEFAULT_SONGS[self._song_idx % len(_DEFAULT_SONGS)]
-            if advance:
-                self._song_idx += 1
-            return "play", query
+            return "play", self.pick_random_song(advance=advance)
 
         m = _MUSIC_PLAY_RE.match(norm)
         if not m:
@@ -155,11 +195,8 @@ class AssistantRouter:
         rest = _WEB_FILLER_RE.sub("", rest).strip()
         rest = re.sub(r"^(?:song|music|track|tune)(?:\s+(?:called|named|titled|by))?\s*", "", rest).strip()
         rest = _WEB_FILLER_RE.sub("", rest).strip()
-        if rest in ("", "something", "anything", "random", "random song", "good song"):
-            query = _DEFAULT_SONGS[self._song_idx % len(_DEFAULT_SONGS)]
-            if advance:
-                self._song_idx += 1
-            return "play", query
+        if rest in ("", "something", "anything", "random", "random song", "good song", "a song", "song", "music", "nice song", "any song"):
+            return "play", self.pick_random_song(advance=advance)
         return "play", self._clean_song_query(rest)
 
     def try_fast_music_control(self, text: str, car_mode: str = "idle") -> Optional[AIResponse]:
@@ -333,7 +370,15 @@ class AssistantRouter:
         if music_cmd is not None:
             _, arg = music_cmd
             if offline_only:
-                is_generic = arg in _DEFAULT_SONGS and not re.search(r"\b(coldplay|viva|alan walker|faded|weeknd|blinding|ed sheeran|shape of you)\b", low)
+                is_generic = bool(
+                    re.match(
+                        r"^(?:.*?\b)?(?:play(?:\s+me)?|put\s+on)\s+(?:another|different|some|good|next|new|a|any|random|nice)?\s*(?:song|music|track|something|anything)?(?:\s+from\s+.*)?$",
+                        low,
+                    )
+                ) or (
+                    arg in _DEFAULT_SONGS
+                    and not any(w in low for w in re.findall(r"[a-z]{4,}", arg.lower()))
+                )
                 return self._wifi_needed_reply("music", "" if is_generic else arg)
             ok, msg = self.music.play(arg)
             reply = f"Playing {msg}." if ok else msg

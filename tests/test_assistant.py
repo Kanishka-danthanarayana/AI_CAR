@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from car.ai.assistant import AssistantRouter
+from car.ai.assistant import _DEFAULT_SONGS, AssistantRouter
 from car.ai.memory import BeeMemory, TimerManager, parse_timer_command
 from car.ai.web_search import search_web_text
 from car.audio.music import MusicPlayer
@@ -25,8 +25,10 @@ def main() -> None:
     assert music.available
 
     router = AssistantRouter(llm=None, music=music, smarthome=sh)
-    assert router._parse_music_command("play a song.") == ("play", "Coldplay Viva La Vida")
-    assert router._parse_music_command("hey bumble, play me a song from the web!") == ("play", "Alan Walker Faded")
+    p1 = router._parse_music_command("play a song.")
+    p2 = router._parse_music_command("hey bumble, play me a song from the web!")
+    assert p1 is not None and p1[0] == "play" and p1[1] in _DEFAULT_SONGS
+    assert p2 is not None and p2[0] == "play" and p2[1] in _DEFAULT_SONGS
     assert router._parse_music_command("can you play believer on youtube?") == ("play", "believer")
     assert router._parse_music_command("play another song called shape of you") == ("play", "shape of you")
     assert router._parse_music_command("switch to despacito instead") == ("play", "despacito")
@@ -39,8 +41,13 @@ def main() -> None:
     assert router._parse_music_command("turn down the music") == ("vol_down", "")
     assert router._parse_music_command("volume up") == ("vol_up", "")
     assert router._parse_music_command("set volume to 45%") == ("volume", "45")
-    assert router._parse_music_command("next song") == ("play", "The Weeknd Blinding Lights")
-    assert router._parse_music_command("play another song") == ("play", "Ed Sheeran Shape of You")
+    p3 = router._parse_music_command("next song")
+    p4 = router._parse_music_command("play another song")
+    assert p3 is not None and p3[0] == "play" and p3[1] in _DEFAULT_SONGS
+    assert p4 is not None and p4[0] == "play" and p4[1] in _DEFAULT_SONGS
+    assert len({p1[1], p2[1], p3[1], p4[1]}) == 4, f"Expected 4 distinct songs, got {[p1[1], p2[1], p3[1], p4[1]]}"
+    deck_picks = [router.pick_random_song() for _ in range(10)]
+    assert len(set(deck_picks)) == 10, f"Expected 10 unique songs from shuffled deck, got {deck_picks}"
     assert router._parse_music_command("stop the music.") == ("stop", "")
     assert router._parse_music_command("Stop this song, Bill") == ("stop", "")
     assert router._parse_music_command("Close the song") == ("stop", "")
