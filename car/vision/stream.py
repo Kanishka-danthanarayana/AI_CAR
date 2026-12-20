@@ -1616,6 +1616,40 @@ _PHONE_HTML = """<!doctype html>
     .dev { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; border-radius:8px; background:var(--field); border:1px solid var(--border); margin-top:4px; font-size:11px; }
     .dev.bound { border-color:var(--ok); }
 
+    /* BT & Wi-Fi Picker Modals */
+    .pick-modal {
+      display:none; position:fixed; inset:0; z-index:100;
+      background:rgba(5,7,11,.78); backdrop-filter:blur(4px);
+      align-items:center; justify-content:center; padding:12px;
+    }
+    .pick-modal.open { display:flex; }
+    .pick-card {
+      width:100%; max-width:420px; max-height:78vh;
+      display:flex; flex-direction:column; gap:8px;
+      background:var(--surface); border:1px solid var(--border);
+      border-radius:14px; padding:12px; box-shadow:0 18px 44px rgba(0,0,0,.55);
+    }
+    .pick-head { display:flex; align-items:center; gap:6px; }
+    .pick-head h3 { margin:0; font-size:13.5px; font-weight:800; flex:1; }
+    .pick-status { font-size:11px; color:var(--muted); min-height:15px; line-height:1.35; }
+    .pick-status.err { color:#fca5a5; }
+    .pick-status.ok { color:#86efac; }
+    .pick-list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:5px; }
+    .pick-item {
+      background:var(--field); border:1px solid var(--border); border-radius:10px;
+      padding:8px 9px; display:flex; flex-direction:column; gap:6px;
+    }
+    .pick-item.active { border-color:var(--ok); }
+    .pick-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .pick-meta { min-width:0; flex:1; }
+    .pick-name { font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .pick-sub { font-size:10px; color:var(--muted); margin-top:2px; display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+    .pick-tag { padding:1px 5px; border-radius:99px; background:rgba(255,255,255,.07); font-size:9px; font-weight:700; }
+    .pick-tag.ok { background:rgba(34,197,94,.18); color:#86efac; }
+    .pick-tag.bt { background:rgba(59,130,246,.2); color:#93c5fd; }
+    .pick-pw { display:flex; align-items:center; gap:5px; }
+    .pick-pw input { flex:1; min-width:0; }
+
     /* Bottom 5-Tab Bar */
     .tabbar {
       flex:none; display:grid; grid-template-columns:repeat(5,1fr);
@@ -1643,8 +1677,8 @@ _PHONE_HTML = """<!doctype html>
         <small><span class="dot" id="connDot"></span><span id="connText">Connecting...</span> · <span id="modePill">--</span> · <span id="safetyPill">--</span></small>
       </div>
       <div class="conn-seg" aria-label="Connection mode">
-        <button id="modeWifiBtn" onclick="selectConnMode('wifi')">Wi-Fi</button>
-        <button id="modeBtBtn" onclick="selectConnMode('bt')">BT</button>
+        <button id="modeWifiBtn" onclick="openWifiPicker()">Wi-Fi</button>
+        <button id="modeBtBtn" onclick="openBtPicker()">BT</button>
       </div>
       <button class="estop" onclick="sendEstop()">E-STOP</button>
     </div>
@@ -2014,6 +2048,32 @@ _PHONE_HTML = """<!doctype html>
   </nav>
 </div>
 
+<!-- Bluetooth Device Picker Modal -->
+<div class="pick-modal" id="btModal" onclick="if(event.target===this)closeBtPicker()">
+  <div class="pick-card">
+    <div class="pick-head">
+      <h3>Select Bluetooth Device</h3>
+      <button class="xs" id="btScanBtn" onclick="startBtPickerScan()">Scan</button>
+      <button class="xs" onclick="closeBtPicker()" aria-label="Close">✕</button>
+    </div>
+    <div class="pick-status" id="btPickStatus">Tap a device to connect.</div>
+    <div class="pick-list" id="btPickList"></div>
+  </div>
+</div>
+
+<!-- Wi-Fi Picker Modal -->
+<div class="pick-modal" id="wifiModal" onclick="if(event.target===this)closeWifiPicker()">
+  <div class="pick-card">
+    <div class="pick-head">
+      <h3>Connect Car to Wi-Fi</h3>
+      <button class="xs" id="wifiRefreshBtn" onclick="refreshWifiPicker()">Refresh</button>
+      <button class="xs" onclick="closeWifiPicker()" aria-label="Close">✕</button>
+    </div>
+    <div class="pick-status" id="wifiPickStatus"></div>
+    <div class="pick-list" id="wifiPickList"></div>
+  </div>
+</div>
+
 <script>
   const BEE_SVC = '7b3e0001-b3e0-4c6a-9a11-7b3e00010000';
   const BEE_CMD = '7b3e0002-b3e0-4c6a-9a11-7b3e00010000';
@@ -2166,8 +2226,322 @@ _PHONE_HTML = """<!doctype html>
     bleConnected = (state === 'connected');
     bleConnecting = (state === 'connecting');
     if (msg) $('homingSub').textContent = msg;
+    const bm = $('btModal');
+    if (bm && bm.classList.contains('open')) {
+      const st = $('btPickStatus');
+      if (state === 'connected') {
+        closeBtPicker();
+      } else if (msg && st) {
+        st.textContent = msg;
+        st.className = 'pick-status' + (state === 'error' || state === 'disconnected' ? ' err' : '');
+      }
+    }
     updateConnBadge();
   };
+
+  // ---------------- Interactive BT Device Picker ----------------
+  let btPickerDevices = [];
+  function openBtPicker() {
+    const m = $('btModal');
+    if (!m) return;
+    m.classList.add('open');
+    startBtPickerScan();
+  }
+  function closeBtPicker() {
+    const m = $('btModal');
+    if (m) m.classList.remove('open');
+    if (hasNativeBle() && window.BeeNativeBle.stopBtDeviceScan) {
+      try { window.BeeNativeBle.stopBtDeviceScan(); } catch (_) {}
+    }
+  }
+  function startBtPickerScan() {
+    const st = $('btPickStatus'), list = $('btPickList');
+    if (hasNativeBle() && window.BeeNativeBle.startBtDeviceScan) {
+      st.textContent = 'Scanning paired & nearby Bluetooth devices...';
+      st.className = 'pick-status';
+      if (!btPickerDevices.length) list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">Searching...</div>';
+      try { window.BeeNativeBle.startBtDeviceScan(); } catch (e) {
+        st.textContent = 'Scan error: ' + e.message; st.className = 'pick-status err';
+      }
+      return;
+    }
+    st.textContent = 'Use BeeCar.apk for full Bluetooth device picking.';
+    st.className = 'pick-status';
+    list.innerHTML = '<button class="sm primary" onclick="closeBtPicker();connectBle();">Use Browser Bluetooth</button>';
+  }
+  window.onNativeBtScanError = msg => {
+    const st = $('btPickStatus');
+    if (!st) return;
+    st.textContent = msg || 'Bluetooth scan unavailable.';
+    st.className = 'pick-status err';
+  };
+  window.onNativeBtScanDone = () => {
+    const st = $('btPickStatus');
+    if (!st) return;
+    if (btPickerDevices.length) {
+      st.textContent = `Found ${btPickerDevices.length} device${btPickerDevices.length === 1 ? '' : 's'}. Tap one to connect.`;
+      st.className = 'pick-status';
+    } else {
+      st.textContent = 'No Bluetooth devices found. Tap Scan to retry.';
+      st.className = 'pick-status err';
+    }
+  };
+  window.onNativeBtDevices = arr => {
+    btPickerDevices = Array.isArray(arr) ? arr : [];
+    const list = $('btPickList');
+    if (!list) return;
+    if (!btPickerDevices.length) {
+      list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">No paired or nearby devices yet...</div>';
+      return;
+    }
+    list.innerHTML = btPickerDevices.map(d => {
+      const name = d.name || d.mac || 'Device';
+      const mac = d.mac || '';
+      const badges = [];
+      if (d.connected) badges.push('<span class="pick-tag ok">Connected</span>');
+      if (d.paired) badges.push('<span class="pick-tag bt">Paired</span>');
+      if (typeof d.rssi === 'number') badges.push(`<span>${d.rssi} dBm</span>`);
+      return `<div class="pick-item ${d.connected ? 'active' : ''}">` +
+        `<div class="pick-row">` +
+          `<div class="pick-meta"><div class="pick-name">${esc(name)}</div>` +
+          `<div class="pick-sub"><span>${esc(mac)}</span>${badges.join('')}</div></div>` +
+          `<button class="xs ${d.connected ? 'ok' : 'primary'}" data-mac="${esc(mac)}" data-name="${esc(name)}" onclick="pickBtDevice(this.dataset.mac,this.dataset.name)">${d.connected ? 'Use' : 'Connect'}</button>` +
+        `</div></div>`;
+    }).join('');
+  };
+  function pickBtDevice(mac, name) {
+    if (!mac) return;
+    connMode = 'bt';
+    localStorage.setItem('connMode', 'bt');
+    wifiFailStreak = 0; wifiOk = false; stopCam();
+    bleConnecting = true;
+    const st = $('btPickStatus');
+    if (st) { st.textContent = `Connecting to ${name || mac}...`; st.className = 'pick-status'; }
+    updateConnBadge();
+    if (hasNativeBle() && window.BeeNativeBle.connectBtDevice) {
+      window.BeeNativeBle.connectBtDevice(mac, name || mac);
+    } else {
+      connectBle();
+    }
+  }
+
+  // ---------------- Interactive Wi-Fi Picker ----------------
+  let wifiPollTimer = null, wifiPickNetworks = [], wifiPickCurrent = {}, wifiOpenPwSsid = null, wifiForcePwSsid = null;
+  let wifiConnectTarget = '', wifiConnectStarted = 0;
+  function stopWifiPoll() {
+    if (wifiPollTimer) { clearInterval(wifiPollTimer); wifiPollTimer = null; }
+  }
+  function openWifiPicker() {
+    const m = $('wifiModal');
+    if (!m) return;
+    stopWifiPoll();
+    wifiOpenPwSsid = null;
+    wifiForcePwSsid = null;
+    m.classList.add('open');
+    refreshWifiPicker();
+  }
+  function closeWifiPicker() {
+    stopWifiPoll();
+    const m = $('wifiModal');
+    if (m) m.classList.remove('open');
+  }
+  function setWifiPickStatus(msg, tone) {
+    const st = $('wifiPickStatus');
+    if (!st) return;
+    st.textContent = msg || '';
+    st.className = 'pick-status' + (tone ? ' ' + tone : '');
+  }
+  async function refreshWifiPicker() {
+    stopWifiPoll();
+    const list = $('wifiPickList');
+    if (!isHttp) {
+      setWifiPickStatus('Connect via Bluetooth first to choose a Wi-Fi network for the car.', '');
+      list.innerHTML =
+        `<div class="row" style="gap:6px;margin-top:4px;">` +
+          `<button class="sm primary grow" onclick="closeWifiPicker();openBtPicker();">Pick Bluetooth Car</button>` +
+          `<button class="sm grow" onclick="closeWifiPicker();${hasNativeBle() && window.BeeNativeBle.connectWifi ? 'window.BeeNativeBle.connectWifi()' : "selectConnMode('wifi')"};">Try Saved Wi-Fi</button>` +
+        `</div>`;
+      return;
+    }
+    setWifiPickStatus('Scanning Wi-Fi networks around the car...', '');
+    list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">Scanning...</div>';
+    try {
+      const r = await fetch(apiBase() + '/api/wifi_scan', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+      const data = await r.json();
+      if (!data.ok) {
+        setWifiPickStatus(data.error || 'Wi-Fi scan failed.', 'err');
+        list.innerHTML = '';
+        return;
+      }
+      wifiPickNetworks = Array.isArray(data.networks) ? data.networks : [];
+      wifiPickCurrent = data.wifi || {};
+      const curSsid = wifiPickCurrent.ssid || '';
+      const curIp = wifiPickCurrent.ip || '';
+      setWifiPickStatus(
+        curSsid ? `Car is on ${curSsid}${curIp ? ' (' + curIp + ')' : ''}. Pick a Wi-Fi to connect exclusively.` : 'Pick a Wi-Fi network for the car.',
+        curSsid ? 'ok' : ''
+      );
+      renderWifiPickList();
+    } catch (e) {
+      setWifiPickStatus('Could not scan Wi-Fi: ' + (e.message || e), 'err');
+      list.innerHTML = '';
+    }
+  }
+  function renderWifiPickList() {
+    const list = $('wifiPickList');
+    if (!list) return;
+    if (!wifiPickNetworks.length) {
+      list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">No Wi-Fi networks found. Tap Refresh.</div>';
+      return;
+    }
+    const curIp = wifiPickCurrent.ip || '';
+    list.innerHTML = wifiPickNetworks.map(n => {
+      const ssid = n.ssid || '';
+      const sec = n.security || '';
+      const sig = Number.isFinite(n.signal) ? n.signal : 0;
+      const inUse = !!n.in_use;
+      const saved = !!n.saved;
+      const needsPw = !!sec && (!saved || wifiForcePwSsid === ssid);
+      const pwOpen = wifiOpenPwSsid === ssid && needsPw;
+      const tags = [];
+      if (inUse) tags.push('<span class="pick-tag ok">Connected</span>');
+      if (saved) tags.push('<span class="pick-tag bt">Saved</span>');
+      tags.push(`<span>${sig}%</span>`);
+      tags.push(`<span>${esc(sec || 'Open')}</span>`);
+      let btn = '';
+      if (inUse) {
+        if (curIp) {
+          btn = `<button class="xs ok" data-ip="${esc(curIp)}" onclick="useCurrentWifi(this.dataset.ip)">${isBtTunnel ? 'Use This Wi-Fi (' + esc(curIp) + ')' : 'Using'}</button>`;
+        } else {
+          btn = `<span class="pick-tag ok">Active</span>`;
+        }
+      } else {
+        btn = `<button class="xs primary" data-ssid="${esc(ssid)}" data-sec="${esc(sec)}" data-saved="${saved ? '1' : '0'}" onclick="onWifiPickClick(this.dataset.ssid,this.dataset.sec,this.dataset.saved==='1')">Connect</button>`;
+        if (saved && sec && wifiForcePwSsid !== ssid) {
+          btn = `<div class="row" style="gap:4px;"><button class="xs" data-ssid="${esc(ssid)}" onclick="openWifiNewPw(this.dataset.ssid)">New pw</button>${btn}</div>`;
+        }
+      }
+      const pwRow = pwOpen
+        ? `<div class="pick-pw">` +
+            `<input type="password" id="wifiPwInput" placeholder="Password for ${esc(ssid)}" autocomplete="off" />` +
+            `<button class="xs" type="button" onclick="toggleWifiPwVis(this)">Show</button>` +
+            `<button class="xs primary" type="button" data-ssid="${esc(ssid)}" onclick="joinWifiWithPw(this.dataset.ssid)">Join</button>` +
+          `</div>`
+        : '';
+      return `<div class="pick-item ${inUse ? 'active' : ''}">` +
+        `<div class="pick-row">` +
+          `<div class="pick-meta"><div class="pick-name">${esc(ssid)}</div>` +
+          `<div class="pick-sub">${tags.join('')}</div></div>` +
+          btn +
+        `</div>${pwRow}</div>`;
+    }).join('');
+    if (wifiOpenPwSsid) {
+      const inp = $('wifiPwInput');
+      if (inp) inp.focus();
+    }
+  }
+  function useCurrentWifi(ip) {
+    if (!ip) { closeWifiPicker(); return; }
+    if (isBtTunnel || !wifiOk) {
+      switchPhoneToWifiHost(ip);
+    } else {
+      closeWifiPicker();
+    }
+  }
+  function openWifiNewPw(ssid) {
+    wifiForcePwSsid = ssid;
+    wifiOpenPwSsid = ssid;
+    renderWifiPickList();
+  }
+  function toggleWifiPwVis(btn) {
+    const inp = $('wifiPwInput');
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn.textContent = show ? 'Hide' : 'Show';
+  }
+  function onWifiPickClick(ssid, sec, saved) {
+    if (!ssid) return;
+    if (sec && (!saved || wifiForcePwSsid === ssid)) {
+      wifiOpenPwSsid = ssid;
+      renderWifiPickList();
+      return;
+    }
+    submitWifiConnect(ssid, saved ? null : '');
+  }
+  function joinWifiWithPw(ssid) {
+    const inp = $('wifiPwInput');
+    const pw = inp ? inp.value : '';
+    if (!pw) {
+      setWifiPickStatus('Enter the Wi-Fi password first.', 'err');
+      if (inp) inp.focus();
+      return;
+    }
+    submitWifiConnect(ssid, pw);
+  }
+  function switchPhoneToWifiHost(ip) {
+    closeWifiPicker();
+    connMode = 'wifi';
+    localStorage.setItem('connMode', 'wifi');
+    if (hasNativeBle() && window.BeeNativeBle.switchToWifiHost) {
+      window.BeeNativeBle.switchToWifiHost(ip);
+    } else {
+      location.href = `https://${ip}:8443/phone`;
+    }
+  }
+  async function submitWifiConnect(ssid, password) {
+    stopWifiPoll();
+    wifiConnectTarget = ssid;
+    wifiConnectStarted = Date.now();
+    setWifiPickStatus(`Connecting car to ${ssid}...`, '');
+    try {
+      const r = await fetch(apiBase() + '/api/wifi_connect', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ssid, password})
+      });
+      const data = await r.json();
+      if (!data.ok) {
+        setWifiPickStatus(data.error || 'Could not start Wi-Fi connection.', 'err');
+        return;
+      }
+      wifiPollTimer = setInterval(pollWifiConnectStatus, 1200);
+    } catch (e) {
+      setWifiPickStatus('Failed to send Wi-Fi request: ' + (e.message || e), 'err');
+    }
+  }
+  async function pollWifiConnectStatus() {
+    if (Date.now() - wifiConnectStarted > 65000) {
+      stopWifiPoll();
+      setWifiPickStatus(`Timed out waiting for ${wifiConnectTarget}. Check password or connect via Bluetooth.`, 'err');
+      return;
+    }
+    try {
+      const r = await fetch(apiBase() + '/api/wifi_status', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+      const data = await r.json();
+      if (!data.ok) return;
+      const lr = data.last_result || {};
+      const wf = data.wifi || {};
+      if (lr.ssid && lr.ssid !== wifiConnectTarget) return;
+      if (lr.time && lr.time < (wifiConnectStarted / 1000) - 5) return;
+      if (lr.state === 'connected' && wf.ip) {
+        stopWifiPoll();
+        setWifiPickStatus(`Connected to ${wifiConnectTarget} (${wf.ip})! Switching...`, 'ok');
+        setTimeout(() => switchPhoneToWifiHost(wf.ip), 450);
+      } else if (lr.state === 'failed') {
+        stopWifiPoll();
+        setWifiPickStatus(lr.message || 'Wi-Fi connection failed.', 'err');
+      }
+    } catch (_) {
+      if (!isBtTunnel) {
+        setWifiPickStatus(`Switching car to ${wifiConnectTarget}... Join that Wi-Fi or use Bluetooth if needed.`, '');
+      }
+    }
+  }
   window.onNativeBleStatus = jsonStr => {
     try { renderBleStatus(JSON.parse(jsonStr)); } catch (_) {}
   };

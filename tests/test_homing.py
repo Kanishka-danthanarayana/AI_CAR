@@ -162,15 +162,25 @@ def main() -> None:
         srv.server_close()
 
     # 6. Full S23 Ultra phone UI & APK download route smoke check
-    stream_src = (Path(__file__).resolve().parent.parent / "car" / "vision" / "stream.py").read_text(encoding="utf-8")
+    repo_root = Path(__file__).resolve().parent.parent
+    stream_src = (repo_root / "car" / "vision" / "stream.py").read_text(encoding="utf-8")
     for token in (
         "tab-drive", "tab-bee", "tab-car", "tab-gps", "tab-sys",
         "CALL BEE TO ME", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
         "togglePhoneSpeaker", "bodyShell", "tofBeamFL", "/download/BeeCar.apk",
         "def do_HEAD", '"/apk"', "_read_apk_info", "triggerAppUpdate", "onNativeUpdateState",
         "selectConnMode", "setConnMode",
+        "openWifiPicker", "openBtPicker", "startBtDeviceScan", "connectBtDevice",
+        "switchToWifiHost", "/api/wifi_scan", "/api/wifi_connect", "/api/wifi_status",
     ):
         assert token in stream_src, f"Missing {token} in car/vision/stream.py"
+
+    # 7. v1.8 Wi-Fi provisioning proxy & exclusive autoconnect lock smoke check
+    brain_src = (repo_root / "car" / "brain.py").read_text(encoding="utf-8")
+    for token in ("def _call_agent", 'action == "wifi_scan"', 'action == "wifi_connect"', 'action == "wifi_status"'):
+        assert token in brain_src, f"Missing {token} in car/brain.py"
+    agent_src = (repo_root / "pi_agent" / "car_agent.py").read_text(encoding="utf-8")
+    assert '"connection.autoconnect", "no"' in agent_src, "Missing exclusive Wi-Fi autoconnect lock in car_agent.py"
 
     print("All homing tests passed!")
 

@@ -268,6 +268,11 @@ class WifiManager:
                 if created:
                     for p in profiles:
                         _nmcli("connection", "delete", "uuid", p["uuid"])
+                # Lock Pi exclusively to the selected Wi-Fi profile.
+                _nmcli("connection", "modify", "uuid", target, "connection.autoconnect", "yes")
+                for p in saved_wifi_profiles():
+                    if p["uuid"] != target:
+                        _nmcli("connection", "modify", "uuid", p["uuid"], "connection.autoconnect", "no")
                 self._set_result("connected", ssid, "Connected")
                 return
 

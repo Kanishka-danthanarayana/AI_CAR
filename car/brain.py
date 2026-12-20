@@ -18,6 +18,8 @@ import termios
 import threading
 import time
 import tty
+import urllib.error
+import urllib.request
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1057,6 +1059,39 @@ class AutonomousCar:
         if mood:
             self._handle_api_command("mood", {"mood": mood})
 
+    def _call_agent(self, method: str, path: str, body: Optional[dict[str, Any]] = None, timeout: float = 20.0) -> tuple[int, dict[str, Any]]:
+        token_path = Path(__file__).resolve().parent.parent / "config" / "agent_token"
+        try:
+            token = token_path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            return 503, {"ok": False, "error": f"Agent token unavailable: {exc}"}
+        if not token:
+            return 503, {"ok": False, "error": "Agent token is empty"}
+        headers = {"X-Car-Token": token}
+        raw_body = None
+        if body is not None:
+            raw_body = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(
+            f"http://127.0.0.1:8765{path}",
+            data=raw_body,
+            headers=headers,
+            method=method.upper(),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8") or "{}")
+                return resp.status, data if isinstance(data, dict) else {"data": data}
+        except urllib.error.HTTPError as exc:
+            try:
+                err = json.loads(exc.read().decode("utf-8") or "{}")
+            except Exception:
+                err = {"error": str(exc.reason)}
+            msg = err.get("error") if isinstance(err, dict) else str(exc.reason)
+            return exc.code, {"ok": False, "error": str(msg or exc.reason)}
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"Pi Wi-Fi agent unreachable: {exc}"}
+
     def _handle_api_command(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
         if action == "mode":
             mode = str(data.get("mode", "idle")).lower()
@@ -1310,6 +1345,47 @@ class AutonomousCar:
             flip = not self.camera.flip_h if data.get("toggle_flip_h") else data.get("flip_h")
             new_rot, new_flip = self.camera.set_transform(rotation_deg=rot, flip_h=flip)
             return {"ok": True, "rotation_deg": new_rot, "flip_h": new_flip}
+
+        if action == "wifi_scan":
+            sc, scan = self._call_agent("GET", "/wifi/scan", timeout=35.0)
+            if sc >= 400:
+                return {"ok": False, "error": scan.get("error", "Wi-Fi scan failed")}
+            _, st = self._call_agent("GET", "/status", timeout=8.0)
+            return {
+                "ok": True,
+                "networks": scan.get("networks", []),
+                "wifi": st.get("wifi") or {},
+                "last_result": st.get("wifi_last_result") or {},
+            }
+
+        if action == "wifi_connect":
+            ssid = str(data.get("ssid", "")).strip()
+            if not ssid or len(ssid) > 32:
+                return {"ok": False, "error": "Invalid Wi-Fi network name"}
+            password = data.get("password")
+            if password is not None:
+                password = str(password)
+                if len(password) > 63:
+                    return {"ok": False, "error": "Invalid Wi-Fi password"}
+            sc, res = self._call_agent(
+                "POST",
+                "/wifi/connect",
+                body={"ssid": ssid, "password": password},
+                timeout=15.0,
+            )
+            if sc >= 400:
+                return {"ok": False, "error": res.get("error", "Wi-Fi connect failed")}
+            return {"ok": True, "ssid": ssid, "state": "connecting"}
+
+        if action == "wifi_status":
+            sc, st = self._call_agent("GET", "/status", timeout=8.0)
+            if sc >= 400:
+                return {"ok": False, "error": st.get("error", "Wi-Fi status failed")}
+            return {
+                "ok": True,
+                "wifi": st.get("wifi") or {},
+                "last_result": st.get("wifi_last_result") or {},
+            }
 
         return {"ok": False, "error": f"unknown action: {action}"}
 

@@ -35,6 +35,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -51,6 +52,8 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -79,11 +82,19 @@ public class MainActivity extends Activity {
 
     // Pure Classic Bluetooth RFCOMM HTTP tunnel (no BLE scan — avoids UWE5622 LE+ACL collision!)
     private BtTunnel btTunnel;
+    private volatile String connectedBtMac = "";
     private BluetoothAdapter discoveryAdapter;
     private BroadcastReceiver discoveryReceiver;
     private boolean scanning = false;
     private Runnable scanTimeoutTask;
     private int btRetries = 0;
+
+    // Interactive Classic BT Device Picker state
+    private final LinkedHashMap<String, JSONObject> discoveredBt = new LinkedHashMap<>();
+    private BluetoothAdapter pickerAdapter;
+    private BroadcastReceiver pickerReceiver;
+    private boolean pickerScanning = false;
+    private Runnable pickerTimeoutTask;
 
     // Native 16 kHz hardware-AEC mic streamer (streams over active Wi-Fi OR BT tunnel origin)
     private volatile boolean micRunning = false;
@@ -167,9 +178,11 @@ public class MainActivity extends Activity {
         if ("bt".equals(connMode)) {
             offlineFallbackShown = true;
             webView.loadUrl(getOfflineUrl());
-            mainHandler.postDelayed(() -> {
-                if ("bt".equals(connMode)) connectBtTunnel();
-            }, 350);
+            if (savedBtMac != null && !savedBtMac.isEmpty()) {
+                mainHandler.postDelayed(() -> {
+                    if ("bt".equals(connMode)) connectBtTunnel();
+                }, 350);
+            }
         } else {
             discoverAndLoad();
         }
@@ -347,9 +360,180 @@ public class MainActivity extends Activity {
 
     private void closeBtTunnel() {
         stopBtScan();
+        stopBtDeviceScanInternal();
+        connectedBtMac = "";
         BtTunnel t = btTunnel;
         btTunnel = null;
         if (t != null) t.close();
+    }
+
+    private void emitBtScanError(String msg) {
+        String js = "window.onNativeBtScanError&&window.onNativeBtScanError(" + JSONObject.quote(msg) + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void emitBtScanDone() {
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript("window.onNativeBtScanDone&&window.onNativeBtScanDone();", null);
+        });
+    }
+
+    private void emitBtDevices() {
+        List<JSONObject> list;
+        synchronized (discoveredBt) {
+            list = new ArrayList<>(discoveredBt.values());
+        }
+        Collections.sort(list, (a, b) -> {
+            int pa = btSortPriority(a);
+            int pb = btSortPriority(b);
+            if (pa != pb) return Integer.compare(pa, pb);
+            String na = a.optString("name", "").toLowerCase(Locale.US);
+            String nb = b.optString("name", "").toLowerCase(Locale.US);
+            return na.compareTo(nb);
+        });
+        JSONArray arr = new JSONArray();
+        for (JSONObject o : list) arr.put(o);
+        String js = "window.onNativeBtDevices&&window.onNativeBtDevices(" + arr.toString() + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private int btSortPriority(JSONObject o) {
+        if (o.optBoolean("connected", false)) return 0;
+        String n = o.optString("name", "");
+        if (n.startsWith("Bee") || n.toLowerCase(Locale.US).contains("orangepi")) return 1;
+        if (o.optBoolean("paired", false)) return 2;
+        return 3;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void stopBtDeviceScanInternal() {
+        if (pickerTimeoutTask != null) {
+            mainHandler.removeCallbacks(pickerTimeoutTask);
+            pickerTimeoutTask = null;
+        }
+        if (pickerReceiver != null) {
+            try { unregisterReceiver(pickerReceiver); } catch (Exception ignored) {}
+            pickerReceiver = null;
+        }
+        if (pickerScanning && pickerAdapter != null) {
+            try { pickerAdapter.cancelDiscovery(); } catch (Exception ignored) {}
+        }
+        pickerScanning = false;
+        pickerAdapter = null;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startBtDeviceScanInternal() {
+        if (!hasBlePermissions()) {
+            requestAppPermissions();
+            emitBtScanError("Allow Bluetooth permission and tap Scan again.");
+            return;
+        }
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+        if (adapter == null || !adapter.isEnabled()) {
+            emitBtScanError("Turn on Bluetooth on your phone first.");
+            return;
+        }
+
+        stopBtScan();
+        stopBtDeviceScanInternal();
+
+        String activeMac = (btTunnel != null && btTunnel.isConnected() && connectedBtMac != null)
+                ? connectedBtMac.toUpperCase(Locale.US) : "";
+
+        synchronized (discoveredBt) {
+            discoveredBt.clear();
+            try {
+                Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (BluetoothDevice d : bonded) {
+                        String mac = d.getAddress();
+                        if (mac == null || mac.isEmpty()) continue;
+                        String upMac = mac.toUpperCase(Locale.US);
+                        String name = d.getName();
+                        if (name == null || name.trim().isEmpty()) name = upMac;
+                        JSONObject item = new JSONObject();
+                        item.put("name", name);
+                        item.put("mac", upMac);
+                        item.put("paired", true);
+                        item.put("connected", upMac.equals(activeMac));
+                        item.put("rssi", JSONObject.NULL);
+                        discoveredBt.put(upMac, item);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        emitBtDevices();
+
+        pickerAdapter = adapter;
+        pickerScanning = true;
+        pickerReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String action = intent.getAction();
+                if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
+                    stopBtDeviceScanInternal();
+                    emitBtScanDone();
+                    return;
+                }
+                if (!BluetoothDevice.ACTION_FOUND.equals(action)) return;
+                BluetoothDevice dev = (Build.VERSION.SDK_INT >= 33)
+                        ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class)
+                        : getLegacyBtDevice(intent);
+                if (dev == null) return;
+                String mac = dev.getAddress();
+                if (mac == null || mac.isEmpty()) return;
+                String upMac = mac.toUpperCase(Locale.US);
+                String name = dev.getName();
+                if (name == null || name.trim().isEmpty()) {
+                    name = intent.getStringExtra(BluetoothDevice.EXTRA_NAME);
+                }
+                if (name == null || name.trim().isEmpty()) name = upMac;
+                int rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
+                boolean paired = false;
+                try { paired = dev.getBondState() == BluetoothDevice.BOND_BONDED; } catch (Exception ignored) {}
+                String curActive = (btTunnel != null && btTunnel.isConnected() && connectedBtMac != null)
+                        ? connectedBtMac.toUpperCase(Locale.US) : "";
+                try {
+                    synchronized (discoveredBt) {
+                        JSONObject prev = discoveredBt.get(upMac);
+                        JSONObject item = prev != null ? prev : new JSONObject();
+                        item.put("mac", upMac);
+                        if (!name.equals(upMac) || !item.has("name")) item.put("name", name);
+                        item.put("paired", paired || item.optBoolean("paired", false));
+                        item.put("connected", upMac.equals(curActive));
+                        if (rssi != Short.MIN_VALUE) item.put("rssi", rssi);
+                        else if (!item.has("rssi")) item.put("rssi", JSONObject.NULL);
+                        discoveredBt.put(upMac, item);
+                    }
+                    emitBtDevices();
+                } catch (Exception ignored) {}
+            }
+        };
+
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(BluetoothDevice.ACTION_FOUND);
+            filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+            registerReceiver(pickerReceiver, filter);
+            adapter.startDiscovery();
+        } catch (Exception e) {
+            stopBtDeviceScanInternal();
+            emitBtScanError("Bluetooth scan error: " + e.getMessage());
+            return;
+        }
+
+        pickerTimeoutTask = () -> {
+            if (!pickerScanning) return;
+            stopBtDeviceScanInternal();
+            emitBtScanDone();
+        };
+        mainHandler.postDelayed(pickerTimeoutTask, 10000);
     }
 
     @SuppressLint("MissingPermission")
@@ -447,6 +631,7 @@ public class MainActivity extends Activity {
             @Override
             public void onConnected(String deviceName, String connectedMac) {
                 btRetries = 0;
+                MainActivity.this.connectedBtMac = connectedMac != null ? connectedMac.toUpperCase(Locale.US) : "";
                 mainHandler.post(() -> {
                     if (!"bt".equals(connMode)) return;
                     offlineFallbackShown = false;
@@ -460,6 +645,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onDisconnected(String reason) {
+                MainActivity.this.connectedBtMac = "";
                 mainHandler.post(() -> {
                     if (!"bt".equals(connMode)) return;
                     if (btRetries < 2) {
@@ -729,6 +915,77 @@ public class MainActivity extends Activity {
                     // Keep btTunnel warm in background instead of tearing down ACL on every Wi-Fi switch
                     discoverAndLoad();
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public void startBtDeviceScan() {
+            mainHandler.post(() -> startBtDeviceScanInternal());
+        }
+
+        @JavascriptInterface
+        public void stopBtDeviceScan() {
+            mainHandler.post(() -> stopBtDeviceScanInternal());
+        }
+
+        @SuppressLint("MissingPermission")
+        @JavascriptInterface
+        public void connectBtDevice(String mac, String name) {
+            if (mac == null || mac.trim().isEmpty()) return;
+            final String cleanMac = mac.trim().toUpperCase(Locale.US);
+            final String label = (name != null && !name.trim().isEmpty()) ? name.trim() : cleanMac;
+            mainHandler.post(() -> {
+                stopMicInternal();
+                stopBtScan();
+                stopBtDeviceScanInternal();
+                if (!hasBlePermissions()) {
+                    requestAppPermissions();
+                    emitBleState("error", "Allow Bluetooth permission and try again.");
+                    return;
+                }
+                BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+                if (adapter == null || !adapter.isEnabled()) {
+                    emitBleState("error", "Turn on Bluetooth on your phone first.");
+                    return;
+                }
+                savedBtMac = cleanMac;
+                connMode = "bt";
+                btRetries = 0;
+                prefs.edit().putString(KEY_BT_MAC, cleanMac).putString(KEY_CONN_MODE, "bt").apply();
+                if (btTunnel != null && btTunnel.isConnected() && cleanMac.equals(connectedBtMac)) {
+                    offlineFallbackShown = false;
+                    emitBleState("connected", "Bluetooth tunnel connected to " + label + "!");
+                    String cur = webView != null ? webView.getUrl() : null;
+                    if (cur == null || !cur.startsWith(BT_TUNNEL_URL)) {
+                        webView.loadUrl(BT_TUNNEL_URL + "?t=" + System.currentTimeMillis());
+                    }
+                    return;
+                }
+                closeBtTunnel();
+                try {
+                    emitBleState("connecting", "Connecting to " + label + "...");
+                    startTunnelToDevice(adapter.getRemoteDevice(cleanMac));
+                } catch (Exception e) {
+                    emitBleState("error", "Invalid Bluetooth device: " + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void switchToWifiHost(String host) {
+            if (host == null || host.trim().isEmpty()) return;
+            final String clean = host.trim();
+            currentHost = clean;
+            connMode = "wifi";
+            prefs.edit().putString(KEY_PI_HOST, clean).putString(KEY_CONN_MODE, "wifi").apply();
+            mainHandler.post(() -> {
+                stopMicInternal();
+                stopBtDeviceScanInternal();
+                // Keep btTunnel warm in background to avoid UWE5622 ACL teardown issues.
+                offlineFallbackShown = false;
+                webView.loadUrl("https://" + clean + ":" + HTTPS_PORT + "/phone");
+                cacheOfflinePhoneUi(clean);
             });
         }
 
