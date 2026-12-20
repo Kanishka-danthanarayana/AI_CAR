@@ -174,13 +174,26 @@ class BeeBleGattServer:
         self._loop = loop
         server = self
 
+        def _ensure_discoverable(props_obj: Any) -> None:
+            for key, val in (
+                ("Powered", dbus.Boolean(True)),
+                ("Alias", dbus.String(self.local_name)),
+                ("DiscoverableTimeout", dbus.UInt32(0)),
+                ("PairableTimeout", dbus.UInt32(0)),
+                ("Pairable", dbus.Boolean(True)),
+                ("Discoverable", dbus.Boolean(True)),
+            ):
+                try:
+                    props_obj.Set("org.bluez.Adapter1", key, val)
+                except Exception:
+                    pass
+
+        adapter_props: Any = None
         try:
-            props = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.freedesktop.DBus.Properties")
-            props.Set("org.bluez.Adapter1", "Powered", dbus.Boolean(True))
-            props.Set("org.bluez.Adapter1", "Pairable", dbus.Boolean(True))
-            props.Set("org.bluez.Adapter1", "Discoverable", dbus.Boolean(True))
+            adapter_props = dbus.Interface(bus.get_object("org.bluez", self.adapter_path), "org.freedesktop.DBus.Properties")
+            _ensure_discoverable(adapter_props)
         except Exception:
-            pass
+            adapter_props = None
 
         class _InvalidArgs(dbus.exceptions.DBusException):
             _dbus_error_name = "org.freedesktop.DBus.Error.InvalidArgs"
@@ -196,7 +209,7 @@ class BeeBleGattServer:
                     "Type": "peripheral",
                     "ServiceUUIDs": dbus.Array([BEE_SERVICE_UUID], signature="s"),
                     "LocalName": dbus.String(server.local_name),
-                    "Includes": dbus.Array(["tx-power"], signature="s"),
+                    "Discoverable": dbus.Boolean(True),
                 }
 
             @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="s", out_signature="a{sv}")
@@ -349,9 +362,19 @@ class BeeBleGattServer:
         gatt_mgr.RegisterApplication(app.PATH, {}, reply_handler=_on_app_ok, error_handler=_on_app_err)
         ad_mgr.RegisterAdvertisement(adv.PATH, {}, reply_handler=_on_adv_ok, error_handler=_on_adv_err)
 
+        tick_count = 0
+
         def _tick() -> bool:
+            nonlocal tick_count
             if not server._running:
                 return False
+            tick_count += 1
+            if adapter_props is not None and tick_count % 33 == 0:
+                try:
+                    if not bool(adapter_props.Get("org.bluez.Adapter1", "Discoverable")):
+                        _ensure_discoverable(adapter_props)
+                except Exception:
+                    pass
             server._poll_connected_phones(bus, om)
             st_char.push_notify()
             return True
