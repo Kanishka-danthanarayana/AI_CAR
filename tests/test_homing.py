@@ -109,6 +109,15 @@ def main() -> None:
     st_obj = _json.loads(raw_st.decode("utf-8"))
     assert st_obj["m"] == "come_to_me" and st_obj["s"] == -61.4 and st_obj["hl"] == "high" and st_obj["hz"] == 1 and st_obj["b"] == 82
 
+    # 6. Full S23 Ultra phone UI & APK download route smoke check
+    stream_src = (Path(__file__).resolve().parent.parent / "car" / "vision" / "stream.py").read_text(encoding="utf-8")
+    for token in (
+        "tab-drive", "tab-bee", "tab-car", "tab-gps", "tab-sys",
+        "CALL BEE TO ME", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
+        "togglePhoneSpeaker", "bodyShell", "tofBeamFL", "/download/BeeCar.apk",
+    ):
+        assert token in stream_src, f"Missing {token} in car/vision/stream.py"
+
     print("All homing tests passed!")
 
 

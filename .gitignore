@@ -18,9 +18,13 @@ config/bee_memory.json
 config/phone_beacon.json
 snapshots/
 
-# PlatformIO / IDE build artifacts
+# PlatformIO / Android build / IDE artifacts
 esp32_firmware/.pio/
 esp32_firmware/.vscode/
+android_app/build/
+android_app/assets/
+android_app/*.keystore
+android_app/*.idsig
 .vscode/
 .DS_Store
 Thumbs.db

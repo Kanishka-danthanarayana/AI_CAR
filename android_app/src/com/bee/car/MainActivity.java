@@ -1,0 +1,642 @@
+package com.bee.car;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelUuid;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
+public class MainActivity extends Activity {
+    private static final String PREFS_NAME = "bee_car_prefs";
+    private static final String KEY_PI_HOST = "pi_host";
+    private static final String DEFAULT_PI_HOST = "192.168.8.38";
+    private static final String MDNS_HOST = "orangepizero3w.local";
+    private static final int DISCOVER_PORT = 8766;
+    private static final int HTTPS_PORT = 8443;
+    private static final String OFFLINE_URL = "file:///android_asset/phone.html";
+    private static final int REQ_PERMS = 1001;
+
+    private static final UUID BEE_SVC_UUID = UUID.fromString("7b3e0001-b3e0-4c6a-9a11-7b3e00010000");
+    private static final UUID BEE_CMD_UUID = UUID.fromString("7b3e0002-b3e0-4c6a-9a11-7b3e00010000");
+    private static final UUID BEE_ST_UUID  = UUID.fromString("7b3e0003-b3e0-4c6a-9a11-7b3e00010000");
+    private static final UUID CCCD_UUID    = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    private WebView webView;
+    private SharedPreferences prefs;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile String currentHost = "";
+    private volatile boolean offlineFallbackShown = false;
+
+    private BluetoothGatt gatt;
+    private BluetoothGattCharacteristic cmdChar;
+    private BluetoothGattCharacteristic stChar;
+    private BluetoothLeScanner activeScanner;
+    private ScanCallback activeScanCb;
+    private boolean bleConnected = false;
+    private boolean scanning = false;
+    private boolean notificationsEnabled = false;
+    private Runnable scanTimeoutTask;
+    private Runnable fallbackScanTask;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        int bg = Color.parseColor("#0B0D11");
+        getWindow().getDecorView().setBackgroundColor(bg);
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+
+        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        currentHost = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(bg);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setGeolocationEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        webView.addJavascriptInterface(new BleBridge(), "BeeNativeBle");
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    List<String> granted = new ArrayList<>();
+                    for (String res : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
+                                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            granted.add(res);
+                        }
+                    }
+                    if (!granted.isEmpty()) {
+                        request.grant(granted.toArray(new String[0]));
+                    } else {
+                        request.deny();
+                    }
+                });
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin, true, false);
+            }
+        });
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                String url = error.getUrl() != null ? error.getUrl() : "";
+                String host = "";
+                try {
+                    host = android.net.Uri.parse(url).getHost();
+                } catch (Exception ignored) {
+                }
+                if (isLocalPiHost(host)) {
+                    handler.proceed();
+                } else {
+                    handler.cancel();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame() && !offlineFallbackShown) {
+                    offlineFallbackShown = true;
+                    view.loadUrl(OFFLINE_URL);
+                }
+            }
+        });
+
+        setContentView(webView);
+        requestAppPermissions();
+        discoverAndLoad();
+    }
+
+    private boolean isLocalPiHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase();
+        if (h.equals(MDNS_HOST) || h.equals("orangepizero3w") || h.equals("localhost") || h.equals("127.0.0.1")) {
+            return true;
+        }
+        if (h.startsWith("192.168.") || h.startsWith("10.")) {
+            return true;
+        }
+        if (h.startsWith("172.")) {
+            String[] parts = h.split("\\.");
+            if (parts.length == 4) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    return second >= 16 && second <= 31;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    private void requestAppPermissions() {
+        List<String> needed = new ArrayList<>();
+        String[] base = new String[] {
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.ACCESS_FINE_LOCATION
+        };
+        for (String p : base) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(p);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_SCAN);
+            }
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+            }
+        }
+        if (!needed.isEmpty()) {
+            requestPermissions(needed.toArray(new String[0]), REQ_PERMS);
+        }
+    }
+
+    private boolean hasBlePermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        }
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean isPortOpen(String host, int port, int timeoutMs) {
+        if (host == null || host.trim().isEmpty()) return false;
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host.trim(), port), timeoutMs);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String udpDiscoverHost() {
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true);
+            sock.setSoTimeout(1200);
+            byte[] req = "CAR_AGENT_DISCOVER".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket out = new DatagramPacket(
+                    req, req.length, InetAddress.getByName("255.255.255.255"), DISCOVER_PORT
+            );
+            sock.send(out);
+            byte[] buf = new byte[1024];
+            DatagramPacket in = new DatagramPacket(buf, buf.length);
+            sock.receive(in);
+            String body = new String(in.getData(), 0, in.getLength(), StandardCharsets.UTF_8);
+            JSONObject obj = new JSONObject(body);
+            String ip = obj.optString("ip", "").trim();
+            if (!ip.isEmpty()) return ip;
+            return in.getAddress().getHostAddress();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void discoverAndLoad() {
+        new Thread(() -> {
+            String found = null;
+            String udpIp = udpDiscoverHost();
+            if (udpIp != null && isPortOpen(udpIp, HTTPS_PORT, 1000)) {
+                found = udpIp;
+            }
+            if (found == null) {
+                try {
+                    InetAddress addr = InetAddress.getByName(MDNS_HOST);
+                    if (addr != null && isPortOpen(MDNS_HOST, HTTPS_PORT, 1000)) {
+                        found = MDNS_HOST;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (found == null) {
+                String saved = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
+                if (isPortOpen(saved, HTTPS_PORT, 1000)) {
+                    found = saved;
+                }
+            }
+
+            final String finalHost = found;
+            mainHandler.post(() -> {
+                if (finalHost != null) {
+                    offlineFallbackShown = false;
+                    currentHost = finalHost;
+                    prefs.edit().putString(KEY_PI_HOST, finalHost).apply();
+                    webView.loadUrl("https://" + finalHost + ":" + HTTPS_PORT + "/phone");
+                } else {
+                    offlineFallbackShown = true;
+                    webView.loadUrl(OFFLINE_URL);
+                }
+            });
+        }, "pi-discover").start();
+    }
+
+    private void emitBleState(String state, String msg) {
+        String js = "window.onNativeBleState&&window.onNativeBleState("
+                + JSONObject.quote(state) + "," + JSONObject.quote(msg) + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void emitBleStatus(byte[] value) {
+        if (value == null || value.length == 0) return;
+        String json = new String(value, StandardCharsets.UTF_8);
+        String js = "window.onNativeBleStatus&&window.onNativeBleStatus(" + JSONObject.quote(json) + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    @SuppressLint("MissingPermission")
+    private void stopBleScan() {
+        if (scanTimeoutTask != null) {
+            mainHandler.removeCallbacks(scanTimeoutTask);
+            scanTimeoutTask = null;
+        }
+        if (fallbackScanTask != null) {
+            mainHandler.removeCallbacks(fallbackScanTask);
+            fallbackScanTask = null;
+        }
+        if (scanning && activeScanner != null && activeScanCb != null) {
+            try {
+                activeScanner.stopScan(activeScanCb);
+            } catch (Exception ignored) {
+            }
+        }
+        scanning = false;
+        activeScanCb = null;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startBleConnect() {
+        if (!hasBlePermissions()) {
+            requestAppPermissions();
+            emitBleState("error", "Allow Bluetooth permission and tap Connect BT again.");
+            return;
+        }
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+        if (adapter == null || !adapter.isEnabled()) {
+            emitBleState("error", "Turn on Bluetooth on your phone first.");
+            return;
+        }
+        BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+        if (scanner == null) {
+            emitBleState("error", "Bluetooth scanner unavailable.");
+            return;
+        }
+
+        closeGatt();
+        stopBleScan();
+        activeScanner = scanner;
+        scanning = true;
+        emitBleState("connecting", "Searching for Bee-Car...");
+
+        activeScanCb = new ScanCallback() {
+            @Override
+            public void onScanResult(int callbackType, ScanResult result) {
+                BluetoothDevice dev = result.getDevice();
+                if (dev == null) return;
+                String name = dev.getName();
+                boolean hasSvc = result.getScanRecord() != null
+                        && result.getScanRecord().getServiceUuids() != null
+                        && result.getScanRecord().getServiceUuids().contains(new ParcelUuid(BEE_SVC_UUID));
+                if (hasSvc || (name != null && name.startsWith("Bee"))) {
+                    stopBleScan();
+                    emitBleState("connecting", "Connecting to " + (name != null ? name : "Bee-Car") + "...");
+                    notificationsEnabled = false;
+                    gatt = dev.connectGatt(MainActivity.this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+                }
+            }
+
+            @Override
+            public void onScanFailed(int errorCode) {
+                stopBleScan();
+                emitBleState("error", "Bluetooth scan failed (" + errorCode + ").");
+            }
+        };
+
+        ScanSettings settings = new ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build();
+        ScanFilter filter = new ScanFilter.Builder()
+                .setServiceUuid(new ParcelUuid(BEE_SVC_UUID))
+                .build();
+        try {
+            scanner.startScan(Collections.singletonList(filter), settings, activeScanCb);
+        } catch (Exception e) {
+            stopBleScan();
+            emitBleState("error", "Scan error: " + e.getMessage());
+            return;
+        }
+
+        // Fallback unfiltered scan after 3.5s in case device advertises name only
+        fallbackScanTask = () -> {
+            if (!scanning || activeScanner == null || activeScanCb == null) return;
+            try {
+                activeScanner.stopScan(activeScanCb);
+                activeScanner.startScan(null, settings, activeScanCb);
+            } catch (Exception ignored) {
+            }
+        };
+        mainHandler.postDelayed(fallbackScanTask, 3500);
+
+        scanTimeoutTask = () -> {
+            if (!scanning) return;
+            stopBleScan();
+            emitBleState("disconnected", "Bee-Car not found. Make sure the Pi is powered on.");
+        };
+        mainHandler.postDelayed(scanTimeoutTask, 12000);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void enableStatusNotifications(BluetoothGatt g) {
+        if (notificationsEnabled || stChar == null) return;
+        notificationsEnabled = true;
+        g.setCharacteristicNotification(stChar, true);
+        BluetoothGattDescriptor desc = stChar.getDescriptor(CCCD_UUID);
+        if (desc == null) {
+            g.readCharacteristic(stChar);
+            bleConnected = true;
+            emitBleState("connected", "Connected to Bee-Car via Bluetooth!");
+            return;
+        }
+        byte[] val = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
+        if (Build.VERSION.SDK_INT >= 33) {
+            g.writeDescriptor(desc, val);
+        } else {
+            writeDescriptorLegacy(g, desc, val);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @SuppressLint("MissingPermission")
+    private void writeDescriptorLegacy(BluetoothGatt g, BluetoothGattDescriptor desc, byte[] val) {
+        desc.setValue(val);
+        g.writeDescriptor(desc);
+    }
+
+    @SuppressWarnings("deprecation")
+    @SuppressLint("MissingPermission")
+    private boolean writeCmdLegacy(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] bytes) {
+        ch.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+        ch.setValue(bytes);
+        return g.writeCharacteristic(ch);
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                emitBleState("connecting", "Discovering Bee-Car service...");
+                g.discoverServices();
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                bleConnected = false;
+                cmdChar = null;
+                stChar = null;
+                notificationsEnabled = false;
+                try {
+                    g.close();
+                } catch (Exception ignored) {
+                }
+                if (gatt == g) gatt = null;
+                emitBleState("disconnected", "Disconnected from Bee-Car.");
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onServicesDiscovered(BluetoothGatt g, int status) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                emitBleState("error", "Service discovery failed.");
+                return;
+            }
+            BluetoothGattService svc = g.getService(BEE_SVC_UUID);
+            if (svc == null) {
+                emitBleState("error", "Bee-Car BLE service not found.");
+                return;
+            }
+            cmdChar = svc.getCharacteristic(BEE_CMD_UUID);
+            stChar = svc.getCharacteristic(BEE_ST_UUID);
+            if (cmdChar == null || stChar == null) {
+                emitBleState("error", "Bee-Car BLE characteristics missing.");
+                return;
+            }
+            boolean mtuRequested = false;
+            try {
+                mtuRequested = g.requestMtu(247);
+            } catch (Exception ignored) {
+            }
+            if (!mtuRequested) {
+                enableStatusNotifications(g);
+            }
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+            enableStatusNotifications(g);
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor descriptor, int status) {
+            bleConnected = true;
+            emitBleState("connected", "Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.");
+            if (stChar != null) {
+                try {
+                    g.readCharacteristic(stChar);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic characteristic, byte[] value) {
+            if (BEE_ST_UUID.equals(characteristic.getUuid())) {
+                emitBleStatus(value);
+            }
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic characteristic) {
+            if (Build.VERSION.SDK_INT < 33 && BEE_ST_UUID.equals(characteristic.getUuid())) {
+                emitBleStatus(characteristic.getValue());
+            }
+        }
+
+        @Override
+        public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic characteristic, byte[] value, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS && BEE_ST_UUID.equals(characteristic.getUuid())) {
+                emitBleStatus(value);
+            }
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic characteristic, int status) {
+            if (Build.VERSION.SDK_INT < 33 && status == BluetoothGatt.GATT_SUCCESS && BEE_ST_UUID.equals(characteristic.getUuid())) {
+                emitBleStatus(characteristic.getValue());
+            }
+        }
+    };
+
+    @SuppressLint("MissingPermission")
+    private void closeGatt() {
+        bleConnected = false;
+        cmdChar = null;
+        stChar = null;
+        notificationsEnabled = false;
+        if (gatt != null) {
+            try {
+                gatt.disconnect();
+            } catch (Exception ignored) {
+            }
+            try {
+                gatt.close();
+            } catch (Exception ignored) {
+            }
+            gatt = null;
+        }
+    }
+
+    public class BleBridge {
+        @JavascriptInterface
+        public boolean isAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public String getPiHost() {
+            return currentHost != null ? currentHost : DEFAULT_PI_HOST;
+        }
+
+        @JavascriptInterface
+        public void rediscoverPi() {
+            mainHandler.post(() -> discoverAndLoad());
+        }
+
+        @JavascriptInterface
+        public void setPiHost(String host) {
+            if (host == null) return;
+            String clean = host.trim();
+            if (clean.isEmpty()) return;
+            currentHost = clean;
+            prefs.edit().putString(KEY_PI_HOST, clean).apply();
+            mainHandler.post(() -> {
+                offlineFallbackShown = false;
+                webView.loadUrl("https://" + clean + ":" + HTTPS_PORT + "/phone");
+            });
+        }
+
+        @JavascriptInterface
+        public void connect() {
+            mainHandler.post(() -> startBleConnect());
+        }
+
+        @JavascriptInterface
+        public void disconnect() {
+            mainHandler.post(() -> {
+                stopBleScan();
+                closeGatt();
+                emitBleState("disconnected", "Disconnected from Bee-Car.");
+            });
+        }
+
+        @SuppressLint("MissingPermission")
+        @JavascriptInterface
+        public boolean send(String json) {
+            if (!bleConnected || gatt == null || cmdChar == null || json == null) return false;
+            try {
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    int rc = gatt.writeCharacteristic(cmdChar, bytes, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                    return rc == android.bluetooth.BluetoothStatusCodes.SUCCESS;
+                }
+                return writeCmdLegacy(gatt, cmdChar, bytes);
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopBleScan();
+        closeGatt();
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+}
