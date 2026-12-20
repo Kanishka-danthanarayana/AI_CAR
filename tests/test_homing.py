@@ -200,6 +200,7 @@ def main() -> None:
     for token in (
         "view-schematic", "view-tof", "view-layout", "view-tables", "view-safety",
         "setZoom", "switchView", "Car Lights (3-Ch PWM)", "GPIO19", "Bee-Car",
+        "zoom-canvas", "touchstart", "zoomAt",
     ):
         assert token in wiring_html, f"Missing {token} in docs/wiring_diagram.html"
     assert "min-width: 1380px" not in wiring_html, "Legacy fixed min-width should be removed from wiring_diagram.html"
