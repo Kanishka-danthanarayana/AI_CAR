@@ -37,15 +37,19 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 
 ## 3. ESP32-D Real-Time Peripherals
 
-### A. Dual VL53L0X ToF Sensors (I2C @ 400 kHz)
-| Module Pin | ESP32-D Pin | Notes |
+### A. 6× VL53L0X ToF Array via TCA9548A (`0x70`) *(I2C @ 400 kHz)*
+| Module / Channel | Pin / Address | Notes |
 |---|---|---|
-| Both `VCC` | **3V3** | 3.3V only |
-| Both `GND` | **GND** | Common ground |
-| Both `SDA` | **GPIO21** | Shared I2C SDA |
-| Both `SCL` | **GPIO22** | Shared I2C SCL |
-| **Front** `XSHUT` | **GPIO25** | Assigned `0x30` at boot |
-| **Cliff** `XSHUT` | **GPIO26** | Assigned `0x31` at boot |
+| TCA9548A `VIN` / `GND` | **3V3** / **GND** | 3.3V only |
+| TCA9548A `SDA` / `SCL` | **GPIO21** / **GPIO22** | Master I2C bus (`0x70`) |
+| `CH0` (`SD0/SC0`) | VL53L0X #1 (`0x29`) | Front-Center (`Stop <160 mm`) |
+| `CH1` (`SD1/SC1`) | VL53L0X #2 (`0x29`) | Cliff downward (`Drop >115 mm`) |
+| `CH2` (`SD2/SC2`) | VL53L0X #3 (`0x29`) | Front-Left (`~28°`) |
+| `CH3` (`SD3/SC3`) | VL53L0X #4 (`0x29`) | Front-Right (`~28°`) |
+| `CH4` (`SD4/SC4`) | VL53L0X #5 (`0x29`) | Rear-Left (`~22°`, rev safety) |
+| `CH5` (`SD5/SC5`) | VL53L0X #6 (`0x29`) | Rear-Right (`~22°`, rev safety) |
+
+*(All 6 sensors keep default `0x29` behind the mux. Legacy dual-ToF fallback still uses `GPIO25`/`GPIO26` XSHUT if no TCA9548A is detected.)*
 
 ### B. 1.3" ST7789 IPS Display (VSPI + PWM Backlight)
 | ST7789 Pin | ESP32-D Pin | Notes |
@@ -66,9 +70,19 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 | Steering Servo Signal | **GPIO13** | 50 Hz PWM (auto-released at center) |
 | Door Servo Signal | **GPIO14** | 50 Hz PWM (auto-released after move) |
 
+### D. 3-Channel Car Lights PWM *(5 kHz LEDC)*
+| Light Channel | ESP32-D Pin | Notes |
+|---|---|---|
+| Headlights | **GPIO19** | Low / High / Auto / Hazard (always free) |
+| Taillights / Brake | **GPIO25** | Active when TCA9548A mux is fitted |
+| Ambient Underglow | **GPIO26** | Active when TCA9548A mux is fitted |
+
+*(Use series resistors or MOSFET/transistor drivers rated for your LEDs, and tie LED return `GND` to common ground.)*
+
 ---
 
-## 4. Orange Pi Zero 3W Audio & Vision (Unchanged)
-- **I2S0 Audio (`sndi2s0`)**: INMP441 Mic (`Pin 1` 3.3V, `Pin 14` GND + L/R, `Pin 12` SCK, `Pin 35` WS, `Pin 38` SD) & MAX98357A (`Pin 4` 5V, `Pin 39` GND, `Pin 12` BCLK, `Pin 35` LRC, `Pin 40` DIN).
+## 4. Orange Pi Zero 3W Audio, Vision & Wireless Links
+- **I2S0 Audio (`sndi2s0`)**: INMP441 Mic (`Pin 1` 3.3V, `Pin 14` GND + L/R, `Pin 12` SCK, `Pin 35` WS, `Pin 38` SD) & MAX98357A (`Pin 4` 5V, `Pin 14` shared GND, `Pin 12` BCLK, `Pin 35` LRC, `Pin 40` DIN).
 - **1080P USB Camera**: Orange Pi USB-C Host/OTG port via `5.1 kΩ` OTG adapter (`/dev/video0`).
-- **Newly Freed Orange Pi Pins**: Pins `3, 5, 11, 13, 15, 19, 22, 23, 24, 29, 31, 32, 33, 36, 37` are now completely free!
+- **Wi-Fi + Classic Bluetooth RFCOMM (`Bee-Car`)**: Onboard radio handles the PC/phone web app (`:8080`/`:8443`), Classic BT RFCOMM tunnel (`ch22`/`ch23`) for Wi-Fi-free control and Wi-Fi provisioning, plus Come-to-Me BT homing.
+- **Newly Freed Orange Pi Pins**: Pins `3, 5, 11, 13, 15, 19, 22, 23, 24, 29, 31, 32, 33, 36, 37, 39` are completely free!

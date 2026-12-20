@@ -195,6 +195,15 @@ def main() -> None:
         assert token in phone_html, f"Missing {token} in _PHONE_HTML"
     assert '<div class="pad">' not in phone_html, "Old 3x3 manual pad should be removed from _PHONE_HTML"
 
+    # 10. Fit-to-screen wiring diagram & 3-Ch Car Lights PWM check
+    wiring_html = (repo_root / "docs" / "wiring_diagram.html").read_text(encoding="utf-8")
+    for token in (
+        "view-schematic", "view-tof", "view-layout", "view-tables", "view-safety",
+        "setZoom", "switchView", "Car Lights (3-Ch PWM)", "GPIO19", "Bee-Car",
+    ):
+        assert token in wiring_html, f"Missing {token} in docs/wiring_diagram.html"
+    assert "min-width: 1380px" not in wiring_html, "Legacy fixed min-width should be removed from wiring_diagram.html"
+
     print("All homing tests passed!")
 
 
