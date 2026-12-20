@@ -1721,6 +1721,7 @@ _PHONE_HTML = """<!doctype html>
           <button class="sm grow" id="spkBtn" onclick="togglePhoneSpeaker()">Speaker: Off</button>
           <button class="sm grow" id="micBtn" onclick="togglePhoneMic()">Mic: Off</button>
         </div>
+        <div class="muted" id="audioHint" style="margin-top:5px;font-size:11px;">Wi-Fi: live car voice &amp; mic · Bluetooth: phone voice &amp; speech-to-text.</div>
         <div class="row" style="margin-top:6px;flex-wrap:wrap;">
           <span class="chip" id="timersPill" style="display:none;"></span>
           <button class="chip ok" id="chatModePill" style="display:none;" onclick="sendCmd('chat',{text:'stop chatting'})">Chat: On (tap to stop)</button>
@@ -2232,6 +2233,9 @@ _PHONE_HTML = """<!doctype html>
       lastBleReply = s.reply;
       $('chatBox').innerHTML += `<div class="msg-a"><b>Bee (BLE)</b>${esc(s.reply)}</div>`;
       $('chatBox').scrollTop = $('chatBox').scrollHeight;
+      if (phoneSpeakerOn && hasNativeBle() && window.BeeNativeBle.speak) {
+        try { window.BeeNativeBle.speak(s.reply); } catch (_) {}
+      }
     }
   }
 
@@ -2425,10 +2429,16 @@ _PHONE_HTML = """<!doctype html>
   ['pointerdown','keydown'].forEach(ev => document.addEventListener(ev, unlockWebAudio));
 
   function paintAudioButtons() {
+    const micOn = nativeMicOn || !!micStream;
     $('spkBtn').textContent = `Speaker: ${phoneSpeakerOn ? 'On' : 'Off'}`;
     $('spkBtn').classList.toggle('primary', phoneSpeakerOn);
-    $('micBtn').textContent = `Mic: ${micStream ? 'On' : 'Off'}`;
-    $('micBtn').classList.toggle('primary', !!micStream);
+    $('micBtn').textContent = `Mic: ${micOn ? 'On' : 'Off'}`;
+    $('micBtn').classList.toggle('primary', micOn);
+    if ($('audioHint') && !nativeMicMsg) {
+      $('audioHint').textContent = wifiOk
+        ? 'Wi-Fi mode: live car speaker, music & 16 kHz mic.'
+        : 'Bluetooth mode: phone TTS speaker & tap-to-speak mic.';
+    }
   }
   function togglePhoneSpeaker() {
     phoneSpeakerOn = !phoneSpeakerOn;
@@ -2437,7 +2447,12 @@ _PHONE_HTML = """<!doctype html>
     if (phoneSpeakerOn) {
       ensureAudioCtx(); audioLoop(); webMusicAutoTriedGen = 0;
       if (webMusicGen > 0 && webMusicEl.paused) { webMusicAutoTriedGen = webMusicGen; webMusicEl.play().catch(() => {}); }
-    } else if (!webMusicEl.paused) webMusicEl.pause();
+    } else {
+      if (!webMusicEl.paused) webMusicEl.pause();
+      if (hasNativeBle() && window.BeeNativeBle.stopSpeaking) {
+        try { window.BeeNativeBle.stopSpeaking(); } catch (_) {}
+      }
+    }
     paintAudioButtons();
   }
   async function audioLoop() {
@@ -2467,12 +2482,46 @@ _PHONE_HTML = """<!doctype html>
     audioLoopRunning = false;
   }
 
-  // Phone Mic (16 kHz mono PCM streaming to /audio/mic)
+  // Phone Mic (native APK: Wi-Fi PCM AudioRecord / BLE SpeechRecognizer; browser: getUserMedia)
   let micStream = null, micCtx = null, micQueue = [], micSending = false, micErrAt = 0;
+  let nativeMicOn = false, nativeMicMsg = '';
+  window.onNativeMicState = (active, peak, msg) => {
+    nativeMicOn = !!active;
+    nativeMicMsg = msg || '';
+    if ($('audioHint') && nativeMicMsg) $('audioHint').textContent = nativeMicMsg;
+    $('micBtn').style.boxShadow = (peak < 0)
+      ? '0 0 0 2px rgba(239,68,68,.75)'
+      : (active && peak > 0.05 ? '0 0 0 2px rgba(34,197,94,.65)' : '');
+    paintAudioButtons();
+  };
+  window.onNativeVoiceText = text => {
+    const t = String(text || '').trim();
+    if (!t) return;
+    $('chatBox').innerHTML += `<div class="msg-u"><b>You (Voice)</b>${esc(t)}</div>`;
+    $('chatBox').scrollTop = $('chatBox').scrollHeight;
+    sendCmd('chat', {text: t});
+  };
   async function togglePhoneMic() {
+    if (hasNativeBle() && (window.BeeNativeBle.startWifiMic || window.BeeNativeBle.startBleVoice)) {
+      if (nativeMicOn) {
+        try { window.BeeNativeBle.stopMic(); } catch (_) {}
+        nativeMicOn = false; nativeMicMsg = '';
+        $('micBtn').style.boxShadow = '';
+        paintAudioButtons();
+        return;
+      }
+      if (wifiOk && isHttp && window.BeeNativeBle.startWifiMic) {
+        window.BeeNativeBle.startWifiMic();
+      } else if (window.BeeNativeBle.startBleVoice) {
+        window.BeeNativeBle.startBleVoice();
+      }
+      return;
+    }
     if (micStream) { stopPhoneMic(); return; }
-    if (!navigator.mediaDevices) {
-      alert('Microphone needs the BeeCar APK or the HTTPS link on port 8443.');
+    if (!window.isSecureContext || !navigator.mediaDevices) {
+      const url = `https://${location.hostname}:8443/phone`;
+      if (confirm(`Browser mic requires HTTPS.\n\nOpen ${url} now? (Or install BeeCar.apk for native mic & Bluetooth voice.)`))
+        location.href = url;
       return;
     }
     try {
@@ -3019,6 +3068,8 @@ class CameraStreamServer:
             def _apk_page_html(self) -> bytes:
                 apk_file = Path(__file__).resolve().parent.parent.parent / "android_app" / "BeeCar.apk"
                 size_kb = f"{apk_file.stat().st_size / 1024:.1f} KB" if apk_file.exists() else "missing"
+                host_hdr = (self.headers.get("Host") or "192.168.8.38").split(":")[0].strip() or "192.168.8.38"
+                https_phone = f"https://{host_hdr}:{parent.https_port}/phone"
                 html = (
                     '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
                     '<meta name="viewport" content="width=device-width,initial-scale=1" />'
@@ -3033,9 +3084,9 @@ class CameraStreamServer:
                     'background:#1b2029;border:1px solid #2f3746;color:#cbd5e1;text-decoration:none;font-size:13px;}'
                     'p{color:#8a93a6;font-size:13px;line-height:1.45;margin:10px 0 0;}</style></head>'
                     f'<body><div class="card"><h2 style="margin:0;">Bee Car App</h2>'
-                    f'<p>Native Android APK ({size_kb}). Auto-finds your Orange Pi and supports offline Bluetooth.</p>'
+                    f'<p>Native Android APK ({size_kb}). Auto-finds your Orange Pi and supports offline Bluetooth, speaker &amp; mic.</p>'
                     f'<a class="btn" href="/download/BeeCar.apk">Download BeeCar.apk ({size_kb})</a>'
-                    '<a class="alt" href="/phone">Open Web App Instead</a>'
+                    f'<a class="alt" href="{https_phone}">Open Web App (HTTPS)</a>'
                     '<p>After downloading, tap the file and choose <b>Install</b>.</p></div></body></html>'
                 )
                 return html.encode("utf-8")

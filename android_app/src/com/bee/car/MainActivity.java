@@ -18,15 +18,23 @@ import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -40,15 +48,19 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
 
+import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 public class MainActivity extends Activity {
@@ -57,6 +69,7 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_PI_HOST = "192.168.8.38";
     private static final String MDNS_HOST = "orangepizero3w.local";
     private static final int DISCOVER_PORT = 8766;
+    private static final int HTTP_PORT = 8080;
     private static final int HTTPS_PORT = 8443;
     private static final String OFFLINE_URL = "file:///android_asset/phone.html";
     private static final int REQ_PERMS = 1001;
@@ -72,6 +85,7 @@ public class MainActivity extends Activity {
     private volatile String currentHost = "";
     private volatile boolean offlineFallbackShown = false;
 
+    // BLE GATT
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic cmdChar;
     private BluetoothGattCharacteristic stChar;
@@ -82,6 +96,15 @@ public class MainActivity extends Activity {
     private boolean notificationsEnabled = false;
     private Runnable scanTimeoutTask;
     private Runnable fallbackScanTask;
+
+    // Native Audio (TTS + Wi-Fi PCM Mic + BLE SpeechRecognizer)
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
+    private volatile boolean micRunning = false;
+    private Thread micThread;
+    private AudioRecord audioRecord;
+    private SpeechRecognizer speechRecognizer;
+    private boolean voiceListening = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -95,6 +118,17 @@ public class MainActivity extends Activity {
 
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         currentHost = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
+
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                int res = tts.setLanguage(Locale.US);
+                ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED;
+                if (!ttsReady) {
+                    tts.setLanguage(Locale.getDefault());
+                    ttsReady = true;
+                }
+            }
+        });
 
         webView = new WebView(this);
         webView.setBackgroundColor(bg);
@@ -115,9 +149,12 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     List<String> granted = new ArrayList<>();
                     for (String res : request.getResources()) {
-                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
-                                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            granted.add(res);
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                granted.add(res);
+                            } else {
+                                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+                            }
                         }
                     }
                     if (!granted.isEmpty()) {
@@ -166,7 +203,7 @@ public class MainActivity extends Activity {
 
     private boolean isLocalPiHost(String host) {
         if (host == null || host.isEmpty()) return false;
-        String h = host.toLowerCase();
+        String h = host.toLowerCase(Locale.US);
         if (h.equals(MDNS_HOST) || h.equals("orangepizero3w") || h.equals("localhost") || h.equals("127.0.0.1")) {
             return true;
         }
@@ -305,6 +342,222 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void emitMicState(boolean active, float peak, String msg) {
+        String js = "window.onNativeMicState&&window.onNativeMicState("
+                + active + "," + String.format(Locale.US, "%.3f", peak) + "," + JSONObject.quote(msg != null ? msg : "") + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void emitVoiceText(String text) {
+        String js = "window.onNativeVoiceText&&window.onNativeVoiceText(" + JSONObject.quote(text) + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    // ------------------------------------------------------------------ //
+    // Native Wi-Fi 16 kHz PCM Mic Streamer & Offline BLE SpeechRecognizer
+    // ------------------------------------------------------------------ //
+
+    @SuppressLint("MissingPermission")
+    private boolean startWifiMicInternal() {
+        stopMicInternal();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+            emitMicState(false, 0f, "Allow Microphone permission and tap Mic again.");
+            return false;
+        }
+        final int sampleRate = 16000;
+        final int chunkBytes = 3200; // 100 ms mono 16-bit PCM
+        final int minBuf = AudioRecord.getMinBufferSize(
+                sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        );
+        if (minBuf <= 0) {
+            emitMicState(false, 0f, "Microphone buffer unavailable.");
+            return false;
+        }
+        final int bufSize = Math.max(minBuf * 2, chunkBytes * 2);
+        try {
+            audioRecord = new AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufSize
+            );
+            if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                audioRecord.release();
+                audioRecord = null;
+                emitMicState(false, 0f, "Could not initialize phone microphone.");
+                return false;
+            }
+            audioRecord.startRecording();
+        } catch (Exception e) {
+            if (audioRecord != null) {
+                try { audioRecord.release(); } catch (Exception ignored) {}
+                audioRecord = null;
+            }
+            emitMicState(false, 0f, "Mic error: " + e.getMessage());
+            return false;
+        }
+
+        micRunning = true;
+        emitMicState(true, 0f, "Streaming live mic over Wi-Fi...");
+        final String host = (currentHost != null && !currentHost.isEmpty()) ? currentHost : DEFAULT_PI_HOST;
+        final String endpoint = "http://" + host + ":" + HTTP_PORT + "/audio/mic";
+
+        micThread = new Thread(() -> {
+            byte[] buf = new byte[chunkBytes];
+            long lastEmit = 0;
+            while (micRunning && audioRecord != null) {
+                int read = 0;
+                try {
+                    read = audioRecord.read(buf, 0, buf.length);
+                } catch (Exception ignored) {
+                    break;
+                }
+                if (read <= 0) continue;
+
+                int maxAbs = 0;
+                for (int i = 0; i + 1 < read; i += 4) {
+                    short s = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+                    int a = Math.abs((int) s);
+                    if (a > maxAbs) maxAbs = a;
+                }
+                float peak = Math.min(1f, maxAbs / 32768f);
+                long now = System.currentTimeMillis();
+                if (now - lastEmit >= 200) {
+                    lastEmit = now;
+                    emitMicState(true, peak, "");
+                }
+
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(endpoint).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(2000);
+                    conn.setReadTimeout(3000);
+                    conn.setDoOutput(true);
+                    conn.setFixedLengthStreamingMode(read);
+                    conn.setRequestProperty("Content-Type", "application/octet-stream");
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(buf, 0, read);
+                        os.flush();
+                    }
+                    conn.getResponseCode();
+                } catch (Exception e) {
+                    if (now - lastEmit >= 180) {
+                        emitMicState(true, -1f, "Mic packet failed (check Wi-Fi).");
+                    }
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+            releaseAudioRecord();
+            emitMicState(false, 0f, "");
+        }, "bee-wifi-mic");
+        micThread.start();
+        return true;
+    }
+
+    private void releaseAudioRecord() {
+        AudioRecord ar = audioRecord;
+        audioRecord = null;
+        if (ar != null) {
+            try { ar.stop(); } catch (Exception ignored) {}
+            try { ar.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void startBleVoiceInternal() {
+        stopMicInternal();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+            emitMicState(false, 0f, "Allow Microphone permission and tap Mic again.");
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            emitMicState(false, 0f, "Speech recognition not available on this phone.");
+            return;
+        }
+        try {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) {
+                    voiceListening = true;
+                    emitMicState(true, 0.35f, "Listening...");
+                }
+                @Override public void onBeginningOfSpeech() {
+                    emitMicState(true, 0.65f, "Listening...");
+                }
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {
+                    emitMicState(true, 0.1f, "Processing...");
+                }
+                @Override public void onError(int error) {
+                    voiceListening = false;
+                    destroySpeechRecognizer();
+                    emitMicState(false, 0f, error == SpeechRecognizer.ERROR_NO_MATCH ? "Didn't catch that." : "");
+                }
+                @Override public void onResults(Bundle results) {
+                    voiceListening = false;
+                    ArrayList<String> list = results != null
+                            ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            : null;
+                    destroySpeechRecognizer();
+                    emitMicState(false, 0f, "");
+                    if (list != null && !list.isEmpty()) {
+                        String text = list.get(0).trim();
+                        if (!text.isEmpty()) emitVoiceText(text);
+                    }
+                }
+                @Override public void onPartialResults(Bundle partialResults) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag());
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            voiceListening = true;
+            speechRecognizer.startListening(intent);
+        } catch (Exception e) {
+            voiceListening = false;
+            destroySpeechRecognizer();
+            emitMicState(false, 0f, "Voice error: " + e.getMessage());
+        }
+    }
+
+    private void destroySpeechRecognizer() {
+        if (speechRecognizer != null) {
+            try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+            speechRecognizer = null;
+        }
+    }
+
+    private void stopMicInternal() {
+        micRunning = false;
+        releaseAudioRecord();
+        if (micThread != null) {
+            micThread = null;
+        }
+        if (voiceListening || speechRecognizer != null) {
+            voiceListening = false;
+            try {
+                if (speechRecognizer != null) speechRecognizer.cancel();
+            } catch (Exception ignored) {}
+            destroySpeechRecognizer();
+        }
+        emitMicState(false, 0f, "");
+    }
+
+    // ------------------------------------------------------------------ //
+    // BLE GATT
+    // ------------------------------------------------------------------ //
+
     @SuppressLint("MissingPermission")
     private void stopBleScan() {
         if (scanTimeoutTask != null) {
@@ -316,10 +569,7 @@ public class MainActivity extends Activity {
             fallbackScanTask = null;
         }
         if (scanning && activeScanner != null && activeScanCb != null) {
-            try {
-                activeScanner.stopScan(activeScanCb);
-            } catch (Exception ignored) {
-            }
+            try { activeScanner.stopScan(activeScanCb); } catch (Exception ignored) {}
         }
         scanning = false;
         activeScanCb = null;
@@ -388,7 +638,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Fallback unfiltered scan after 3.5s in case device advertises name only
         fallbackScanTask = () -> {
             if (!scanning || activeScanner == null || activeScanCb == null) return;
             try {
@@ -454,10 +703,7 @@ public class MainActivity extends Activity {
                 cmdChar = null;
                 stChar = null;
                 notificationsEnabled = false;
-                try {
-                    g.close();
-                } catch (Exception ignored) {
-                }
+                try { g.close(); } catch (Exception ignored) {}
                 if (gatt == g) gatt = null;
                 emitBleState("disconnected", "Disconnected from Bee-Car.");
             }
@@ -482,13 +728,8 @@ public class MainActivity extends Activity {
                 return;
             }
             boolean mtuRequested = false;
-            try {
-                mtuRequested = g.requestMtu(247);
-            } catch (Exception ignored) {
-            }
-            if (!mtuRequested) {
-                enableStatusNotifications(g);
-            }
+            try { mtuRequested = g.requestMtu(247); } catch (Exception ignored) {}
+            if (!mtuRequested) enableStatusNotifications(g);
         }
 
         @Override
@@ -502,18 +743,13 @@ public class MainActivity extends Activity {
             bleConnected = true;
             emitBleState("connected", "Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.");
             if (stChar != null) {
-                try {
-                    g.readCharacteristic(stChar);
-                } catch (Exception ignored) {
-                }
+                try { g.readCharacteristic(stChar); } catch (Exception ignored) {}
             }
         }
 
         @Override
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic characteristic, byte[] value) {
-            if (BEE_ST_UUID.equals(characteristic.getUuid())) {
-                emitBleStatus(value);
-            }
+            if (BEE_ST_UUID.equals(characteristic.getUuid())) emitBleStatus(value);
         }
 
         @SuppressWarnings("deprecation")
@@ -547,14 +783,8 @@ public class MainActivity extends Activity {
         stChar = null;
         notificationsEnabled = false;
         if (gatt != null) {
-            try {
-                gatt.disconnect();
-            } catch (Exception ignored) {
-            }
-            try {
-                gatt.close();
-            } catch (Exception ignored) {
-            }
+            try { gatt.disconnect(); } catch (Exception ignored) {}
+            try { gatt.close(); } catch (Exception ignored) {}
             gatt = null;
         }
     }
@@ -617,6 +847,41 @@ public class MainActivity extends Activity {
                 return false;
             }
         }
+
+        @JavascriptInterface
+        public void speak(String text) {
+            if (text == null || text.trim().isEmpty()) return;
+            mainHandler.post(() -> {
+                if (tts != null && ttsReady) {
+                    tts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "bee-" + System.currentTimeMillis());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopSpeaking() {
+            mainHandler.post(() -> {
+                if (tts != null) {
+                    try { tts.stop(); } catch (Exception ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean startWifiMic() {
+            mainHandler.post(() -> startWifiMicInternal());
+            return true;
+        }
+
+        @JavascriptInterface
+        public void startBleVoice() {
+            mainHandler.post(() -> startBleVoiceInternal());
+        }
+
+        @JavascriptInterface
+        public void stopMic() {
+            mainHandler.post(() -> stopMicInternal());
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -631,8 +896,14 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopMicInternal();
         stopBleScan();
         closeGatt();
+        if (tts != null) {
+            try { tts.stop(); } catch (Exception ignored) {}
+            try { tts.shutdown(); } catch (Exception ignored) {}
+            tts = null;
+        }
         if (webView != null) {
             webView.destroy();
             webView = null;

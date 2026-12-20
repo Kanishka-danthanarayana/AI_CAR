@@ -62,7 +62,7 @@ def pack_ble_status(status: dict[str, Any]) -> bytes:
         "hz": 1 if lt.get("hazard") else 0,
         "ug": 1 if lt.get("underglow") == "on" else 0,
         "hs": str(hm.get("stage") or "IDLE"),
-        "reply": reply[:72],
+        "reply": reply[:90],
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     if len(raw) > 180:
