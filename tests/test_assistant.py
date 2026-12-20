@@ -356,6 +356,21 @@ def main() -> None:
     assert _PhraseStream._chunk_rms(quiet) < _PhraseStream._SPEECH_RMS_THRESHOLD
     assert _PhraseStream._chunk_rms(loud) > _PhraseStream._SPEECH_RMS_THRESHOLD
 
+    # Verify Bluetooth-only (offline_only=True) gives situation-aligned Wi-Fi prompts
+    r_mus = router.handle("play Believer", summary, offline_only=True)
+    assert r_mus.source == "bluetooth" and "wi-fi" in r_mus.reply.lower() and "believer" in r_mus.reply.lower()
+    r_song = router.handle("play a song", summary, offline_only=True)
+    assert r_song.source == "bluetooth" and "wi-fi" in r_song.reply.lower() and "song" in r_song.reply.lower()
+    r_wx = router.handle("what is the weather today", summary, offline_only=True)
+    assert r_wx.source == "bluetooth" and "wi-fi" in r_wx.reply.lower() and "weather" in r_wx.reply.lower()
+    r_srch = router.handle("search for SpaceX", summary, offline_only=True)
+    assert r_srch.source == "bluetooth" and "wi-fi" in r_srch.reply.lower() and "search" in r_srch.reply.lower()
+    r_sh = router.handle("turn on bedroom light", summary, offline_only=True)
+    assert r_sh.source == "bluetooth" and "wi-fi" in r_sh.reply.lower()
+    # Local car controls still execute normally in Bluetooth-only mode
+    assert router.handle("turn on headlights", summary, offline_only=True).action == "headlights_on"
+    assert router.handle("open door", summary, offline_only=True).action == "open_door"
+
     print("All assistant tests passed!")
 
 

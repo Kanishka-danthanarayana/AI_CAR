@@ -2212,8 +2212,9 @@ _PHONE_HTML = """<!doctype html>
     }
   }
 
-  async function sendCmd(action, payload) {
-    const body = payload || {};
+    async function sendCmd(action, payload) {
+    const body = Object.assign({}, payload || {});
+    if (isBtTunnel && body.via === undefined) body.via = 'bt';
     // Over HTTP (both Wi-Fi AND the Bluetooth RFCOMM tunnel!) every command uses full HTTP JSON
     if (isHttp) {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4500);
@@ -2863,7 +2864,7 @@ _PHONE_HTML = """<!doctype html>
       else $('timersPill').style.display = 'none';
 
       const mus = d.music || {};
-      $('musicStatus').textContent = mus.playing ? `${mus.paused?'Paused':'Playing'}: ${(mus.title||'').slice(0,18)}` : (mus.queue_len ? `Queued: ${mus.queue_len}` : 'Idle');
+      $('musicStatus').textContent = mus.playing ? `${mus.paused?'Paused':'Playing'}: ${(mus.title||'').slice(0,18)}` : (mus.queue_len ? `Queued: ${mus.queue_len}` : (isBtTunnel ? 'Wi-Fi' : 'Idle'));
       $('musicStatus').dataset.tone = mus.playing ? (mus.paused ? '' : 'ok') : '';
       syncWebMusic(mus);
 
@@ -3039,11 +3040,15 @@ class CameraStreamServer:
         audio_relay: Optional[AudioRelay] = None,
         mic_sink: Optional[Callable[[bytes], None]] = None,
         music_stream_provider: Optional[Callable[[Optional[int]], Optional[tuple[str, dict[str, str], str, int]]]] = None,
+        bt_tunnel_active: Optional[Callable[[], bool]] = None,
+        on_mic_bt: Optional[Callable[[bool], None]] = None,
     ) -> None:
         self.camera = camera
         self.audio_relay = audio_relay
         self.mic_sink = mic_sink
         self.music_stream_provider = music_stream_provider
+        self.bt_tunnel_active = bt_tunnel_active
+        self.on_mic_bt = on_mic_bt
         self.host = host
         self.port = int(port)
         self.https_port = int(port) + 363  # 8080 -> 8443
@@ -3204,7 +3209,22 @@ class CameraStreamServer:
                 finally:
                     resp.close()
 
+            def _is_bt_request(self) -> bool:
+                try:
+                    return (
+                        self.client_address[0] == "127.0.0.1"
+                        and parent.bt_tunnel_active is not None
+                        and bool(parent.bt_tunnel_active())
+                    )
+                except Exception:
+                    return False
+
             def _receive_mic(self) -> None:
+                if parent.on_mic_bt is not None:
+                    try:
+                        parent.on_mic_bt(self._is_bt_request())
+                    except Exception:
+                        pass
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
@@ -3358,6 +3378,8 @@ class CameraStreamServer:
                 if not isinstance(data, dict):
                     self._send_json({"ok": False, "error": "json object expected"}, HTTPStatus.BAD_REQUEST)
                     return
+                if self._is_bt_request():
+                    data.setdefault("via", "bt")
                 action = self.path.removeprefix("/api/").strip("/")
                 try:
                     result = parent.command_handler(action, data)

@@ -188,7 +188,37 @@ class AssistantRouter:
             return AIResponse(f"Turned music volume down to {vol}%.", action="none", mood="happy", source="music")
         return None
 
-    def _handle_utility_intent(self, clean: str, low: str) -> Optional[AIResponse]:
+    def _wifi_needed_reply(self, kind: str, query: str = "") -> AIResponse:
+        """Return a natural, situation-aligned reply when Bluetooth-only mode needs Wi-Fi."""
+        q = query.strip()
+        low = q.lower()
+        if kind == "music":
+            if q == "__favorites__":
+                msg = "Connect through Wi-Fi to play your favorite songs."
+            elif q == "__queue__":
+                msg = "Connect through Wi-Fi to queue and play songs."
+            elif not q or q in ("something", "anything", "random", "random song", "good song", "a song", "song", "music"):
+                msg = "Connect through Wi-Fi to play songs."
+            else:
+                msg = f"Connect through Wi-Fi to play {q}."
+            return AIResponse(msg, action="none", mood="curious", source="bluetooth")
+        if kind == "smarthome":
+            return AIResponse("Connect through Wi-Fi to control smart home devices.", action="none", mood="curious", source="bluetooth")
+        if kind == "web":
+            if any(k in low for k in ("weather", "forecast", "temperature outside", "rain")):
+                msg = "Connect through Wi-Fi so I can check the weather for you."
+            elif any(k in low for k in ("news", "headlines", "latest")):
+                msg = "Connect through Wi-Fi so I can check the latest news."
+            elif any(k in low for k in ("price", "stock", "score", "match", "exchange rate")):
+                msg = "Connect through Wi-Fi so I can check live prices and scores."
+            elif low.startswith(("search ", "search for ", "look up ", "google ", "find out ", "browse ")):
+                msg = "Connect through Wi-Fi so I can search the web for that."
+            else:
+                msg = "Connect through Wi-Fi so I can look that up online."
+            return AIResponse(msg, action="none", mood="curious", source="bluetooth")
+        return AIResponse("Connect through Wi-Fi to use that feature.", action="none", mood="curious", source="bluetooth")
+
+    def _handle_utility_intent(self, clean: str, low: str, offline_only: bool = False) -> Optional[AIResponse]:
         """Handle instant timers, persistent memory, song queue/favorites, chat mode, snapshot, and clock."""
         norm = re.sub(r"[.!?,]+$", "", low).strip()
 
@@ -239,6 +269,8 @@ class AssistantRouter:
         if not m_queue:
             m_queue = re.match(r"^add\s+(.+?)\s+to\s+(?:the\s+)?(?:music\s+)?queue$", norm)
         if m_queue:
+            if offline_only:
+                return self._wifi_needed_reply("music", "__queue__")
             q = self._clean_song_query(m_queue.group(1).strip())
             pos = self.music.enqueue(q)
             return AIResponse(f"Queued {q} at position {pos}.", action="none", mood="happy", source="music")
@@ -251,6 +283,8 @@ class AssistantRouter:
                 self.memory.add_favorite(title)
                 return AIResponse(f"Saved {title} to your favorites.", action="none", mood="happy", source="memory")
             if re.search(r"\bplay\s+(?:my\s+)?favou?rite(?:s|\s+songs?)?\b", norm):
+                if offline_only:
+                    return self._wifi_needed_reply("music", "__favorites__")
                 favs = self.memory.list_favorites()
                 if not favs:
                     return AIResponse("You haven't saved any favorite songs yet.", action="none", mood="curious", source="memory")
@@ -286,23 +320,28 @@ class AssistantRouter:
 
         return None
 
-    def _try_deterministic(self, clean: str, perception_summary: str) -> Optional[AIResponse]:
+    def _try_deterministic(self, clean: str, perception_summary: str, offline_only: bool = False) -> Optional[AIResponse]:
         """Try instant non-LLM actions cleanly (used by both single and compound requests)."""
         low = clean.lower()
         fast_mus = self.try_fast_music_control(clean)
         if fast_mus is not None:
             return fast_mus
-        util = self._handle_utility_intent(clean, low)
+        util = self._handle_utility_intent(clean, low, offline_only=offline_only)
         if util is not None:
             return util
-        music_cmd = self._parse_music_command(low)
+        music_cmd = self._parse_music_command(low, advance=(not offline_only))
         if music_cmd is not None:
             _, arg = music_cmd
+            if offline_only:
+                is_generic = arg in _DEFAULT_SONGS and not re.search(r"\b(coldplay|viva|alan walker|faded|weeknd|blinding|ed sheeran|shape of you)\b", low)
+                return self._wifi_needed_reply("music", "" if is_generic else arg)
             ok, msg = self.music.play(arg)
             reply = f"Playing {msg}." if ok else msg
             return AIResponse(reply, action="none", mood="happy" if ok else "alert", source="music")
         m_turn = re.search(r"\b(?:turn|switch)\s+(on|off)\s+(?:the\s+)?(.+)$", low)
         if m_turn and self.smarthome is not None and self.smarthome.find_device(m_turn.group(2)) is not None:
+            if offline_only:
+                return self._wifi_needed_reply("smarthome")
             turn_on = m_turn.group(1) == "on"
             target = m_turn.group(2).strip()
             ok, msg = self.smarthome.set_power(target, turn_on)
@@ -318,6 +357,7 @@ class AssistantRouter:
         text: str,
         perception_summary: str,
         on_status: Optional[Callable[[str], None]] = None,
+        offline_only: bool = False,
     ) -> AIResponse:
         clean = text.strip()
         low = clean.lower()
@@ -326,9 +366,9 @@ class AssistantRouter:
         if not low.startswith(("what ", "who ", "why ", "how ", "explain ", "search ")):
             parts = re.split(r"\s+(?:and\s+then|then|and)\s+", clean, maxsplit=1, flags=re.IGNORECASE)
             if len(parts) == 2 and parts[0].strip() and parts[1].strip():
-                first = self._try_deterministic(parts[0].strip(), perception_summary)
+                first = self._try_deterministic(parts[0].strip(), perception_summary, offline_only=offline_only)
                 if first is not None and first.stream is None:
-                    second = self._handle_single(parts[1].strip(), perception_summary, on_status=on_status)
+                    second = self._handle_single(parts[1].strip(), perception_summary, on_status=on_status, offline_only=offline_only)
                     if second.stream is None:
                         act = first.action if first.action != "none" else second.action
                         extras = (
@@ -341,7 +381,7 @@ class AssistantRouter:
                     second.extra_actions = ((first.action,) if first.action != "none" else ()) + second.extra_actions
                     return second
 
-        resp = self._handle_single(clean, perception_summary, on_status=on_status)
+        resp = self._handle_single(clean, perception_summary, on_status=on_status, offline_only=offline_only)
         if resp.stream is None and resp.reply:
             self._record_turn(clean, resp.reply)
         return resp
@@ -360,11 +400,12 @@ class AssistantRouter:
         clean: str,
         perception_summary: str,
         on_status: Optional[Callable[[str], None]] = None,
+        offline_only: bool = False,
     ) -> AIResponse:
         low = clean.lower()
 
         # 1. Music, timers, memory, utility & smart home shortcuts
-        det = self._try_deterministic(clean, perception_summary)
+        det = self._try_deterministic(clean, perception_summary, offline_only=offline_only)
         if det is not None:
             return det
 
@@ -392,6 +433,8 @@ class AssistantRouter:
 
         # 3. Live Internet Exploration for questions / general knowledge
         if self._should_search_web(low):
+            if offline_only:
+                return self._wifi_needed_reply("web", clean)
             web_future = submit_web_search(clean)
             wait_note = self._generate_search_note(clean)
             if wait_note and on_status is not None:
@@ -402,7 +445,7 @@ class AssistantRouter:
 
         # 4. Optional high-speed PC/LAN AI offload on Wi-Fi, with automatic local Qwen2.5 fallback
         mem_ctx = self._memory_ctx()
-        if self.lan_llm is not None and self.lan_llm.configured:
+        if not offline_only and self.lan_llm is not None and self.lan_llm.configured:
             lan_resp = self.lan_llm.try_stream_respond(clean, perception_summary, memory_context=mem_ctx)
             if lan_resp is not None:
                 return lan_resp

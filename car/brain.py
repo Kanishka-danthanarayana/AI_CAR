@@ -199,7 +199,22 @@ class AutonomousCar:
         self._last_low_batt_alert_t: float = 0.0
         self._last_thermal_alert_t: float = 0.0
         self._last_sentry_greet_t: float = 0.0
+        self._last_mic_bt: bool = False
         self._running = True
+
+    def _set_last_mic_bt(self, is_bt: bool) -> None:
+        self._last_mic_bt = bool(is_bt)
+
+    def _has_wifi(self) -> bool:
+        try:
+            snap = self.health.snapshot() if self.health is not None else {}
+            w = snap.get("wifi") or {}
+            return w.get("state") == "connected" or w.get("rssi_dbm") is not None
+        except Exception:
+            return True
+
+    def _is_bt_only(self, via: str = "") -> bool:
+        return via == "bt" or not self._has_wifi()
 
     def _on_tts_speaking(self, speaking: bool) -> None:
         if self.stt is not None:
@@ -209,7 +224,12 @@ class AutonomousCar:
 
     def _on_laptop_mic(self, pcm16: bytes) -> None:
         if self.stt is not None:
-            self.stt.feed_remote(pcm16, lambda txt: self._submit_ai_prompt(txt, who="Laptop mic"))
+            bt_flag = self._last_mic_bt
+            who = "Phone (BT mic)" if bt_flag else "Laptop mic"
+            self.stt.feed_remote(
+                pcm16,
+                lambda txt, b=bt_flag, w=who: self._submit_ai_prompt(txt, who=w, bt_only=self._is_bt_only("bt" if b else "")),
+            )
 
     def _init_lan_llm(self) -> Optional[LanLLMClient]:
         url = self.settings.lan_llm_url or ""
@@ -430,6 +450,8 @@ class AutonomousCar:
                 audio_relay=self.audio_relay,
                 mic_sink=self._on_laptop_mic,
                 music_stream_provider=self.music.get_stream_info,
+                bt_tunnel_active=lambda: bool(self.ble_gatt and self.ble_gatt._spp_session and self.ble_gatt._spp_session.active),
+                on_mic_bt=self._set_last_mic_bt,
             )
             self.stream_server.start()
             ip = detect_local_ip()
@@ -659,7 +681,7 @@ class AutonomousCar:
     _PROMPT_MAX_AGE_S = 15.0
     _WAKE_WINDOW_S = 15.0
 
-    def _submit_ai_prompt(self, text: str, who: str = "User") -> None:
+    def _submit_ai_prompt(self, text: str, who: str = "User", bt_only: bool = False) -> None:
         clean = text.strip()
         if not clean:
             return
@@ -746,7 +768,7 @@ class AutonomousCar:
             self._chat_log.append({"role": "user", "who": who, "text": raw_text})
         while True:
             try:
-                self._ai_queue.put_nowait((clean, who, time.monotonic()))
+                self._ai_queue.put_nowait((clean, who, time.monotonic(), bt_only))
                 break
             except queue.Full:
                 # LLM is backlogged: drop the oldest pending prompt rather than piling up threads
@@ -770,14 +792,19 @@ class AutonomousCar:
         self._pin_big_cores()
         while self._running:
             try:
-                text, who, queued_t = self._ai_queue.get(timeout=0.5)
+                item = self._ai_queue.get(timeout=0.5)
             except queue.Empty:
                 continue
+            if len(item) == 4:
+                text, who, queued_t, bt_only = item
+            else:
+                text, who, queued_t = item
+                bt_only = False
             if time.monotonic() - queued_t > self._PROMPT_MAX_AGE_S:
                 continue
             self._ai_busy = True
             try:
-                self._answer_prompt(text, who)
+                self._answer_prompt(text, who, bt_only=bt_only)
             finally:
                 self._ai_busy = False
 
@@ -812,13 +839,14 @@ class AutonomousCar:
             threading.Thread(target=_say, daemon=True).start()
             started.wait(timeout=0.1)
 
-    def _answer_prompt(self, text: str, who: str = "User") -> None:
+    def _answer_prompt(self, text: str, who: str = "User", bt_only: bool = False) -> None:
         need_vision = bool(re.search(r"\b(?:see|seeing|look|describe|camera|view|object|person|people|front|around)\b", text, re.I))
         try:
             resp = self.assistant.handle(
                 text,
                 self._perception_summary(refresh_vision=need_vision),
                 on_status=self._emit_search_note,
+                offline_only=bt_only,
             )
         except Exception as exc:
             print(f"[WARN] Assistant failed: {exc}")
@@ -1192,8 +1220,10 @@ class AutonomousCar:
 
         if action == "chat":
             text = str(data.get("text", "")).strip()
+            via = str(data.get("via", "")).lower()
             if text:
-                self._submit_ai_prompt(text, who="PC")
+                who = "Phone (BT)" if via == "bt" else "PC"
+                self._submit_ai_prompt(text, who=who, bt_only=self._is_bt_only(via))
             return {"ok": True}
 
         if action == "target_gps":
@@ -1209,8 +1239,16 @@ class AutonomousCar:
 
         if action == "music":
             act = str(data.get("action", "stop")).lower()
+            via = str(data.get("via", "")).lower()
             if act == "play":
-                query = str(data.get("query", "lo-fi beats"))
+                query = str(data.get("query", "")).strip() or "lo-fi beats"
+                if self._is_bt_only(via):
+                    reply = self.assistant._wifi_needed_reply("music", query).reply
+                    with self._state_lock:
+                        self._chat_log.append({"role": "assistant", "who": "Car (bluetooth)", "text": reply})
+                    if self.voice.available:
+                        threading.Thread(target=self.voice.speak, args=(reply,), daemon=True).start()
+                    return {"ok": False, "wifi_required": True, "message": reply}
                 threading.Thread(target=self.music.play, args=(query,), daemon=True).start()
                 return {"ok": True, "status": "starting"}
             if act == "pause":
@@ -1235,6 +1273,14 @@ class AutonomousCar:
         if action == "smarthome":
             if self.smarthome is None:
                 return {"ok": False, "error": "smart home is disabled"}
+            via = str(data.get("via", "")).lower()
+            if self._is_bt_only(via):
+                reply = self.assistant._wifi_needed_reply("smarthome").reply
+                with self._state_lock:
+                    self._chat_log.append({"role": "assistant", "who": "Car (bluetooth)", "text": reply})
+                if self.voice.available:
+                    threading.Thread(target=self.voice.speak, args=(reply,), daemon=True).start()
+                return {"ok": False, "wifi_required": True, "message": reply}
             name = str(data.get("name", ""))
             on = bool(data.get("on", True))
             ok, msg = self.smarthome.set_power(name, on)
