@@ -20,7 +20,10 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -48,6 +51,10 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -191,7 +198,7 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame() && !offlineFallbackShown) {
                     offlineFallbackShown = true;
-                    view.loadUrl(OFFLINE_URL);
+                    view.loadUrl(getOfflineUrl());
                 }
             }
         });
@@ -287,6 +294,128 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String getOfflineUrl() {
+        File cached = new File(getFilesDir(), "phone_cached.html");
+        if (cached.exists() && cached.length() > 1000) {
+            return "file://" + cached.getAbsolutePath();
+        }
+        return OFFLINE_URL;
+    }
+
+    private void cacheOfflinePhoneUi(String host) {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL("http://" + host + ":" + HTTP_PORT + "/phone").openConnection();
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(5000);
+                if (conn.getResponseCode() != 200) return;
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                try (InputStream is = conn.getInputStream()) {
+                    int n;
+                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                }
+                byte[] data = bos.toByteArray();
+                String check = new String(data, Math.max(0, data.length - 256), Math.min(256, data.length), StandardCharsets.UTF_8);
+                if (data.length > 5000 && check.toLowerCase(Locale.US).contains("</html>")) {
+                    File tmp = new File(getFilesDir(), "phone_cached.html.tmp");
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                        fos.write(data);
+                    }
+                    File dst = new File(getFilesDir(), "phone_cached.html");
+                    tmp.renameTo(dst);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "ui-cache").start();
+    }
+
+    private void emitUpdateState(String state, String msg) {
+        String js = "window.onNativeUpdateState&&window.onNativeUpdateState("
+                + JSONObject.quote(state) + "," + JSONObject.quote(msg) + ");";
+        mainHandler.post(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void startAppUpdateInternal() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            emitUpdateState("permission", "Allow 'Install unknown apps' for Bee Car, then tap Update App again.");
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception e) {
+                emitUpdateState("error", "Open Settings > Install unknown apps for Bee Car.");
+            }
+            return;
+        }
+        final String host = (currentHost != null && !currentHost.isEmpty()) ? currentHost : DEFAULT_PI_HOST;
+        emitUpdateState("downloading", "Downloading update...");
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL("http://" + host + ":" + HTTP_PORT + "/download/BeeCar.apk").openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(15000);
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    emitUpdateState("error", "Server returned HTTP " + code);
+                    return;
+                }
+                int total = conn.getContentLength();
+                File apk = new File(getCacheDir(), ApkProvider.APK_NAME);
+                byte[] buf = new byte[8192];
+                int readTotal = 0;
+                int lastPct = -1;
+                try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(apk)) {
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        readTotal += n;
+                        if (total > 0) {
+                            int pct = Math.min(100, (int) ((readTotal * 100L) / total));
+                            if (pct != lastPct && (pct % 10 == 0 || pct == 100)) {
+                                lastPct = pct;
+                                emitUpdateState("downloading", "Downloading " + pct + "%...");
+                            }
+                        }
+                    }
+                }
+                if (apk.length() < 10240) {
+                    emitUpdateState("error", "Downloaded APK looks incomplete.");
+                    return;
+                }
+                try (InputStream chk = new java.io.FileInputStream(apk)) {
+                    byte[] hdr = new byte[4];
+                    if (chk.read(hdr) != 4 || hdr[0] != 0x50 || hdr[1] != 0x4B || hdr[2] != 0x03 || hdr[3] != 0x04) {
+                        emitUpdateState("error", "Invalid APK file received.");
+                        return;
+                    }
+                }
+                mainHandler.post(() -> {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_VIEW);
+                        Uri uri = Uri.parse("content://" + ApkProvider.AUTHORITY + "/" + ApkProvider.APK_NAME);
+                        intent.setDataAndType(uri, "application/vnd.android.package-archive");
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                        emitUpdateState("ready", "Tap Update to finish installing.");
+                    } catch (Exception e) {
+                        emitUpdateState("error", "Installer error: " + e.getMessage());
+                    }
+                });
+            } catch (Exception e) {
+                emitUpdateState("error", "Connect to Pi Wi-Fi to update.");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "apk-update").start();
+    }
+
     private void discoverAndLoad() {
         new Thread(() -> {
             String found = null;
@@ -317,9 +446,10 @@ public class MainActivity extends Activity {
                     currentHost = finalHost;
                     prefs.edit().putString(KEY_PI_HOST, finalHost).apply();
                     webView.loadUrl("https://" + finalHost + ":" + HTTPS_PORT + "/phone");
+                    cacheOfflinePhoneUi(finalHost);
                 } else {
                     offlineFallbackShown = true;
-                    webView.loadUrl(OFFLINE_URL);
+                    webView.loadUrl(getOfflineUrl());
                 }
             });
         }, "pi-discover").start();
@@ -882,6 +1012,39 @@ public class MainActivity extends Activity {
         public void stopMic() {
             mainHandler.post(() -> stopMicInternal());
         }
+
+        @JavascriptInterface
+        public int getAppVersionCode() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    return (int) info.getLongVersionCode();
+                }
+                return getLegacyVersionCode(info);
+            } catch (Exception ignored) {
+                return 0;
+            }
+        }
+
+        @JavascriptInterface
+        public String getAppVersionName() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName != null ? info.versionName : "1.0";
+            } catch (Exception ignored) {
+                return "1.0";
+            }
+        }
+
+        @JavascriptInterface
+        public void updateApp() {
+            mainHandler.post(() -> startAppUpdateInternal());
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getLegacyVersionCode(PackageInfo info) {
+        return info.versionCode;
     }
 
     @SuppressWarnings("deprecation")

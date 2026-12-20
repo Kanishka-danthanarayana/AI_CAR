@@ -66,10 +66,8 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "[3/6] Compiling Java sources"
-$JavaFiles = @(
-  (Join-Path $AppDir "src\com\bee\car\MainActivity.java"),
-  (Join-Path $GenDir "com\bee\car\R.java")
-)
+$JavaFiles = @(Get-ChildItem -Path (Join-Path $AppDir "src\com\bee\car") -Filter "*.java" | ForEach-Object { $_.FullName })
+$JavaFiles += (Join-Path $GenDir "com\bee\car\R.java")
 & $Javac --release 11 -classpath $AndroidJar -d $ClassesDir $JavaFiles
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 

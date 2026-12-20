@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import socket
 import ssl
@@ -22,6 +23,32 @@ import numpy as np
 
 from car.audio.relay import AudioRelay
 from car.vision.camera import CameraStream
+
+
+_APK_CACHE: dict[str, Any] = {"key": None, "val": None}
+
+
+def _read_apk_info() -> Optional[dict[str, Any]]:
+    """Read versionCode/versionName from android_app/AndroidManifest.xml (cached by mtime)."""
+    root = Path(__file__).resolve().parent.parent.parent / "android_app"
+    manifest = root / "AndroidManifest.xml"
+    apk = root / "BeeCar.apk"
+    if not (manifest.exists() and apk.exists()):
+        return None
+    key = (manifest.stat().st_mtime_ns, apk.stat().st_mtime_ns, apk.stat().st_size)
+    if _APK_CACHE["key"] == key:
+        return _APK_CACHE["val"]
+    txt = manifest.read_text(encoding="utf-8", errors="ignore")
+    mc = re.search(r'android:versionCode="(\d+)"', txt)
+    mn = re.search(r'android:versionName="([^"]+)"', txt)
+    val = {
+        "code": int(mc.group(1)) if mc else 0,
+        "name": mn.group(1) if mn else "1.0",
+        "size": apk.stat().st_size,
+    }
+    _APK_CACHE["key"] = key
+    _APK_CACHE["val"] = val
+    return val
 
 
 _DASHBOARD_HTML = """<!doctype html>
@@ -1392,163 +1419,170 @@ _PHONE_HTML = """<!doctype html>
     /* Sticky Top Header */
     .topbar {
       flex:none; background:var(--surface); border-bottom:1px solid var(--border);
-      padding:max(8px,env(safe-area-inset-top)) 10px 8px;
-      display:flex; flex-direction:column; gap:6px; z-index:20;
+      padding:max(5px,env(safe-area-inset-top)) 8px 5px;
+      display:flex; flex-direction:column; gap:4px; z-index:20;
     }
-    .tb-row { display:flex; align-items:center; gap:8px; min-width:0; }
+    .tb-row { display:flex; align-items:center; gap:6px; min-width:0; }
     .logo {
-      width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,#2563eb,#4c8dff);
-      display:grid; place-items:center; font-weight:800; font-size:14px; color:#fff; flex:none;
+      width:26px; height:26px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#4c8dff);
+      display:grid; place-items:center; font-weight:800; font-size:13px; color:#fff; flex:none;
     }
     .brand { min-width:0; flex:1; }
-    .brand b { display:block; font-size:14px; line-height:1.1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .brand small { display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--faint); flex:none; }
-    .dot.ble { background:var(--ok); box-shadow:0 0 0 3px rgba(34,197,94,.22); }
-    .dot.wifi { background:var(--accent); box-shadow:0 0 0 3px rgba(76,141,255,.22); }
+    .brand b { display:block; font-size:13px; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .brand small { display:flex; align-items:center; gap:4px; font-size:9.5px; color:var(--muted); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--faint); flex:none; }
+    .dot.ble { background:var(--ok); box-shadow:0 0 0 2px rgba(34,197,94,.22); }
+    .dot.wifi { background:var(--accent); box-shadow:0 0 0 2px rgba(76,141,255,.22); }
     .dot.off { background:var(--danger); }
     .estop {
       flex:none; border:none; background:var(--danger); color:#fff;
-      font:inherit; font-size:11.5px; font-weight:800; letter-spacing:.06em;
-      padding:8px 12px; border-radius:10px; box-shadow:0 4px 12px rgba(239,68,68,.3);
+      font:inherit; font-size:10.5px; font-weight:800; letter-spacing:.05em;
+      padding:6px 10px; border-radius:8px; box-shadow:0 3px 10px rgba(239,68,68,.3);
     }
     .estop:active { transform:scale(.96); }
-    .tb-chips { display:flex; align-items:center; gap:5px; overflow-x:auto; scrollbar-width:none; padding-bottom:1px; }
+    .tb-chips { display:flex; align-items:center; gap:4px; overflow-x:auto; scrollbar-width:none; }
     .tb-chips::-webkit-scrollbar { display:none; }
     .chip {
-      flex:none; display:inline-flex; align-items:center; gap:4px;
-      padding:4px 8px; border-radius:999px; font-size:10.5px; font-weight:600;
+      flex:none; display:inline-flex; align-items:center; gap:3px;
+      padding:2px 7px; border-radius:999px; font-size:9.5px; font-weight:600;
       background:var(--card); border:1px solid var(--border); color:var(--text);
       font-variant-numeric:tabular-nums; white-space:nowrap;
     }
     button.chip { cursor:pointer; }
-    .chip .k { color:var(--faint); font-weight:700; text-transform:uppercase; font-size:9px; letter-spacing:.04em; }
+    .chip .k { color:var(--faint); font-weight:700; text-transform:uppercase; font-size:8.5px; letter-spacing:.03em; }
     .chip[data-tone="ok"], .chip.ok { border-color:rgba(34,197,94,.4); background:var(--ok-soft); color:#86efac; }
     .chip[data-tone="warn"] { border-color:rgba(245,165,36,.45); background:var(--warn-soft); color:#fcd34d; }
     .chip[data-tone="danger"] { border-color:rgba(239,68,68,.45); background:var(--danger-soft); color:#fca5a5; }
     .chip.bt-on { background:#103222; border-color:#1f7a4c; color:#86efac; }
 
-    /* Scrollable Tab Content */
-    .panes { flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; padding:10px 10px 14px; }
-    .pane { display:none; flex-direction:column; gap:10px; }
+    /* Zero-Scroll Single-Screen Tab Panes */
+    .panes { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; padding:6px 7px; }
+    .pane { display:none; flex:1; min-height:0; flex-direction:column; gap:6px; overflow:hidden; }
     .pane.active { display:flex; }
 
-    /* Cards & Controls */
-    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:11px; }
-    .card-h { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
-    .card-h h2 { margin:0; font-size:13px; font-weight:700; letter-spacing:.01em; }
-    .card-h .sub { font-size:10.5px; color:var(--muted); }
-    .card-h .r { margin-left:auto; display:flex; align-items:center; gap:5px; }
-    .label { font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); }
-    .muted { color:var(--muted); font-size:12px; line-height:1.35; }
+    /* Compact Cards & Controls */
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:8px; flex:none; min-height:0; }
+    .card.grow-card { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+    .card-h { display:flex; align-items:center; gap:6px; margin-bottom:5px; flex:none; }
+    .card-h h2 { margin:0; font-size:11.5px; font-weight:700; letter-spacing:.01em; }
+    .card-h .sub { font-size:9.5px; color:var(--muted); }
+    .card-h .r { margin-left:auto; display:flex; align-items:center; gap:4px; }
+    .label { font-size:9px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--faint); }
+    .muted { color:var(--muted); font-size:10.5px; line-height:1.25; }
+    .ell { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .num { font-variant-numeric:tabular-nums; }
 
     button, .btn {
-      font:inherit; font-size:12.5px; font-weight:600; color:var(--text);
-      background:var(--card2); border:1px solid var(--border2); border-radius:10px;
-      padding:9px 10px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px;
-      text-decoration:none;
+      font:inherit; font-size:11.5px; font-weight:600; color:var(--text);
+      background:var(--card2); border:1px solid var(--border2); border-radius:8px;
+      padding:6px 8px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;
+      text-decoration:none; white-space:nowrap;
     }
-    button:active, .btn:active { transform:scale(.98); }
+    button:active, .btn:active { transform:scale(.97); }
     button:disabled { opacity:.45; }
-    .btn.sm, button.sm { padding:6px 9px; font-size:11.5px; border-radius:8px; }
+    .btn.sm, button.sm { padding:4px 7px; font-size:10.5px; border-radius:7px; }
+    .btn.xs, button.xs { padding:3px 6px; font-size:10px; border-radius:6px; }
     button.primary, button.on, .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+    button.ok-btn { background:#113322; border-color:#1f7a4c; color:#86efac; }
     button.danger { background:var(--danger-soft); border-color:rgba(239,68,68,.4); color:#fca5a5; }
     button.ghost { background:transparent; border-color:var(--border); color:var(--muted); }
     button.bt { background:#142d4c; border-color:#2a5f9e; color:#dbeafe; }
     button.bt.connected { background:#113322; border-color:#1f7a4c; color:#bbf7d0; }
     .hero {
-      width:100%; padding:13px 14px; font-size:15px; font-weight:800; letter-spacing:.02em;
+      padding:8px 10px; font-size:12.5px; font-weight:800; letter-spacing:.02em;
       background:linear-gradient(135deg,#2563eb,#4c8dff); border:none; color:#fff;
-      border-radius:12px; box-shadow:0 6px 18px rgba(76,141,255,.32);
+      border-radius:9px; box-shadow:0 4px 12px rgba(76,141,255,.28);
     }
 
-    .row { display:flex; align-items:center; gap:6px; }
-    .row + .row { margin-top:6px; }
+    .row { display:flex; align-items:center; gap:5px; min-width:0; flex:none; }
+    .row + .row { margin-top:4px; }
     .grow { flex:1; min-width:0; }
-    .g2 { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
-    .g3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
-    .g4 { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; }
-    .modes-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; }
-    .modes-grid button { padding:8px 4px; font-size:11.5px; background:var(--field); border-color:var(--border); color:var(--muted); }
+    .g2 { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+    .g3 { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; }
+    .g4 { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+    .g6 { display:grid; grid-template-columns:repeat(6,1fr); gap:3px; }
+    .modes-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; }
+    .modes-grid button { padding:6px 2px; font-size:10.5px; background:var(--field); border-color:var(--border); color:var(--muted); }
     .modes-grid button.active { background:var(--accent); border-color:var(--accent); color:#fff; }
 
     input[type=text], select {
-      background:var(--field); color:var(--text); border:1px solid var(--border2); border-radius:9px;
-      padding:8px 10px; font:inherit; font-size:13px; outline:none; min-width:0; width:100%;
+      background:var(--field); color:var(--text); border:1px solid var(--border2); border-radius:8px;
+      padding:6px 8px; font:inherit; font-size:11.5px; outline:none; min-width:0; width:100%;
     }
     input[type=text]:focus, select:focus { border-color:var(--accent); }
-    input[type=range] { -webkit-appearance:none; appearance:none; flex:1; min-width:60px; height:5px; border-radius:99px; background:#232935; outline:none; }
-    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:18px; height:18px; border-radius:50%; background:#fff; border:3px solid var(--accent); }
-    .switch { display:inline-flex; align-items:center; gap:7px; color:var(--muted); font-size:11.5px; cursor:pointer; user-select:none; }
+    input[type=range] { -webkit-appearance:none; appearance:none; flex:1; min-width:45px; height:4px; border-radius:99px; background:#232935; outline:none; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:15px; height:15px; border-radius:50%; background:#fff; border:2.5px solid var(--accent); }
+    .switch { display:inline-flex; align-items:center; gap:5px; color:var(--muted); font-size:10px; cursor:pointer; user-select:none; }
     .switch input { display:none; }
-    .switch .track { width:34px; height:19px; border-radius:99px; background:#232935; border:1px solid var(--border2); position:relative; flex:none; }
-    .switch .track::after { content:""; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%; background:var(--muted); transition:transform .15s,background .15s; }
+    .switch .track { width:28px; height:16px; border-radius:99px; background:#232935; border:1px solid var(--border2); position:relative; flex:none; }
+    .switch .track::after { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:var(--muted); transition:transform .15s,background .15s; }
     .switch input:checked + .track { background:var(--warn-soft); border-color:rgba(245,165,36,.5); }
-    .switch input:checked + .track::after { transform:translateX(15px); background:var(--warn); }
+    .switch input:checked + .track::after { transform:translateX(12px); background:var(--warn); }
 
     /* Bar & Telemetry Tiles */
-    .bar { height:5px; border-radius:99px; background:#1f2530; overflow:hidden; margin-top:5px; }
+    .bar { height:4px; border-radius:99px; background:#1f2530; overflow:hidden; margin-top:3px; }
     .bar > i { display:block; height:100%; width:0%; background:var(--accent); border-radius:99px; transition:width .25s; }
     .bar.rssi > i { background:linear-gradient(90deg,var(--warn),var(--ok)); }
-    .stat { background:var(--field); border:1px solid var(--border); border-radius:10px; padding:8px 9px; min-width:0; }
-    .stat .k { font-size:9px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--faint); }
-    .stat .v { font-size:13.5px; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .stat .v.sm { font-size:11.5px; }
+    .stat { background:var(--field); border:1px solid var(--border); border-radius:8px; padding:5px 7px; min-width:0; }
+    .stat .k { font-size:8px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); }
+    .stat .v { font-size:12px; font-weight:700; margin-top:1px; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .stat .v.sm { font-size:10.5px; }
     .stat .v[data-tone="warn"] { color:var(--warn); }
     .stat .v[data-tone="danger"] { color:var(--danger); }
 
-    /* Camera */
+    /* Camera (flex-fills remaining Drive tab height) */
     .cam {
-      position:relative; width:100%; aspect-ratio:4/3; max-height:255px;
-      border-radius:11px; overflow:hidden; border:1px solid var(--border); background:#080a0e;
+      position:relative; flex:1; min-height:90px; width:100%;
+      border-radius:9px; overflow:hidden; border:1px solid var(--border); background:#080a0e;
       display:flex; align-items:center; justify-content:center;
     }
     .cam img { width:100%; height:100%; object-fit:contain; display:block; }
     .cam.nosignal img { visibility:hidden; }
-    .cam .empty { position:absolute; inset:0; display:none; place-items:center; text-align:center; color:var(--muted); font-size:12px; padding:12px; }
+    .cam .empty { position:absolute; inset:0; display:none; place-items:center; text-align:center; color:var(--muted); font-size:11px; padding:8px; }
     .cam.nosignal .empty { display:grid; }
-    .cam .hud { position:absolute; left:6px; right:6px; display:flex; align-items:center; gap:5px; pointer-events:none; }
-    .cam .hud.top { top:6px; }
-    .cam .hud.bot { bottom:6px; flex-wrap:wrap; }
-    .tag { font-size:9.5px; font-weight:700; padding:3px 7px; border-radius:999px; background:rgba(11,13,17,.78); border:1px solid rgba(255,255,255,.12); color:#eef1f6; }
+    .cam .hud { position:absolute; left:5px; right:5px; display:flex; align-items:center; gap:4px; pointer-events:none; }
+    .cam .hud.top { top:5px; }
+    .cam .hud.bot { bottom:5px; flex-wrap:wrap; }
+    .tag { font-size:8.5px; font-weight:700; padding:2px 6px; border-radius:999px; background:rgba(11,13,17,.8); border:1px solid rgba(255,255,255,.12); color:#eef1f6; }
     .tag.live { color:#86efac; border-color:rgba(34,197,94,.45); }
     .tag.spacer { margin-left:auto; }
-    .det { display:flex; flex-wrap:wrap; gap:4px; }
+    .det { display:flex; flex-wrap:wrap; gap:3px; }
 
-    /* Touch-Safe Jog Pad */
-    .pad { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; max-width:290px; width:100%; margin:4px auto; touch-action:none; }
+    /* Split Drive Controls (Pad left, sliders/actions right) */
+    .drive-split { display:grid; grid-template-columns:1.18fr 1fr; gap:8px; align-items:stretch; }
+    .drive-side { display:flex; flex-direction:column; justify-content:space-between; gap:5px; min-width:0; }
+    .pad { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; touch-action:none; }
     .jog-btn {
-      height:54px; border-radius:12px; font-size:21px; font-weight:700;
+      height:39px; border-radius:9px; font-size:17px; font-weight:700; padding:0;
       background:var(--card2); border:1px solid var(--border2); color:var(--text);
       touch-action:none; user-select:none; -webkit-user-select:none;
     }
-    .jog-btn.pressed { background:var(--accent); border-color:var(--accent2); color:#fff; transform:scale(.96); box-shadow:0 4px 14px rgba(76,141,255,.35); }
-    .jog-btn.stop { background:var(--danger-soft); border-color:rgba(239,68,68,.45); color:#fca5a5; font-size:12px; font-weight:800; letter-spacing:.06em; }
+    .jog-btn.pressed { background:var(--accent); border-color:var(--accent2); color:#fff; transform:scale(.95); box-shadow:0 3px 10px rgba(76,141,255,.35); }
+    .jog-btn.stop { background:var(--danger-soft); border-color:rgba(239,68,68,.45); color:#fca5a5; font-size:10px; font-weight:800; letter-spacing:.05em; }
 
-    /* Assistant Chat */
+    /* Assistant Chat (fills remaining Bee tab height) */
     .chat-box {
-      height:calc(100dvh - 365px); min-height:175px; max-height:380px;
-      background:var(--field); border:1px solid var(--border); border-radius:11px; padding:9px;
-      overflow-y:auto; display:flex; flex-direction:column; gap:6px; font-size:13px; line-height:1.38;
+      flex:1; min-height:0;
+      background:var(--field); border:1px solid var(--border); border-radius:9px; padding:7px;
+      overflow-y:auto; display:flex; flex-direction:column; gap:5px; font-size:12px; line-height:1.32;
     }
     .chat-box:empty::before { content:"Ask Bee anything. Replies appear here."; color:var(--faint); margin:auto; }
-    .msg-u, .msg-a { max-width:86%; padding:7px 10px; border-radius:12px; word-wrap:break-word; }
-    .msg-u { align-self:flex-end; background:var(--accent); color:#fff; border-bottom-right-radius:4px; }
-    .msg-a { align-self:flex-start; background:var(--card2); border:1px solid var(--border); border-bottom-left-radius:4px; }
-    .msg-u b, .msg-a b { display:block; font-size:9px; letter-spacing:.06em; text-transform:uppercase; opacity:.72; margin-bottom:2px; }
+    .msg-u, .msg-a { max-width:88%; padding:5px 8px; border-radius:10px; word-wrap:break-word; }
+    .msg-u { align-self:flex-end; background:var(--accent); color:#fff; border-bottom-right-radius:3px; }
+    .msg-a { align-self:flex-start; background:var(--card2); border:1px solid var(--border); border-bottom-left-radius:3px; }
+    .msg-u b, .msg-a b { display:block; font-size:8px; letter-spacing:.05em; text-transform:uppercase; opacity:.72; margin-bottom:1px; }
 
     /* Hardware Chips */
-    .chipset { display:flex; flex-wrap:wrap; gap:5px; }
-    .hw { font-size:10.5px; font-weight:600; padding:4px 8px; border-radius:999px; background:var(--field); border:1px solid var(--border); color:var(--muted); display:inline-flex; align-items:center; gap:5px; }
+    .chipset { display:flex; flex-wrap:wrap; gap:4px; overflow-y:auto; align-content:flex-start; min-height:0; }
+    .hw { font-size:9.5px; font-weight:600; padding:3px 7px; border-radius:999px; background:var(--field); border:1px solid var(--border); color:var(--muted); display:inline-flex; align-items:center; gap:4px; }
     .hw.on { border-color:rgba(34,197,94,.4); background:var(--ok-soft); color:#86efac; }
     .hw.off { border-color:rgba(239,68,68,.28); color:#fca5a5; opacity:.82; }
-    .hw .mini { border:1px solid var(--border2); background:var(--card2); color:var(--text); border-radius:6px; padding:2px 6px; font-size:10px; }
+    .hw .mini { border:1px solid var(--border2); background:var(--card2); color:var(--text); border-radius:5px; padding:1px 5px; font-size:9px; }
 
-    /* Live RS7 SVG */
+    /* Live RS7 SVG (flex-fills Car tab) */
     .carview {
-      position:relative; border-radius:12px; overflow:hidden; border:1px solid var(--border); background:#0d1016;
-      display:flex; align-items:center; justify-content:center; height:290px;
+      position:relative; flex:1; min-height:140px; border-radius:10px; overflow:hidden; border:1px solid var(--border); background:#0d1016;
+      display:flex; align-items:center; justify-content:center;
     }
     .carview svg { height:100%; width:auto; max-width:100%; display:block; }
     .svgtxt { fill:#c9d1e0; font-size:10px; font-weight:700; font-family:inherit; }
@@ -1566,28 +1600,31 @@ _PHONE_HTML = """<!doctype html>
     .carview.alert #bodyShell { stroke:var(--danger); animation:alertPulse .6s ease-in-out infinite alternate; }
     @keyframes alertPulse { to { stroke-width:4; } }
     .car-banner {
-      position:absolute; left:10px; right:10px; bottom:24px; display:none; text-align:center;
-      padding:4px 8px; border-radius:999px; font-size:10.5px; font-weight:700;
+      position:absolute; left:8px; right:8px; bottom:20px; display:none; text-align:center;
+      padding:3px 7px; border-radius:999px; font-size:9.5px; font-weight:700;
       background:var(--danger-soft); border:1px solid rgba(239,68,68,.5); color:#fca5a5;
     }
     .carview.alert .car-banner { display:block; }
 
     /* BT list */
-    .dev { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 9px; border-radius:10px; background:var(--field); border:1px solid var(--border); margin-top:6px; font-size:12px; }
+    .ble-list { flex:1; min-height:0; overflow-y:auto; margin-top:4px; }
+    .dev { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; border-radius:8px; background:var(--field); border:1px solid var(--border); margin-top:4px; font-size:11px; }
     .dev.bound { border-color:var(--ok); }
 
     /* Bottom 5-Tab Bar */
     .tabbar {
       flex:none; display:grid; grid-template-columns:repeat(5,1fr);
       background:var(--surface); border-top:1px solid var(--border);
-      padding:6px 4px max(8px,env(safe-area-inset-bottom)); z-index:20;
+      padding:4px 4px max(6px,env(safe-area-inset-bottom)); z-index:20;
     }
     .tab {
-      border:none; background:transparent; color:var(--faint); padding:5px 2px; border-radius:10px;
-      display:flex; flex-direction:column; align-items:center; gap:2px; font-size:10px; font-weight:700;
+      position:relative; border:none; background:transparent; color:var(--faint); padding:4px 2px; border-radius:9px;
+      display:flex; flex-direction:column; align-items:center; gap:1px; font-size:9.5px; font-weight:700;
     }
-    .tab svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+    .tab svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
     .tab.active { color:var(--accent2); background:var(--accent-soft); }
+    .tab-dot { display:none; position:absolute; top:3px; right:22%; width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 2px var(--surface); }
+    .tab-dot.show { display:block; }
   </style>
 </head>
 <body>
@@ -1612,34 +1649,34 @@ _PHONE_HTML = """<!doctype html>
     </div>
   </header>
 
-  <!-- Scrollable Tab Panes -->
+  <!-- Zero-Scroll Single-Screen Tab Panes -->
   <div class="panes">
     <!-- TAB 1: DRIVE -->
     <section class="pane active" id="tab-drive">
       <div class="card">
-        <button class="hero" onclick="callBeeToMe()">CALL BEE TO ME</button>
-        <div class="row" style="margin-top:8px;">
-          <div class="grow">
-            <div class="label">Signal (BLE) · <span id="rssiVal">--</span></div>
-            <div class="bar rssi"><i id="rssiBar"></i></div>
-          </div>
+        <div class="row">
+          <button class="hero grow" onclick="callBeeToMe()">CALL BEE TO ME</button>
           <button class="sm bt" id="btBtnTop" onclick="connectBle()">Connect BT</button>
         </div>
-        <div class="muted" id="homingSub" style="margin-top:5px;">Ready. Tap Connect BT for Wi-Fi-free control.</div>
+        <div class="bar rssi" style="margin-top:5px;"><i id="rssiBar"></i></div>
+        <div class="row" style="margin-top:3px;justify-content:space-between;">
+          <span class="muted ell grow" id="homingSub">Ready. Tap Connect BT for Wi-Fi-free control.</span>
+          <span class="label" id="rssiVal" style="flex:none;">--</span>
+        </div>
       </div>
 
-      <div class="card">
+      <div class="card grow-card">
         <div class="card-h">
           <h2>Camera</h2><span class="sub">YOLO</span>
           <div class="r">
-            <button class="sm" onclick="sendCmd('camera_transform',{rotate_step:90})">90°</button>
-            <button class="sm" onclick="sendCmd('camera_transform',{toggle_flip_h:true})">Mirror</button>
-            <button class="sm" onclick="sendCmd('snapshot',{})">Snap</button>
+            <button class="xs" onclick="sendCmd('camera_transform',{rotate_step:90})">90°</button>
+            <button class="xs" onclick="sendCmd('camera_transform',{toggle_flip_h:true})">Mirror</button>
+            <button class="xs" onclick="sendCmd('snapshot',{})">Snap</button>
           </div>
         </div>
         <div class="cam nosignal" id="camWrap">
           <img id="camImg" alt="Live camera" />
-          <div class="empty"><div><b>No camera signal</b><br/>Connect to the same Wi-Fi as Bee for live video.</div></div>
+          <div class="empty"><div><b>No camera signal</b> · Same Wi-Fi needed for video</div></div>
           <div class="hud top">
             <span class="tag live" id="camLive">WAIT</span>
             <span class="tag spacer" id="camRotPill">--°</span>
@@ -1649,7 +1686,6 @@ _PHONE_HTML = """<!doctype html>
       </div>
 
       <div class="card">
-        <div class="card-h"><h2>Drive Modes</h2><span class="sub">Hold arrows to drive</span></div>
         <div class="modes-grid">
           <button id="btnIdle" onclick="setMode('idle')">Idle</button>
           <button id="btnManual" onclick="setMode('manual')">Manual</button>
@@ -1660,74 +1696,68 @@ _PHONE_HTML = """<!doctype html>
           <button id="btnSentry" onclick="setMode('sentry')">Sentry</button>
           <button class="danger" onclick="sendEstop()">Stop</button>
         </div>
+      </div>
 
-        <div class="pad" style="margin-top:10px;">
-          <button class="jog-btn" data-t="1" data-s="-0.8">&#8598;</button>
-          <button class="jog-btn" data-t="1" data-s="0">&#8593;</button>
-          <button class="jog-btn" data-t="1" data-s="0.8">&#8599;</button>
-          <button class="jog-btn" data-t="0" data-s="-1">&#8592;</button>
-          <button class="jog-btn stop" onclick="sendEstop()">STOP</button>
-          <button class="jog-btn" data-t="0" data-s="1">&#8594;</button>
-          <button class="jog-btn" data-t="-1" data-s="-0.8">&#8601;</button>
-          <button class="jog-btn" data-t="-1" data-s="0">&#8595;</button>
-          <button class="jog-btn" data-t="-1" data-s="0.8">&#8600;</button>
-        </div>
-
-        <div class="row" style="margin-top:8px;">
-          <span class="label" style="min-width:38px;">Speed</span>
-          <input id="speedSlider" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" onchange="sendCmd('speed',{percent:Number(this.value)})" />
-          <b id="speedLbl" class="num" style="min-width:34px;text-align:right;font-size:12px;">55%</b>
-        </div>
-        <div class="row" style="margin-top:8px;justify-content:space-between;">
-          <label class="switch"><input id="safetyBypass" type="checkbox" onchange="sendCmd('safety',{bypass:this.checked})" /><span class="track"></span>Bypass ToF safety</label>
-          <div class="row">
-            <button class="sm" onclick="sendCmd('door',{action:'toggle'})">Door</button>
-            <button class="sm" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Center</button>
-            <button class="sm" onclick="sendCmd('beep',{})">Beep</button>
+      <div class="card">
+        <div class="drive-split">
+          <div class="pad">
+            <button class="jog-btn" data-t="1" data-s="-0.8">&#8598;</button>
+            <button class="jog-btn" data-t="1" data-s="0">&#8593;</button>
+            <button class="jog-btn" data-t="1" data-s="0.8">&#8599;</button>
+            <button class="jog-btn" data-t="0" data-s="-1">&#8592;</button>
+            <button class="jog-btn stop" onclick="sendEstop()">STOP</button>
+            <button class="jog-btn" data-t="0" data-s="1">&#8594;</button>
+            <button class="jog-btn" data-t="-1" data-s="-0.8">&#8601;</button>
+            <button class="jog-btn" data-t="-1" data-s="0">&#8595;</button>
+            <button class="jog-btn" data-t="-1" data-s="0.8">&#8600;</button>
+          </div>
+          <div class="drive-side">
+            <div>
+              <div class="row"><span class="label">Speed</span><b id="speedLbl" class="num" style="margin-left:auto;font-size:11px;">55%</b></div>
+              <input id="speedSlider" type="range" min="20" max="100" value="55" style="width:100%;margin-top:4px;" oninput="speedLbl.textContent=this.value+'%'" onchange="sendCmd('speed',{percent:Number(this.value)})" />
+            </div>
+            <label class="switch"><input id="safetyBypass" type="checkbox" onchange="sendCmd('safety',{bypass:this.checked})" /><span class="track"></span>Bypass ToF</label>
+            <div class="g3">
+              <button class="xs" onclick="sendCmd('door',{action:'toggle'})">Door</button>
+              <button class="xs" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
+              <button class="xs" onclick="sendCmd('beep',{})">Beep</button>
+            </div>
+            <select id="moodSel" onchange="sendCmd('mood',{mood:this.value})" style="padding:4px 6px;font-size:10.5px;">
+              <option value="happy">Mood: Happy</option>
+              <option value="curious">Mood: Curious</option>
+              <option value="alert">Mood: Alert</option>
+              <option value="listening">Mood: Listen</option>
+              <option value="speaking">Mood: Speak</option>
+              <option value="sleeping">Mood: Sleep</option>
+            </select>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-h"><h2>Car Lights &amp; Mood</h2></div>
-        <div class="g4">
-          <button class="sm" id="pHlAuto" onclick="sendCmd('lights',{headlights:'auto'})">Auto</button>
-          <button class="sm" id="pHlLow" onclick="sendCmd('lights',{headlights:'low'})">Low</button>
-          <button class="sm" id="pHlHigh" onclick="sendCmd('lights',{headlights:'high'})">High</button>
-          <button class="sm" id="pHlOff" onclick="sendCmd('lights',{headlights:'off'})">Off</button>
-        </div>
-        <div class="g2" style="margin-top:6px;">
-          <button class="sm" id="pHz" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Hazard Flashers</button>
-          <button class="sm" id="pUg" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Underglow</button>
-        </div>
-        <div class="row" style="margin-top:8px;">
-          <span class="label" style="min-width:38px;">Mood</span>
-          <select id="moodSel" class="grow" onchange="sendCmd('mood',{mood:this.value})">
-            <option value="happy">Happy</option>
-            <option value="curious">Curious</option>
-            <option value="alert">Alert</option>
-            <option value="listening">Listening</option>
-            <option value="speaking">Speaking</option>
-            <option value="sleeping">Sleeping</option>
-          </select>
+      <div class="card" style="padding:6px 7px;">
+        <div class="g6">
+          <button class="xs" id="pHlAuto" onclick="sendCmd('lights',{headlights:'auto'})">Auto</button>
+          <button class="xs" id="pHlLow" onclick="sendCmd('lights',{headlights:'low'})">Low</button>
+          <button class="xs" id="pHlHigh" onclick="sendCmd('lights',{headlights:'high'})">High</button>
+          <button class="xs" id="pHlOff" onclick="sendCmd('lights',{headlights:'off'})">Off</button>
+          <button class="xs" id="pHz" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
+          <button class="xs" id="pUg" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Glow</button>
         </div>
       </div>
     </section>
 
     <!-- TAB 2: BEE ASSISTANT -->
     <section class="pane" id="tab-bee">
-      <div class="card">
+      <div class="card grow-card">
         <div class="row">
           <button class="sm grow" id="spkBtn" onclick="togglePhoneSpeaker()">Speaker: Off</button>
           <button class="sm grow" id="micBtn" onclick="togglePhoneMic()">Mic: Off</button>
-        </div>
-        <div class="muted" id="audioHint" style="margin-top:5px;font-size:11px;">Wi-Fi: live car voice &amp; mic · Bluetooth: phone voice &amp; speech-to-text.</div>
-        <div class="row" style="margin-top:6px;flex-wrap:wrap;">
           <span class="chip" id="timersPill" style="display:none;"></span>
-          <button class="chip ok" id="chatModePill" style="display:none;" onclick="sendCmd('chat',{text:'stop chatting'})">Chat: On (tap to stop)</button>
+          <button class="chip ok" id="chatModePill" style="display:none;" onclick="sendCmd('chat',{text:'stop chatting'})">Chat: On</button>
         </div>
-        <div class="chat-box" id="chatBox" style="margin-top:8px;"></div>
-        <div class="row" style="margin-top:8px;">
+        <div class="muted ell" id="audioHint" style="margin:3px 0 5px;font-size:9.5px;">Wi-Fi: live car voice &amp; mic · Bluetooth: phone voice &amp; speech-to-text.</div>
+        <div class="chat-box" id="chatBox"></div>
+        <div class="row" style="margin-top:5px;">
           <input id="chatText" type="text" class="grow" placeholder="Ask Bee anything..." onkeydown="if(event.key==='Enter')sendChat()" />
           <button class="primary sm" onclick="sendChat()">Ask</button>
           <button class="sm" onclick="speakText()">Speak</button>
@@ -1738,49 +1768,43 @@ _PHONE_HTML = """<!doctype html>
         <div class="card-h"><h2>Music</h2><span class="r chip" id="musicStatus">Idle</span></div>
         <div class="row">
           <input id="songText" type="text" class="grow" placeholder="Song name..." onkeydown="if(event.key==='Enter')playSong()" />
-          <button class="sm primary" onclick="playSong()">Play</button>
+          <button class="xs primary" onclick="playSong()">Play</button>
+          <button class="xs" id="musicPauseBtn" onclick="sendCmd('music',{action:'toggle_pause'})" disabled>Pause</button>
+          <button class="xs" onclick="sendCmd('music',{action:'stop'})">Stop</button>
         </div>
-        <div class="row">
-          <button class="sm grow" id="musicPauseBtn" onclick="sendCmd('music',{action:'toggle_pause'})" disabled>Pause</button>
-          <button class="sm grow" onclick="sendCmd('music',{action:'stop'})">Stop</button>
-        </div>
-        <div class="row" style="margin-top:8px;">
-          <span class="label" style="min-width:26px;">Vol</span>
+        <div class="row" style="margin-top:5px;">
+          <span class="label" style="min-width:22px;">Vol</span>
           <input id="musicVolSlider" type="range" min="0" max="100" value="80" oninput="setMusicVolume(this.value,false)" onchange="setMusicVolume(this.value,true)" />
-          <b id="musicVolTxt" class="num" style="min-width:34px;text-align:right;font-size:12px;">80%</b>
+          <b id="musicVolTxt" class="num" style="min-width:30px;text-align:right;font-size:10.5px;">80%</b>
         </div>
-        <div id="musicBarWrap" style="display:none;margin-top:8px;">
+        <div id="musicBarWrap" style="display:none;margin-top:4px;">
           <div class="row">
-            <audio id="webMusicAudio" controls playsinline preload="auto" style="width:100%;height:34px;"></audio>
-            <button id="playPhoneBtn" class="sm primary" style="display:none;" onclick="forcePlayMusic()">&#9654;</button>
+            <audio id="webMusicAudio" controls playsinline preload="auto" style="width:100%;height:28px;"></audio>
+            <button id="playPhoneBtn" class="xs primary" style="display:none;" onclick="forcePlayMusic()">&#9654;</button>
           </div>
-          <div id="musicHint" class="muted" style="display:none;margin-top:4px;color:#fcd34d;"></div>
+          <div id="musicHint" class="muted ell" style="display:none;margin-top:2px;color:#fcd34d;"></div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-h"><h2>Teacher Mode</h2><span class="r chip" id="tutorStatus">Off</span></div>
+        <div class="card-h"><h2>Teacher</h2><span class="r chip" id="tutorStatus">Off</span></div>
         <div class="row">
-          <input id="tutorText" type="text" class="grow" placeholder="English, Python..." />
-          <button class="sm primary" onclick="startTutor()">Start</button>
-          <button class="sm ghost" onclick="sendCmd('tutor',{topic:''})">End</button>
+          <input id="tutorText" type="text" class="grow" placeholder="Topic..." />
+          <button class="xs primary" onclick="startTutor()">Start</button>
+          <button class="xs ghost" onclick="sendCmd('tutor',{topic:''})">End</button>
+          <button class="xs" onclick="sendCmd('tutor',{topic:'English speaking'})">Eng</button>
+          <button class="xs" onclick="sendCmd('tutor',{topic:'Python'})">Py</button>
+          <button class="xs" onclick="sendCmd('tutor',{topic:'General knowledge quiz'})">Quiz</button>
         </div>
-        <div class="g3" style="margin-top:6px;">
-          <button class="sm" onclick="sendCmd('tutor',{topic:'English speaking'})">English</button>
-          <button class="sm" onclick="sendCmd('tutor',{topic:'Python'})">Python</button>
-          <button class="sm" onclick="sendCmd('tutor',{topic:'General knowledge quiz'})">Quiz</button>
+        <div id="homeSection" style="display:none;margin-top:5px;">
+          <div class="chipset" id="homeDevices" style="max-height:52px;"></div>
         </div>
-      </div>
-
-      <div class="card" id="homeSection" style="display:none;">
-        <div class="card-h"><h2>Smart Home</h2></div>
-        <div class="chipset" id="homeDevices"></div>
       </div>
     </section>
 
     <!-- TAB 3: CAR & SENSORS -->
     <section class="pane" id="tab-car">
-      <div class="card">
+      <div class="card grow-card">
         <div class="card-h"><h2>1:18 Audi RS7</h2><span class="sub r" id="carCaption">Top view</span></div>
         <div class="carview" id="carView">
           <svg viewBox="0 0 260 300" aria-label="Live top view of the car">
@@ -1851,7 +1875,7 @@ _PHONE_HTML = """<!doctype html>
           </svg>
           <div class="car-banner" id="carBanner"></div>
         </div>
-        <div class="g3" style="margin-top:8px;">
+        <div class="g3" style="margin-top:6px;flex:none;">
           <div class="stat"><div class="k">Speed</div><div class="v" id="cvSpeed">0%</div></div>
           <div class="stat"><div class="k">Steering</div><div class="v sm" id="cvSteer">Straight</div></div>
           <div class="stat"><div class="k">Gear</div><div class="v" id="cvGear">Park</div></div>
@@ -1860,26 +1884,26 @@ _PHONE_HTML = """<!doctype html>
 
       <div class="card">
         <div class="card-h"><h2>ToF &amp; Motion Sensors</h2></div>
-        <div class="g2">
-          <div class="stat"><div class="k">Front</div><div class="v" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
-          <div class="stat"><div class="k">Cliff</div><div class="v" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
-          <div class="stat"><div class="k">Front L / R</div><div class="v sm" id="frontLrMm">--</div></div>
-          <div class="stat"><div class="k">Rear L / R</div><div class="v sm" id="rearLrMm">--</div></div>
-          <div class="stat"><div class="k">Throttle</div><div class="v" id="thrVal">--</div></div>
-          <div class="stat"><div class="k">Steering</div><div class="v" id="strVal">--</div></div>
-          <div class="stat"><div class="k">Door</div><div class="v" id="doorVal">--</div></div>
-          <div class="stat"><div class="k">Face mood</div><div class="v" id="moodVal">--</div></div>
+        <div class="g4">
+          <div class="stat"><div class="k">Front</div><div class="v sm" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
+          <div class="stat"><div class="k">Cliff</div><div class="v sm" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
+          <div class="stat"><div class="k">Front L/R</div><div class="v sm" id="frontLrMm">--</div></div>
+          <div class="stat"><div class="k">Rear L/R</div><div class="v sm" id="rearLrMm">--</div></div>
+          <div class="stat"><div class="k">Throttle</div><div class="v sm" id="thrVal">--</div></div>
+          <div class="stat"><div class="k">Steer</div><div class="v sm" id="strVal">--</div></div>
+          <div class="stat"><div class="k">Door</div><div class="v sm" id="doorVal">--</div></div>
+          <div class="stat"><div class="k">Mood</div><div class="v sm" id="moodVal">--</div></div>
         </div>
       </div>
     </section>
 
     <!-- TAB 4: GPS & BLUETOOTH -->
     <section class="pane" id="tab-gps">
-      <div class="card">
+      <div class="card grow-card">
         <div class="card-h"><h2>Direct Bluetooth (Bee-Car)</h2></div>
-        <button class="bt" style="width:100%;padding:12px;" id="btBtn" onclick="connectBle()">Connect to Bee (Bluetooth)</button>
-        <div class="muted" id="boundInfo" style="margin-top:7px;">Connect directly without needing the same Wi-Fi.</div>
-        <div class="row" style="margin-top:8px;">
+        <button class="bt" style="width:100%;padding:10px;" id="btBtn" onclick="connectBle()">Connect to Bee (Bluetooth)</button>
+        <div class="muted ell" id="boundInfo" style="margin-top:5px;">Connect directly without needing the same Wi-Fi.</div>
+        <div class="row" style="margin-top:6px;">
           <button class="sm grow" id="pairBtn" onclick="enablePairing()">Pi Pairing On</button>
           <button class="sm grow" onclick="scanBle()">Scan Classic BT</button>
         </div>
@@ -1887,21 +1911,21 @@ _PHONE_HTML = """<!doctype html>
           <input id="customName" type="text" class="grow" placeholder="Phone BT name (e.g. S23 Ultra)" />
           <button class="sm" onclick="bindByName()">Save</button>
         </div>
-        <div id="bleList"></div>
+        <div class="ble-list" id="bleList"></div>
       </div>
 
       <div class="card">
-        <div class="card-h"><h2>GPS Homing</h2><button class="sm r" id="gpsBtn" onclick="toggleGps()">Share GPS</button></div>
+        <div class="card-h"><h2>GPS Homing</h2><button class="xs r" id="gpsBtn" onclick="toggleGps()">Share GPS</button></div>
         <div class="g2">
           <div class="stat"><div class="k">Car fix</div><div class="v sm" id="carGps">--</div></div>
           <div class="stat"><div class="k">Phone target</div><div class="v sm" id="phoneGps">--</div></div>
           <div class="stat"><div class="k">Distance</div><div class="v sm" id="gpsDist">--</div></div>
           <div class="stat"><div class="k">Heading</div><div class="v sm" id="gpsHdg">--</div></div>
         </div>
-        <div class="row" style="margin-top:8px;">
+        <div class="row" style="margin-top:5px;">
           <input id="wpLat" type="text" class="grow" placeholder="Latitude" />
           <input id="wpLon" type="text" class="grow" placeholder="Longitude" />
-          <button class="sm primary" onclick="setManualWaypoint()">Set</button>
+          <button class="xs primary" onclick="setManualWaypoint()">Set</button>
         </div>
       </div>
     </section>
@@ -1910,8 +1934,8 @@ _PHONE_HTML = """<!doctype html>
     <section class="pane" id="tab-sys">
       <div class="card">
         <div class="card-h"><h2>Orange Pi Health</h2></div>
-        <div class="g2">
-          <div class="stat"><div class="k">CPU</div><div class="v" id="cpuPct">--</div><div class="bar"><i id="cpuBar"></i></div></div>
+        <div class="g3">
+          <div class="stat"><div class="k">CPU</div><div class="v sm" id="cpuPct">--</div><div class="bar"><i id="cpuBar"></i></div></div>
           <div class="stat"><div class="k">CPU / NPU</div><div class="v sm" id="temps">--</div></div>
           <div class="stat"><div class="k">Memory</div><div class="v sm" id="ramVal">--</div><div class="bar"><i id="ramBar"></i></div></div>
           <div class="stat"><div class="k">Disk</div><div class="v sm" id="diskVal">--</div></div>
@@ -1921,37 +1945,38 @@ _PHONE_HTML = """<!doctype html>
       </div>
 
       <div class="card">
-        <div class="card-h"><h2>Power &amp; AI Brain</h2></div>
-        <div class="label">Power Profile</div>
-        <div class="g3" style="margin-top:5px;">
-          <button class="sm" id="pwrAuto" onclick="sendCmd('power',{profile:'auto'})">Auto</button>
-          <button class="sm" id="pwrEco" onclick="sendCmd('power',{profile:'eco'})">Eco</button>
-          <button class="sm" id="pwrPerf" onclick="sendCmd('power',{profile:'performance'})">Perf</button>
+        <div class="card-h"><h2>Power &amp; AI Brain</h2><a class="btn xs r" href="/wiring" target="_blank">Wiring</a></div>
+        <div class="g3">
+          <button class="xs" id="pwrAuto" onclick="sendCmd('power',{profile:'auto'})">Auto</button>
+          <button class="xs" id="pwrEco" onclick="sendCmd('power',{profile:'eco'})">Eco</button>
+          <button class="xs" id="pwrPerf" onclick="sendCmd('power',{profile:'performance'})">Perf</button>
         </div>
-        <div class="label" style="margin-top:9px;">Assistant Model</div>
-        <div class="g2" style="margin-top:5px;">
-          <button class="sm" id="aiSmart" onclick="sendCmd('ai_model',{size:'smart'})">Smart (1.5B)</button>
-          <button class="sm" id="aiFast" onclick="sendCmd('ai_model',{size:'fast'})">Fast (0.5B)</button>
+        <div class="g2" style="margin-top:4px;">
+          <button class="xs" id="aiSmart" onclick="sendCmd('ai_model',{size:'smart'})">Smart (1.5B)</button>
+          <button class="xs" id="aiFast" onclick="sendCmd('ai_model',{size:'fast'})">Fast (0.5B)</button>
         </div>
-        <div class="row" style="margin-top:9px;">
-          <a class="btn sm grow" href="/wiring" target="_blank">Wiring Diagram</a>
+      </div>
+
+      <div class="card" id="appUpdateCard">
+        <div class="card-h"><h2>App Update &amp; Pi Link</h2><span class="r chip" id="appVerChip">Web</span></div>
+        <div class="muted ell" id="updateStatus">Checking app version...</div>
+        <div class="row" style="margin-top:5px;">
+          <button class="sm primary grow" id="updateAppBtn" style="display:none;" onclick="triggerAppUpdate()">Update App</button>
           <a class="btn sm primary grow" id="apkLink" href="/download/BeeCar.apk">Download APK</a>
         </div>
-      </div>
-
-      <div class="card" id="nativeHostCard" style="display:none;">
-        <div class="card-h"><h2>App Pi Connection</h2></div>
-        <div class="muted" id="nativeHostInfo">Auto-discovering Orange Pi...</div>
-        <div class="row" style="margin-top:8px;">
-          <input id="piHostIn" type="text" class="grow" placeholder="Pi IP or orangepizero3w.local" />
-          <button class="sm primary" onclick="setNativeHost()">Save</button>
+        <div id="nativeHostCard" style="display:none;margin-top:5px;">
+          <div class="row">
+            <input id="piHostIn" type="text" class="grow" placeholder="Pi IP or orangepizero3w.local" />
+            <button class="xs primary" onclick="setNativeHost()">Save</button>
+            <button class="xs" onclick="rediscoverNativePi()">Scan</button>
+          </div>
+          <div class="muted ell" id="nativeHostInfo" style="margin-top:3px;font-size:9.5px;"></div>
         </div>
-        <button class="sm" style="width:100%;margin-top:6px;" onclick="rediscoverNativePi()">Re-scan Pi on Wi-Fi</button>
       </div>
 
-      <div class="card">
+      <div class="card grow-card">
         <div class="card-h"><h2>Hardware &amp; AI Modules</h2></div>
-        <div class="chipset" id="hwGrid"></div>
+        <div class="chipset" id="hwGrid" style="flex:1;"></div>
       </div>
     </section>
   </div>
@@ -1975,6 +2000,7 @@ _PHONE_HTML = """<!doctype html>
       <span>GPS/BT</span>
     </button>
     <button class="tab" data-tab="tab-sys" onclick="switchTab('tab-sys')">
+      <span class="tab-dot" id="sysUpdateDot"></span>
       <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>
       <span>System</span>
     </button>
@@ -2592,13 +2618,44 @@ _PHONE_HTML = """<!doctype html>
     } finally { micSending = false; }
   }
 
-  // Native APK Host Settings
+  // Native APK Host Settings & 1-Tap In-App Self-Updater
+  let appVerCode = 0, appVerName = '', updateBusy = false;
   if (hasNativeBle()) {
     $('nativeHostCard').style.display = 'block';
     $('apkLink').style.display = 'none';
+    $('updateAppBtn').style.display = 'inline-flex';
     const curHost = window.BeeNativeBle.getPiHost() || '';
     $('piHostIn').value = curHost;
     $('nativeHostInfo').textContent = isHttp ? `Connected to ${location.hostname}` : `Saved Pi: ${curHost || 'none'} (Bluetooth ready)`;
+    if (window.BeeNativeBle.getAppVersionCode) {
+      try {
+        appVerCode = Number(window.BeeNativeBle.getAppVersionCode()) || 0;
+        appVerName = String(window.BeeNativeBle.getAppVersionName() || '');
+        $('appVerChip').textContent = appVerName ? `v${appVerName}` : 'APK';
+        $('updateStatus').textContent = `Installed v${appVerName || '?'} · tap Update App to pull latest from Pi.`;
+      } catch (_) {}
+    } else {
+      $('appVerChip').textContent = 'APK (old)';
+      $('updateStatus').textContent = 'Install v1.2 once to enable in-app updates.';
+      $('updateAppBtn').style.display = 'none';
+      $('apkLink').style.display = 'inline-flex';
+    }
+  } else {
+    $('updateStatus').textContent = 'Using web UI. Download BeeCar.apk for native Bluetooth, mic & auto-updates.';
+  }
+  window.onNativeUpdateState = (state, msg) => {
+    updateBusy = (state === 'downloading');
+    if (msg) $('updateStatus').textContent = msg;
+    const btn = $('updateAppBtn');
+    btn.disabled = updateBusy;
+    if (state === 'ready') btn.textContent = 'Install Ready';
+    else if (state === 'error' || state === 'permission') btn.textContent = 'Update App';
+  };
+  function triggerAppUpdate() {
+    if (updateBusy || !hasNativeBle() || !window.BeeNativeBle.updateApp) return;
+    $('updateAppBtn').disabled = true;
+    $('updateStatus').textContent = 'Starting update...';
+    window.BeeNativeBle.updateApp();
   }
   function setNativeHost() {
     const h = $('piHostIn').value.trim();
@@ -2619,6 +2676,16 @@ _PHONE_HTML = """<!doctype html>
       if (d.ui_ver) {
         if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
         curUiVer = d.ui_ver;
+      }
+      if (d.apk && hasNativeBle() && window.BeeNativeBle.updateApp && !updateBusy) {
+        const newer = Number(d.apk.code || 0) > appVerCode;
+        $('sysUpdateDot').classList.toggle('show', newer);
+        $('updateAppBtn').classList.toggle('ok-btn', newer);
+        $('updateAppBtn').classList.toggle('primary', !newer);
+        $('updateAppBtn').textContent = newer ? `Update to v${d.apk.name}` : `Reinstall v${d.apk.name}`;
+        $('appVerChip').dataset.tone = newer ? 'ok' : '';
+        if (newer) $('updateStatus').textContent = `New version v${d.apk.name} available (you have v${appVerName}).`;
+        else $('updateStatus').textContent = `Up to date (v${appVerName || d.apk.name}) · UI syncs automatically.`;
       }
       if (!wifiOk || wasDisconnected) {
         wifiOk = true; wasDisconnected = false;
@@ -3164,6 +3231,9 @@ class CameraStreamServer:
                     elif path == "/api/status":
                         payload = dict(parent.status_provider())
                         payload["ui_ver"] = _UI_VERSION
+                        apk_info = _read_apk_info()
+                        if apk_info is not None:
+                            payload["apk"] = apk_info
                         self._send_json(payload)
                     elif path == "/stream.mjpg":
                         self._stream_mjpeg()
