@@ -56,6 +56,9 @@ def recv_exact(sock: socket.socket, n: int) -> Optional[bytes]:
     while len(buf) < n:
         try:
             chunk = sock.recv(n - len(buf))
+        except BlockingIOError:
+            time.sleep(0.005)
+            continue
         except OSError:
             return None
         if not chunk:
@@ -80,6 +83,11 @@ class _RfcommMuxSession:
         on_close: Optional[Callable[[], None]] = None,
     ) -> None:
         self._bt = bt_sock
+        try:
+            self._bt.setblocking(True)
+            self._bt.settimeout(None)
+        except OSError:
+            pass
         self._target_host = target_host
         self._target_port = int(target_port)
         self._on_close = on_close
@@ -168,6 +176,7 @@ class _RfcommMuxSession:
                     break
                 ftype, sid, length = FRAME_HEADER.unpack(hdr)
                 if length > MAX_FRAME_LEN:
+                    print(f"[BT] RFCOMM bad frame length={length}", flush=True)
                     break
                 payload = recv_exact(self._bt, length) if length > 0 else b""
                 if payload is None:
@@ -187,6 +196,8 @@ class _RfcommMuxSession:
                     self._close_stream(sid, notify_peer=False)
                 elif ftype == FRAME_PING:
                     self._send_frame(FRAME_PONG, 0)
+        except Exception as exc:
+            print(f"[BT] RFCOMM read loop error: {exc}", flush=True)
         finally:
             self.close()
 
@@ -557,6 +568,8 @@ class BeeBleGattServer:
                 raw_fd = fd.take()
                 try:
                     bt_sock = socket.fromfd(raw_fd, socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+                    bt_sock.setblocking(True)
+                    bt_sock.settimeout(None)
                 finally:
                     try:
                         os.close(raw_fd)
