@@ -68,6 +68,9 @@ def main() -> None:
     assert r_kitchen.action == "come_to_me"
 
     # Verify MusicPlayer web stream metadata, volume & pause/resume API
+    music_src = (Path(__file__).resolve().parent.parent / "car" / "audio" / "music.py").read_text(encoding="utf-8")
+    for tok in ("--ao=alsa,null", "--audio-samplerate=16000", "--audio-format=s32", "urlopen_ipv4"):
+        assert tok in music_src, f"Missing {tok} in car/audio/music.py"
     assert music.status()["generation"] == 0
     assert music.status()["paused"] is False
     assert music.get_stream_info() is None

@@ -145,8 +145,15 @@ class MusicPlayer:
             if self._paused or self._tts_ducked:
                 return True
             if self._proc is None:
-                return not shutil.which("mpv")
-            return self._proc.poll() is None
+                return True
+            rc = self._proc.poll()
+            if rc is None:
+                return True
+            if rc != 0:
+                print(f"[WARN] mpv exited unexpectedly (rc={rc}); keeping web stream active")
+                self._proc = None
+                return True
+            return False
 
     def status(self) -> dict[str, Any]:
         playing = self.is_playing
@@ -198,7 +205,7 @@ class MusicPlayer:
             ):
                 return None
             rc = self._proc.poll()
-            if rc is None:
+            if rc is None or rc != 0:
                 return None
             next_q = self._queue.popleft()
             self._auto_next_busy = True
@@ -330,8 +337,15 @@ class MusicPlayer:
         if start_s > 0.2:
             cmd.append(f"--start={start_s:.2f}")
         if self.alsa_device:
-            # The I2S card is clock-locked to the always-on 16 kHz mic, so play at that rate
-            cmd += [f"--audio-device=alsa/{self.alsa_device}", "--audio-samplerate=16000", "--audio-channels=stereo"]
+            # The I2S card is clock-locked to 16 kHz stereo S32_LE by the always-on mic;
+            # fall back to null output if ALSA is momentarily busy so web/phone streaming stays alive.
+            cmd += [
+                "--ao=alsa,null",
+                f"--audio-device=alsa/{self.alsa_device}",
+                "--audio-samplerate=16000",
+                "--audio-channels=stereo",
+                "--audio-format=s32",
+            ]
         cmd.append(target)
         return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
