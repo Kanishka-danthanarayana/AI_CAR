@@ -197,6 +197,7 @@ def main() -> None:
     for token in (
         "tofBeamRC", "tofDotFC", "doorFL", "doorFR", "doorRL", "doorRR",
         "carHornBtn", "handleCarTap", 'data-car-hit="headlights"',
+        "closest('#joyKnob')", "joyOriginX",
     ):
         assert token in phone_html, f"Missing {token} in _PHONE_HTML"
 

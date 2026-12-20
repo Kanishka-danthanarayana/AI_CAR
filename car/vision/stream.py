@@ -1665,14 +1665,14 @@ _PHONE_HTML = """<!doctype html>
     }
     .joy-knob {
       position:absolute; left:50%; top:50%; width:54px; height:54px; margin:-27px 0 0 -27px;
-      border-radius:50%;
+      border-radius:50%; pointer-events:auto; cursor:grab;
       background:radial-gradient(circle, rgba(96,165,250,.48) 0%, rgba(76,141,255,.20) 72%);
       border:2px solid rgba(147,197,253,.75);
       box-shadow:0 4px 16px rgba(0,0,0,.35);
       backdrop-filter:blur(2px); transition:transform .16s ease-out;
     }
     .joy-overlay.dragging .joy-knob {
-      transition:none; border-color:#93c5fd;
+      transition:none; border-color:#93c5fd; cursor:grabbing;
       background:radial-gradient(circle, rgba(96,165,250,.68) 0%, rgba(76,141,255,.30) 72%);
     }
     .joy-hud {
@@ -2782,11 +2782,9 @@ _PHONE_HTML = """<!doctype html>
     const ring = $('joyRing'), knob = $('joyKnob'), vec = $('joyVec'), hud = $('joyHud');
     if (!ring || !knob || !vec || !hud) return;
     const rect = ring.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
     const maxR = Math.max(36, rect.width / 2 - 22);
-    let dx = e.clientX - cx;
-    let dy = e.clientY - cy;
+    let dx = e.clientX - joyOriginX;
+    let dy = e.clientY - joyOriginY;
     let dist = Math.hypot(dx, dy);
     if (dist > maxR) {
       dx = dx * maxR / dist;
@@ -2833,8 +2831,8 @@ _PHONE_HTML = """<!doctype html>
   }
   // Interactive Car Doors, Lights, Horn & Synced Manual Controls
   const carDoors = {fl:false, fr:false, rl:false, rr:false};
-  let lastDoorTapT = 0, lastServerDoor = false, pendingCarHit = null;
-  let joyDownX = 0, joyDownY = 0, joyDragging = false;
+  let lastDoorTapT = 0, lastServerDoor = false;
+  let joyOriginX = 0, joyOriginY = 0, joyDragging = false;
   function applyCarDoors() {
     const map = [
       ['doorFL', carDoors.fl ? 58 : 0],
@@ -2918,7 +2916,6 @@ _PHONE_HTML = """<!doctype html>
     if (jogTimer) { clearInterval(jogTimer); jogTimer = null; }
     joyPid = null;
     joyDragging = false;
-    pendingCarHit = null;
     const view = $('carView'), joy = $('carJoy'), knob = $('joyKnob'), vec = $('joyVec'), hud = $('joyHud');
     if (view) view.classList.remove('dragging');
     if (joy) joy.classList.remove('dragging');
@@ -2938,38 +2935,27 @@ _PHONE_HTML = """<!doctype html>
   if (carViewEl) {
     carViewEl.addEventListener('pointerdown', e => {
       if (e.target && e.target.closest && e.target.closest('.car-side, .car-fab')) return;
-      e.preventDefault();
-      try { carViewEl.setPointerCapture(e.pointerId); } catch (_) {}
-      joyPid = e.pointerId;
-      joyDownX = e.clientX;
-      joyDownY = e.clientY;
+      // Only dragging the central knob moves the car; outer ring touches do nothing.
+      if (e.target && e.target.closest && e.target.closest('#joyKnob')) {
+        e.preventDefault();
+        try { carViewEl.setPointerCapture(e.pointerId); } catch (_) {}
+        joyOriginX = e.clientX;
+        joyOriginY = e.clientY;
+        startJoyDrag(e);
+        return;
+      }
       const hitEl = e.target && e.target.closest ? e.target.closest('[data-car-hit]') : null;
       if (hitEl) {
-        pendingCarHit = hitEl.dataset.carHit;
-        joyDragging = false;
-      } else {
-        pendingCarHit = null;
-        startJoyDrag(e);
+        e.preventDefault();
+        handleCarTap(hitEl.dataset.carHit);
       }
     });
     carViewEl.addEventListener('pointermove', e => {
-      if (joyPid !== e.pointerId) return;
+      if (!joyDragging || joyPid !== e.pointerId) return;
       e.preventDefault();
-      if (pendingCarHit && !joyDragging) {
-        if (Math.hypot(e.clientX - joyDownX, e.clientY - joyDownY) >= 10) {
-          pendingCarHit = null;
-          startJoyDrag(e);
-        }
-        return;
-      }
-      if (joyDragging) updateJoyFromPointer(e);
+      updateJoyFromPointer(e);
     });
-    const endCarPtr = e => {
-      if (joyPid !== e.pointerId) return;
-      const tapHit = (!joyDragging && pendingCarHit) ? pendingCarHit : null;
-      stopJog();
-      if (tapHit) handleCarTap(tapHit);
-    };
+    const endCarPtr = e => { if (joyPid === e.pointerId) stopJog(); };
     carViewEl.addEventListener('pointerup', endCarPtr);
     carViewEl.addEventListener('pointercancel', stopJog);
     carViewEl.addEventListener('lostpointercapture', stopJog);
