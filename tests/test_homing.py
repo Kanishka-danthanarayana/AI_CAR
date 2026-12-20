@@ -194,6 +194,11 @@ def main() -> None:
     for token in ("carJoy", "joyRing", "joyKnob", "joyHud"):
         assert token in phone_html, f"Missing {token} in _PHONE_HTML"
     assert '<div class="pad">' not in phone_html, "Old 3x3 manual pad should be removed from _PHONE_HTML"
+    for token in (
+        "tofBeamRC", "tofDotFC", "doorFL", "doorFR", "doorRL", "doorRR",
+        "carHornBtn", "handleCarTap", 'data-car-hit="headlights"',
+    ):
+        assert token in phone_html, f"Missing {token} in _PHONE_HTML"
 
     # 10. Fit-to-screen wiring diagram & 3-Ch Car Lights PWM check
     wiring_html = (repo_root / "docs" / "wiring_diagram.html").read_text(encoding="utf-8")

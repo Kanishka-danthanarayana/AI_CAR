@@ -1587,8 +1587,11 @@ _PHONE_HTML = """<!doctype html>
     .wheel rect { fill:#0a0c10; stroke:#3a4252; stroke-width:1.2; }
     .wheel line { stroke:#2a303c; stroke-width:1.5; }
     .wheel.front { transition:transform .25s ease; }
-    #door { transition:transform .4s ease; }
-    #tofBeam,#tofBeamFL,#tofBeamFR,#tofBeamRL,#tofBeamRR,#beamL,#beamR,#speedLines { transition:opacity .3s,fill .3s; }
+    #door,#doorFL,#doorFR,#doorRL,#doorRR { transition:transform .35s ease; }
+    #tofBeam,#tofBeamFL,#tofBeamFR,#tofBeamRL,#tofBeamRR,#tofBeamRC,#beamL,#beamR,#speedLines { transition:opacity .22s,fill .22s,fill-opacity .22s,stroke .22s; }
+    .tof-cone { transition:fill .22s,fill-opacity .22s,stroke .22s,stroke-opacity .22s; }
+    .tof-dot { transition:fill .22s,stroke .22s; }
+    .car-hit { cursor:pointer; }
     #hlL,#hlR,#tlL,#tlR { transition:fill .2s; }
     .scanner { animation:kittScan 1.6s ease-in-out infinite alternate; }
     @keyframes kittScan { from { transform:translateX(0); } to { transform:translateX(40px); } }
@@ -1597,17 +1600,46 @@ _PHONE_HTML = """<!doctype html>
     .carview.alert #bodyShell { stroke:var(--danger); animation:alertPulse .6s ease-in-out infinite alternate; }
     @keyframes alertPulse { to { stroke-width:4; } }
     .car-banner {
-      position:absolute; left:8px; right:8px; bottom:20px; z-index:5; pointer-events:none; display:none; text-align:center;
+      position:absolute; left:8px; right:8px; bottom:20px; z-index:7; pointer-events:none; display:none; text-align:center;
       padding:3px 7px; border-radius:999px; font-size:9.5px; font-weight:700;
       background:var(--danger-soft); border:1px solid rgba(239,68,68,.5); color:#fca5a5;
     }
     .carview.alert .car-banner { display:block; }
 
+    /* Interactive Side Manual Controls & Synced Bottom Bar */
+    .car-side {
+      position:absolute; top:50%; transform:translateY(-50%); z-index:6;
+      display:flex; flex-direction:column; gap:6px;
+    }
+    .car-side.left { left:7px; }
+    .car-side.right { right:7px; }
+    .car-fab {
+      min-width:46px; height:34px; padding:0 8px; border-radius:10px;
+      font-size:10px; font-weight:800; letter-spacing:.02em;
+      background:rgba(15,23,42,.74); border:1px solid rgba(148,163,184,.32); color:#e2e8f0;
+      backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; gap:3px;
+      transition:transform .12s, background .15s, border-color .15s;
+    }
+    .car-fab:active { transform:scale(.93); }
+    .car-fab.on { background:rgba(76,141,255,.38); border-color:#60a5fa; color:#fff; }
+    .car-fab.horn {
+      height:44px; background:rgba(245,158,11,.24);
+      border-color:rgba(251,191,36,.72); color:#fde68a;
+    }
+    .car-fab.horn.on { background:rgba(245,158,11,.5); border-color:#fde68a; color:#fff; }
+    .car-fab.danger {
+      background:rgba(239,68,68,.24); border-color:rgba(248,113,113,.68); color:#fecaca;
+    }
+    .car-manual-bar {
+      display:flex; align-items:center; gap:6px; margin-top:5px; flex:none; min-width:0;
+    }
+
     /* Transparent Proportional Drag Joystick over Audi RS7 View */
+    .carview { touch-action:none; user-select:none; -webkit-user-select:none; }
     .joy-overlay {
-      position:absolute; inset:0; z-index:4;
+      position:absolute; inset:0; z-index:4; pointer-events:none;
       display:flex; align-items:center; justify-content:center;
-      touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab;
+      touch-action:none; user-select:none; -webkit-user-select:none;
     }
     .joy-overlay.dragging { cursor:grabbing; }
     .joy-ring {
@@ -1900,11 +1932,13 @@ _PHONE_HTML = """<!doctype html>
             <g id="carBody">
               <polygon id="beamL" points="98,52 72,0 116,0" fill="url(#beamGrad)" opacity="0"/>
               <polygon id="beamR" points="162,52 144,0 188,0" fill="url(#beamGrad)" opacity="0"/>
-              <polygon id="tofBeamFL" points="88,54 52,22 78,12" fill="#22c55e" opacity="0"/>
-              <polygon id="tofBeam" points="130,44 106,6 154,6" fill="#22c55e" opacity="0.18"/>
-              <polygon id="tofBeamFR" points="172,54 182,12 208,22" fill="#22c55e" opacity="0"/>
-              <polygon id="tofBeamRL" points="90,256 56,282 78,292" fill="#22c55e" opacity="0"/>
-              <polygon id="tofBeamRR" points="170,256 182,292 204,282" fill="#22c55e" opacity="0"/>
+              <!-- 6 Always-Visible Transparent ToF Cones (4 corners + front center + rear center) -->
+              <polygon id="tofBeamFL" class="tof-cone" points="85,56 44,26 68,12" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+              <polygon id="tofBeam"   class="tof-cone" points="130,44 108,6 152,6" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+              <polygon id="tofBeamFR" class="tof-cone" points="175,56 192,12 216,26" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+              <polygon id="tofBeamRL" class="tof-cone" points="86,254 46,276 66,294" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+              <polygon id="tofBeamRC" class="tof-cone" points="130,265 108,298 152,298" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+              <polygon id="tofBeamRR" class="tof-cone" points="174,254 194,294 214,276" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
               <text id="tofLabel" x="130" y="14" text-anchor="middle" class="svgtxt">--</text>
               <g class="wheel front" id="wFL" style="transform-origin:73px 95px"><rect x="64" y="75" width="18" height="40" rx="5"/><line x1="66" y1="86" x2="80" y2="86"/><line x1="66" y1="95" x2="80" y2="95"/><line x1="66" y1="104" x2="80" y2="104"/></g>
               <g class="wheel front" id="wFR" style="transform-origin:187px 95px"><rect x="178" y="75" width="18" height="40" rx="5"/><line x1="180" y1="86" x2="194" y2="86"/><line x1="180" y1="95" x2="194" y2="95"/><line x1="180" y1="104" x2="194" y2="104"/></g>
@@ -1936,11 +1970,48 @@ _PHONE_HTML = """<!doctype html>
               <rect id="tlBar" x="110" y="255" width="40" height="3" rx="1.5" fill="#7f1d1d"/>
               <path id="tlL" d="M 88 253 L 112 255 L 110 259 L 89 258 Z" fill="#5a1414"/>
               <path id="tlR" d="M 172 253 L 148 255 L 150 259 L 171 258 Z" fill="#5a1414"/>
-              <g id="door" style="transform-origin:180px 144px"><rect x="178" y="144" width="4" height="42" rx="2" fill="#6ba1ff"/></g>
+              <!-- 6 ToF Sensor Chips (4 corners + front center + rear center) -->
+              <circle id="tofDotFC" class="tof-dot" cx="130" cy="44" r="3.4" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+              <circle id="tofDotFL" class="tof-dot" cx="85" cy="56" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+              <circle id="tofDotFR" class="tof-dot" cx="175" cy="56" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+              <circle id="tofDotRL" class="tof-dot" cx="86" cy="254" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+              <circle id="tofDotRR" class="tof-dot" cx="174" cy="254" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+              <circle id="tofDotRC" class="tof-dot" cx="130" cy="265" r="3.4" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+              <!-- 4 Individual Clickable Doors -->
+              <g id="doorFL" class="car-hit" data-car-hit="door-fl" style="transform-origin:80px 124px">
+                <rect x="78" y="124" width="4" height="38" rx="2" fill="#6ba1ff"/>
+                <rect x="60" y="120" width="24" height="44" fill="transparent"/>
+              </g>
+              <g id="doorFR" class="car-hit" data-car-hit="door-fr" style="transform-origin:180px 124px">
+                <rect x="178" y="124" width="4" height="38" rx="2" fill="#6ba1ff"/>
+                <rect x="176" y="120" width="24" height="44" fill="transparent"/>
+              </g>
+              <g id="doorRL" class="car-hit" data-car-hit="door-rl" style="transform-origin:80px 168px">
+                <rect x="78" y="168" width="4" height="34" rx="2" fill="#6ba1ff"/>
+                <rect x="60" y="166" width="24" height="40" fill="transparent"/>
+              </g>
+              <g id="doorRR" class="car-hit" data-car-hit="door-rr" style="transform-origin:180px 168px">
+                <rect x="178" y="168" width="4" height="34" rx="2" fill="#6ba1ff"/>
+                <rect x="176" y="166" width="24" height="40" fill="transparent"/>
+              </g>
+              <!-- Generous Clickable Headlight & Taillight Tap Zones -->
+              <rect class="car-hit" data-car-hit="headlights" x="78" y="50" width="34" height="26" rx="6" fill="transparent"/>
+              <rect class="car-hit" data-car-hit="headlights" x="148" y="50" width="34" height="26" rx="6" fill="transparent"/>
+              <rect class="car-hit" data-car-hit="taillights" x="82" y="244" width="96" height="24" rx="6" fill="transparent"/>
             </g>
             <text id="rearTofLabel" x="130" y="279" text-anchor="middle" class="svgtxt"></text>
             <text id="cliffLabel" x="130" y="294" text-anchor="middle" class="svgtxt">--</text>
           </svg>
+          <div class="car-side left">
+            <button type="button" class="car-fab" id="carBypassBtn" onclick="toggleCarBypass()">Bypass</button>
+            <button type="button" class="car-fab" id="carCtrBtn" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
+            <button type="button" class="car-fab" id="carHazBtn" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
+          </div>
+          <div class="car-side right">
+            <button type="button" class="car-fab horn" id="carHornBtn" onclick="triggerHorn()">Horn</button>
+            <button type="button" class="car-fab" id="carGlowBtn" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Glow</button>
+            <button type="button" class="car-fab danger" id="carStopBtn" onclick="sendEstop()">Stop</button>
+          </div>
           <div class="joy-overlay" id="carJoy" aria-label="Proportional drive joystick">
             <div class="joy-ring" id="joyRing">
               <div class="joy-cross-h"></div>
@@ -1951,6 +2022,19 @@ _PHONE_HTML = """<!doctype html>
             <div class="joy-hud" id="joyHud">Drag to drive</div>
           </div>
           <div class="car-banner" id="carBanner"></div>
+        </div>
+        <div class="car-manual-bar">
+          <span class="label" style="flex:none;">Speed</span>
+          <input id="carSpeedSlider" class="grow" type="range" min="20" max="100" value="55" oninput="syncSpeedControls(this.value,false)" onchange="syncSpeedControls(this.value,true)" />
+          <b id="carSpeedLbl" class="num" style="flex:none;width:30px;text-align:right;font-size:11px;">55%</b>
+          <select id="carMoodSel" onchange="syncMoodControls(this.value,true)" style="padding:3px 6px;font-size:10px;max-width:110px;">
+            <option value="happy">Mood: Happy</option>
+            <option value="curious">Mood: Curious</option>
+            <option value="alert">Mood: Alert</option>
+            <option value="listening">Mood: Listen</option>
+            <option value="speaking">Mood: Speak</option>
+            <option value="sleeping">Mood: Sleep</option>
+          </select>
         </div>
         <div class="g3" style="margin-top:6px;flex:none;">
           <div class="stat"><div class="k">Speed</div><div class="v" id="cvSpeed">0%</div></div>
@@ -2747,10 +2831,96 @@ _PHONE_HTML = """<!doctype html>
       sendJogStep();
     }
   }
+  // Interactive Car Doors, Lights, Horn & Synced Manual Controls
+  const carDoors = {fl:false, fr:false, rl:false, rr:false};
+  let lastDoorTapT = 0, lastServerDoor = false, pendingCarHit = null;
+  let joyDownX = 0, joyDownY = 0, joyDragging = false;
+  function applyCarDoors() {
+    const map = [
+      ['doorFL', carDoors.fl ? 58 : 0],
+      ['doorFR', carDoors.fr ? -58 : 0],
+      ['doorRL', carDoors.rl ? 52 : 0],
+      ['doorRR', carDoors.rr ? -52 : 0],
+    ];
+    map.forEach(([id, deg]) => {
+      const el = $(id);
+      if (el) el.style.transform = `rotate(${deg}deg)`;
+    });
+  }
+  function triggerHorn() {
+    sendCmd('beep', {});
+    const b = $('carHornBtn');
+    if (!b) return;
+    b.classList.add('on');
+    setTimeout(() => b.classList.remove('on'), 220);
+  }
+  function syncSpeedControls(val, send) {
+    const pct = Math.max(20, Math.min(100, Math.round(Number(val) || 55)));
+    if ($('speedSlider')) $('speedSlider').value = pct;
+    if ($('speedLbl')) $('speedLbl').textContent = pct + '%';
+    if ($('carSpeedSlider')) $('carSpeedSlider').value = pct;
+    if ($('carSpeedLbl')) $('carSpeedLbl').textContent = pct + '%';
+    if (send) sendCmd('speed', {percent: pct});
+  }
+  function syncBypassControl(checked) {
+    if ($('safetyBypass')) $('safetyBypass').checked = !!checked;
+    if ($('carBypassBtn')) $('carBypassBtn').classList.toggle('on', !!checked);
+  }
+  function toggleCarBypass() {
+    const next = !$('safetyBypass').checked;
+    syncBypassControl(next);
+    sendCmd('safety', {bypass: next});
+  }
+  function syncMoodControls(val, send) {
+    if ($('moodSel') && [...$('moodSel').options].some(o => o.value === val)) $('moodSel').value = val;
+    if ($('carMoodSel') && [...$('carMoodSel').options].some(o => o.value === val)) $('carMoodSel').value = val;
+    if (send) sendCmd('mood', {mood: val});
+  }
+  function handleCarTap(hit) {
+    if (!hit) return;
+    if (hit === 'headlights') {
+      const hlIsOn = lastLights.headlights === 'low' || lastLights.headlights === 'high' ||
+        (lastLights.headlights !== 'off' && Number(lastLights.hl_pwm) > 0);
+      const next = hlIsOn ? 'off' : 'low';
+      lastLights = {...lastLights, headlights: next, hl_pwm: next === 'off' ? 0 : 180};
+      applyLights(lastLights);
+      sendCmd('lights', {headlights: next});
+      return;
+    }
+    if (hit === 'taillights') {
+      const nextHz = !lastLights.hazard;
+      lastLights = {...lastLights, hazard: nextHz};
+      applyLights(lastLights);
+      sendCmd('lights', {hazard: nextHz});
+      return;
+    }
+    if (hit.startsWith('door-')) {
+      const key = hit.slice(5);
+      if (!(key in carDoors)) return;
+      carDoors[key] = !carDoors[key];
+      lastDoorTapT = Date.now();
+      applyCarDoors();
+      sendCmd('door', {action: carDoors[key] ? 'open' : 'close', door: key});
+    }
+  }
+  function startJoyDrag(e) {
+    const view = $('carView');
+    if (view) view.classList.add('dragging');
+    joyDragging = true;
+    joyPid = e.pointerId;
+    const joy = $('carJoy');
+    if (joy) joy.classList.add('dragging');
+    updateJoyFromPointer(e);
+    sendJogStep(true);
+    if (!jogTimer) jogTimer = setInterval(() => sendJogStep(true), 160);
+  }
   function stopJog() {
     if (jogTimer) { clearInterval(jogTimer); jogTimer = null; }
     joyPid = null;
-    const joy = $('carJoy'), knob = $('joyKnob'), vec = $('joyVec'), hud = $('joyHud');
+    joyDragging = false;
+    pendingCarHit = null;
+    const view = $('carView'), joy = $('carJoy'), knob = $('joyKnob'), vec = $('joyVec'), hud = $('joyHud');
+    if (view) view.classList.remove('dragging');
     if (joy) joy.classList.remove('dragging');
     if (knob) knob.style.transform = '';
     if (vec) { vec.style.width = '0'; vec.style.opacity = '0'; }
@@ -2764,26 +2934,45 @@ _PHONE_HTML = """<!doctype html>
       sendCmd('jog', {throttle: 0, steer: 0, hold_ms: 250});
     }
   }
-  const carJoyEl = $('carJoy');
-  if (carJoyEl) {
-    carJoyEl.addEventListener('pointerdown', e => {
+  const carViewEl = $('carView');
+  if (carViewEl) {
+    carViewEl.addEventListener('pointerdown', e => {
+      if (e.target && e.target.closest && e.target.closest('.car-side, .car-fab')) return;
       e.preventDefault();
+      try { carViewEl.setPointerCapture(e.pointerId); } catch (_) {}
       joyPid = e.pointerId;
-      try { carJoyEl.setPointerCapture(e.pointerId); } catch (_) {}
-      carJoyEl.classList.add('dragging');
-      updateJoyFromPointer(e);
-      sendJogStep(true);
-      if (!jogTimer) jogTimer = setInterval(() => sendJogStep(true), 160);
+      joyDownX = e.clientX;
+      joyDownY = e.clientY;
+      const hitEl = e.target && e.target.closest ? e.target.closest('[data-car-hit]') : null;
+      if (hitEl) {
+        pendingCarHit = hitEl.dataset.carHit;
+        joyDragging = false;
+      } else {
+        pendingCarHit = null;
+        startJoyDrag(e);
+      }
     });
-    carJoyEl.addEventListener('pointermove', e => {
+    carViewEl.addEventListener('pointermove', e => {
       if (joyPid !== e.pointerId) return;
       e.preventDefault();
-      updateJoyFromPointer(e);
+      if (pendingCarHit && !joyDragging) {
+        if (Math.hypot(e.clientX - joyDownX, e.clientY - joyDownY) >= 10) {
+          pendingCarHit = null;
+          startJoyDrag(e);
+        }
+        return;
+      }
+      if (joyDragging) updateJoyFromPointer(e);
     });
-    const endJoy = e => { if (joyPid === e.pointerId) stopJog(); };
-    carJoyEl.addEventListener('pointerup', endJoy);
-    carJoyEl.addEventListener('pointercancel', endJoy);
-    carJoyEl.addEventListener('lostpointercapture', endJoy);
+    const endCarPtr = e => {
+      if (joyPid !== e.pointerId) return;
+      const tapHit = (!joyDragging && pendingCarHit) ? pendingCarHit : null;
+      stopJog();
+      if (tapHit) handleCarTap(tapHit);
+    };
+    carViewEl.addEventListener('pointerup', endCarPtr);
+    carViewEl.addEventListener('pointercancel', stopJog);
+    carViewEl.addEventListener('lostpointercapture', stopJog);
   }
   window.addEventListener('blur', stopJog);
 
@@ -2797,6 +2986,8 @@ _PHONE_HTML = """<!doctype html>
     $('pHlOff').classList.toggle('on', lt.headlights === 'off');
     $('pHz').classList.toggle('on', !!lt.hazard);
     $('pUg').classList.toggle('on', lt.underglow === 'on');
+    if ($('carHazBtn')) $('carHazBtn').classList.toggle('on', !!lt.hazard);
+    if ($('carGlowBtn')) $('carGlowBtn').classList.toggle('on', lt.underglow === 'on');
   }
   function applyRssi(rssi) {
     const txt = rssi != null ? `${Math.round(rssi)} dBm` : '--';
@@ -2906,29 +3097,44 @@ _PHONE_HTML = """<!doctype html>
     const blinkL = hzBlink || steer < -0.25, blinkR = hzBlink || steer > 0.25;
     [$('indFL'), $('indRL')].forEach(el => { el.classList.toggle('blink', blinkL); el.style.fill = blinkL ? '#f5a524' : '#3a2a10'; });
     [$('indFR'), $('indRR')].forEach(el => { el.classList.toggle('blink', blinkR); el.style.fill = blinkR ? '#f5a524' : '#3a2a10'; });
-    $('door').style.transform = d.door_open ? 'rotate(-65deg)' : 'rotate(0deg)';
+    const serverDoor = !!d.door_open;
+    if (serverDoor !== lastServerDoor && Date.now() - lastDoorTapT > 1500) {
+      lastServerDoor = serverDoor;
+      if (serverDoor) {
+        carDoors.fr = true;
+      } else {
+        carDoors.fl = false; carDoors.fr = false; carDoors.rl = false; carDoors.rr = false;
+      }
+      applyCarDoors();
+    }
     $('scanner').style.animationDuration = moving ? '0.7s' : (active ? '1.1s' : '1.8s');
 
-    const tofTone = v => v == null ? '#5c6476' : (v < 160 ? '#ef4444' : (v < 320 ? '#f5a524' : '#22c55e'));
-    const paintBeam = (el, v, ox, oy, dx, dy) => {
-      if (v == null) { el.setAttribute('opacity', 0); return; }
-      const len = Math.max(14, Math.min(36, v / 1000 * 36));
-      const px = -dy * 0.34, py = dx * 0.34, tx = ox + dx * len, ty = oy + dy * len;
-      el.setAttribute('points', `${ox},${oy} ${(tx-px*len).toFixed(1)},${(ty-py*len).toFixed(1)} ${(tx+px*len).toFixed(1)},${(ty+py*len).toFixed(1)}`);
-      el.style.fill = tofTone(v); el.setAttribute('opacity', v < 320 ? 0.6 : 0.28);
+    // Always show all 6 transparent ToF cones; recolor clear=green, slow=amber, stop=red
+    const paintTofZone = (coneEl, dotEl, mm) => {
+      if (!coneEl) return;
+      let fill = '#22c55e', fop = '0.20', stroke = '#4ade80', sop = '0.45', dot = '#22d3ee';
+      if (mm != null && mm < 160) {
+        fill = '#ef4444'; fop = '0.56'; stroke = '#f87171'; sop = '0.95'; dot = '#ef4444';
+      } else if (mm != null && mm < 320) {
+        fill = '#f59e0b'; fop = '0.42'; stroke = '#fbbf24'; sop = '0.85'; dot = '#fbbf24';
+      }
+      coneEl.setAttribute('fill', fill);
+      coneEl.setAttribute('fill-opacity', fop);
+      coneEl.setAttribute('stroke', stroke);
+      coneEl.setAttribute('stroke-opacity', sop);
+      if (dotEl) dotEl.setAttribute('fill', dot);
     };
     const fc = d.front_center_mm != null ? d.front_center_mm : d.front_mm;
-    const len = fc == null ? 30 : Math.max(16, Math.min(44, fc / 1000 * 44));
-    $('tofBeam').setAttribute('points', `130,46 ${130 - len * 0.55},${46 - len} ${130 + len * 0.55},${46 - len}`);
-    $('tofBeam').style.fill = tofTone(fc);
-    $('tofBeam').setAttribute('opacity', fc != null ? (fc < 320 ? 0.6 : 0.3) : (d.front_mm == null ? 0.15 : 0));
-    paintBeam($('tofBeamFL'), d.front_left_mm, 88, 54, -0.68, -0.73);
-    paintBeam($('tofBeamFR'), d.front_right_mm, 172, 54, 0.68, -0.73);
-    paintBeam($('tofBeamRL'), d.rear_left_mm, 90, 256, -0.62, 0.78);
-    paintBeam($('tofBeamRR'), d.rear_right_mm, 170, 256, 0.62, 0.78);
-    $('tofLabel').textContent = d.front_mm == null ? 'Front: no sensor' : `Front ${d.front_mm} mm`;
-    $('tofLabel').setAttribute('y', 46 - len - 4 < 10 ? 10 : 46 - len - 4);
-    $('rearTofLabel').textContent = d.rear_mm == null ? '' : `Rear ${d.rear_mm} mm`;
+    const rc = d.rear_center_mm != null ? d.rear_center_mm : d.rear_mm;
+    paintTofZone($('tofBeam'),   $('tofDotFC'), fc);
+    paintTofZone($('tofBeamFL'), $('tofDotFL'), d.front_left_mm);
+    paintTofZone($('tofBeamFR'), $('tofDotFR'), d.front_right_mm);
+    paintTofZone($('tofBeamRL'), $('tofDotRL'), d.rear_left_mm);
+    paintTofZone($('tofBeamRR'), $('tofDotRR'), d.rear_right_mm);
+    paintTofZone($('tofBeamRC'), $('tofDotRC'), rc);
+    $('tofLabel').textContent = fc == null ? 'Front: clear' : `Front ${fc} mm`;
+    $('tofLabel').setAttribute('y', 14);
+    $('rearTofLabel').textContent = rc == null ? '' : `Rear ${rc} mm`;
     $('cliffLabel').textContent = d.cliff_mm == null ? 'Cliff: no sensor' : `Cliff ${d.cliff_mm} mm`;
     const reason = String(d.reason || '');
     const alert = /(REAR|CLIFF|OBS|FAULT|WATCHDOG|ESTOP)/.test(reason) && !/OK$/.test(reason);
@@ -3297,12 +3503,13 @@ _PHONE_HTML = """<!doctype html>
       $('homingSub').textContent = d.reason || 'Ready.';
       applyLights(d.lights);
 
-      if (d.drive_speed != null && document.activeElement !== $('speedSlider')) {
-        const pct = Math.round(Number(d.drive_speed) * 100);
-        $('speedSlider').value = pct; $('speedLbl').textContent = pct + '%';
+      if (d.drive_speed != null && document.activeElement !== $('speedSlider') && document.activeElement !== $('carSpeedSlider')) {
+        syncSpeedControls(Math.round(Number(d.drive_speed) * 100), false);
       }
-      if (d.safety_bypass != null) $('safetyBypass').checked = !!d.safety_bypass;
-      if (d.mood && document.activeElement !== $('moodSel') && [...$('moodSel').options].some(o => o.value === d.mood)) $('moodSel').value = d.mood;
+      if (d.safety_bypass != null) syncBypassControl(!!d.safety_bypass);
+      if (d.mood && document.activeElement !== $('moodSel') && document.activeElement !== $('carMoodSel')) {
+        syncMoodControls(d.mood, false);
+      }
 
       const hw = d.hardware || {};
       $('camLive').textContent = hw.Camera === false ? 'NO CAM' : 'LIVE';
