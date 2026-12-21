@@ -3,22 +3,25 @@
 Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 
 > **Safety Rules Before Powering On**
-> 1. **Common Ground:** Connect `GND` of the **2S 7.4V LiPo**, **5V Buck**, **Mini360 4.2V Buck**, **Orange Pi Zero 3W**, **ESP32-D**, **DRV8833**, **Servos**, and **all sensors** together.
-> 2. **Never Double-Power 5V:** Power the Orange Pi via **USB-C 5V IN** OR **Pin 2 + Pin 6 GND**—never both at once.
-> 3. **Verify 4.2V Before Plugging Servos:** Set the Mini360 Buck to **4.2V** with a multimeter before wiring the DRV8833 or GS-1502 servos.
-> 4. **Battery Divider Check:** `LiPo+` → **`100 kΩ`** → **`GPIO34`** → **`47 kΩ`** → **`GND`** (plus optional `0.1 µF` ceramic cap across `47 kΩ`). At `8.4V` full charge, `GPIO34` sees **`2.69V`** (safe for 3.3V ADC).
+> 1. **Common Ground:** Connect `GND` of the **2S BMS `P-`**, **5V Buck**, **Mini360 4.2V Buck**, **Orange Pi Zero 3W**, **ESP32-D**, **DRV8833**, **Servos**, **MOSFETs**, and **all sensors** together.
+> 2. **2S BMS Balance Order:** Wire **`B-`** (Cell1−) first, then **`BM`** (Cell1+/Cell2− midpoint), then **`B+`** (Cell2+). Always charge and power through **`P+` / `P-`**, never raw cells.
+> 3. **Switch, Fuse & Bulk Caps:** Put a **≥6A Main Switch + 5A–7.5A Inline Fuse** on `P+` before both bucks and the ADC divider (zero standby drain). Fit **`1000 µF`** (10V/16V) across the **5V rail** and **`470 µF`** across the **4.2V rail**.
+> 4. **Never Double-Power 5V:** Power the Orange Pi via **USB-C 5V IN** OR **Pin 2 + Pin 6 GND**—never both at once.
+> 5. **Verify 4.2V Before Plugging Servos:** Set the Mini360 Buck to **4.2V** with a multimeter before wiring the DRV8833 or GS-1502 servos.
+> 6. **Battery Divider Check:** `Switched VBAT+` → **`100 kΩ`** → **`GPIO34`** → **`47 kΩ`** → **`GND`** (plus `0.1 µF` ceramic cap `104` across `47 kΩ`). At `8.4V` full charge, `GPIO34` sees **`2.69V`** (safe for 3.3V ADC).
 
 ---
 
-## 1. Power Distribution & Battery ADC
+## 1. Power Distribution, BMS, Charger & Battery ADC
 
 ```text
-2S 7.4V LiPo Battery (6.4V Cutoff – 8.4V Full)
-  ├──► Fixed 5V Buck (≥3A) ──► Orange Pi Zero 3W (USB-C 5V IN)
-  │                         ├─► ESP32-D VIN (5V)
-  │                         └─► MAX98357A VIN (via Pi Pin 4 5V)
-  ├──► Mini360 Buck (4.2V)  ──► DRV8833 VCC/VM + Steering Servo (+) + Door Servo (+)
-  └──► 100kΩ / 47kΩ Divider ──► ESP32-D GPIO34 (ADC1_CH6)
+2S 7.4V LiPo / 2×18650 (2200–3000 mAh, 6.4V Cutoff – 8.4V Full)
+  └── B+ / BM / B- ──► 2S Balance BMS (10A–20A)
+                          ├── P+ / P- ◄──► USB-C 2S 8.4V Charger (IP2326 / TP5100)
+                          └── P+ ──► Main Switch (≥6A) ──► Inline Fuse (5A–7.5A)
+                                        ├──► Fixed 5V Buck (≥3A) + 1000 µF Cap ──► Orange Pi (USB-C 5V IN), ESP32 VIN, MAX98357A, LED 5V
+                                        ├──► Mini360 Buck (4.2V) + 470 µF Cap  ──► DRV8833 VM + Steering Servo (+) + Door Servo (+)
+                                        └──► 100 kΩ / 47 kΩ + 0.1 µF Divider   ──► ESP32-D GPIO34 (ADC1_CH6, ≤2.69V)
 ```
 
 ---
@@ -70,14 +73,14 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 | Steering Servo Signal | **GPIO13** | 50 Hz PWM (auto-released at center) |
 | Door Servo Signal | **GPIO14** | 50 Hz PWM (auto-released after move) |
 
-### D. 3-Channel Car Lights PWM *(5 kHz LEDC)*
-| Light Channel | ESP32-D Pin | Notes |
+### D. 3-Channel Car Lights PWM via 3× N-MOSFET Driver *(5 kHz LEDC)*
+| Light Channel | ESP32-D Pin | MOSFET Terminals (`AO3400 / IRLZ44N`) |
 |---|---|---|
-| Headlights | **GPIO19** | Low / High / Auto / Hazard (always free) |
-| Taillights / Brake | **GPIO25** | Active when TCA9548A mux is fitted |
-| Ambient Underglow | **GPIO26** | Active when TCA9548A mux is fitted |
+| Headlights | **GPIO19** | `Q1 Gate` ← `GPIO19` (+ `10kΩ` → `GND`), `Drain` ← `HEAD LED−`, `Source` → `GND` |
+| Taillights / Brake | **GPIO25** | `Q2 Gate` ← `GPIO25` (+ `10kΩ` → `GND`), `Drain` ← `TAIL LED−`, `Source` → `GND` |
+| Ambient Underglow | **GPIO26** | `Q3 Gate` ← `GPIO26` (+ `10kΩ` → `GND`), `Drain` ← `GLOW LED−`, `Source` → `GND` |
 
-*(Use series resistors or MOSFET/transistor drivers rated for your LEDs, and tie LED return `GND` to common ground.)*
+*(Feed each LED strip `+` from the **5V rail** through a **100–220 Ω** current-limiting series resistor. `GPIO25`/`GPIO26` are free whenever the TCA9548A mux is fitted.)*
 
 ---
 

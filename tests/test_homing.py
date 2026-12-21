@@ -255,6 +255,10 @@ def main() -> None:
     assert "CALL BEE TO ME" not in phone_html, "Duplicate top Call Bee button should be removed"
     assert 'id="btnCome" onclick="callBeeToMe()"' in phone_html
 
+    # 15. Complete wiring diagram components & vector pictures check
+    for token in ("2S Balance BMS", "USB-C 2S Charger", "Main Switch", "1000µF", "470µF", "MOSFET", "drawComponentArt"):
+        assert token in wiring_html, f"Missing {token} in docs/wiring_diagram.html"
+
     print("All homing tests passed!")
 
 
