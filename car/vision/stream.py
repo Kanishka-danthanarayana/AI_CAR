@@ -1497,11 +1497,45 @@ _PHONE_HTML = """<!doctype html>
     .chip[data-tone="warn"] { border-color:rgba(245,165,36,.45); background:var(--warn-soft); color:#fcd34d; }
     .chip[data-tone="danger"] { border-color:rgba(239,68,68,.45); background:var(--danger-soft); color:#fca5a5; }
     .chip.bt-on { background:#103222; border-color:#1f7a4c; color:#86efac; }
-    .conn-seg { flex:none; display:inline-flex; background:var(--field); border:1px solid var(--border2); border-radius:9px; padding:2px; gap:2px; }
-    .conn-seg button { border:none; background:transparent; color:var(--faint); font-size:10px; font-weight:800; padding:4px 7px; border-radius:6px; letter-spacing:.02em; }
-    .conn-seg button.wifi-on { background:var(--accent); color:#fff; }
-    .conn-seg button.bt-on { background:#1f7a4c; color:#dcfce7; }
-    .conn-seg button.bt-wait { background:#925711; color:#fef3c7; }
+    .inet-btn {
+      flex:none; display:inline-flex; align-items:center; gap:4px;
+      padding:5px 8px; border-radius:8px; font-size:10px; font-weight:800; letter-spacing:.02em;
+      background:var(--field); border:1px solid var(--border2); color:var(--muted);
+    }
+    .inet-btn.on { background:#103222; border-color:#1f7a4c; color:#86efac; }
+    .inet-btn.off { background:rgba(245,165,36,.12); border-color:rgba(245,165,36,.42); color:#fcd34d; }
+
+    /* First-Screen Direct Car Wi-Fi Splash */
+    .connect-splash {
+      display:none; position:fixed; inset:0; z-index:200;
+      background:radial-gradient(circle at 50% 30%, #162238 0%, #0b0d11 70%);
+      flex-direction:column; align-items:center; justify-content:center;
+      padding:24px; text-align:center; gap:14px;
+    }
+    .connect-splash.show { display:flex; }
+    .splash-logo {
+      width:74px; height:74px; border-radius:22px;
+      background:linear-gradient(135deg,#2563eb,#4c8dff);
+      display:grid; place-items:center; font-weight:900; font-size:38px; color:#fff;
+      box-shadow:0 16px 40px rgba(76,141,255,.35);
+    }
+    .splash-title { margin:0; font-size:24px; font-weight:800; letter-spacing:-.02em; }
+    .splash-sub { margin:0; font-size:12.5px; color:var(--muted); max-width:290px; line-height:1.45; }
+    .splash-cta {
+      width:100%; max-width:290px; padding:15px 18px; border:none; border-radius:14px;
+      background:linear-gradient(135deg,#2563eb,#4c8dff); color:#fff;
+      font-size:16px; font-weight:800; letter-spacing:.01em;
+      box-shadow:0 10px 28px rgba(76,141,255,.38);
+    }
+    .splash-cta:disabled { opacity:.65; }
+    .splash-status { font-size:12px; color:var(--muted); min-height:18px; max-width:300px; line-height:1.4; }
+    .splash-status.err { color:#fca5a5; }
+    .splash-status.ok { color:#86efac; }
+    .splash-sec {
+      width:100%; max-width:290px; padding:10px 14px; border-radius:10px;
+      background:rgba(255,255,255,.04); border:1px solid var(--border2); color:var(--muted);
+      font-size:12px; font-weight:600;
+    }
 
     /* Zero-Scroll Single-Screen Tab Panes */
     .panes { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; padding:6px 7px; }
@@ -1799,6 +1833,16 @@ _PHONE_HTML = """<!doctype html>
   </style>
 </head>
 <body>
+<!-- First-Screen Direct Car Wi-Fi Splash (shown only before connecting to Bee-Car-WiFi) -->
+<div class="connect-splash" id="connectSplash">
+  <div class="splash-logo">B</div>
+  <h1 class="splash-title">Bee AI Car</h1>
+  <p class="splash-sub">Direct Car Wi-Fi (<b>Bee-Car-WiFi</b>) for live camera, driving, voice AI &amp; Come to Me. Zero Bluetooth needed.</p>
+  <button class="splash-cta" id="connectBeeBtn" onclick="connectToBee()">Connect to Bee</button>
+  <div class="splash-status" id="splashStatus"></div>
+  <button class="splash-sec" onclick="connectHomeWifi()">Use Home Wi-Fi instead</button>
+</div>
+
 <div class="app">
   <!-- Sticky Top Bar -->
   <header class="topbar">
@@ -1808,17 +1852,14 @@ _PHONE_HTML = """<!doctype html>
         <b>Bee AI Car</b>
         <small><span class="dot" id="connDot"></span><span id="connText">Connecting...</span> · <span id="modePill">--</span> · <span id="safetyPill">--</span></small>
       </div>
-      <div class="conn-seg" aria-label="Connection mode">
-        <button id="modeWifiBtn" onclick="openWifiPicker()">Wi-Fi</button>
-        <button id="modeBtBtn" onclick="openBtPicker()">BT</button>
-      </div>
+      <button class="inet-btn" id="inetWifiBtn" onclick="openWifiPicker()">Internet</button>
       <button class="estop" onclick="sendEstop()">E-STOP</button>
     </div>
     <div class="tb-chips">
       <span class="chip" id="thermalPill"><span class="k">Temp</span><span id="thermalVal">--</span></span>
       <span class="chip" id="batteryPill"><span class="k">Batt</span><span id="batteryVal">--</span></span>
       <button class="chip" id="powerPill" onclick="cyclePower()"><span class="k">Power</span><span id="powerVal">Auto</span></button>
-      <span class="chip" id="rssiChip"><span class="k">BLE</span><span id="rssiTop">--</span></span>
+      <span class="chip" id="rssiChip"><span class="k">Sig</span><span id="rssiTop">--</span></span>
     </div>
   </header>
 
@@ -2001,7 +2042,7 @@ _PHONE_HTML = """<!doctype html>
           <span class="chip" id="timersPill" style="display:none;"></span>
           <button class="chip ok" id="chatModePill" style="display:none;" onclick="sendCmd('chat',{text:'stop chatting'})">Chat: On</button>
         </div>
-        <div class="muted ell" id="audioHint" style="margin:3px 0 5px;font-size:9.5px;">Wi-Fi: live car voice &amp; mic · Bluetooth: phone voice &amp; speech-to-text.</div>
+        <div class="muted ell" id="audioHint" style="margin:3px 0 5px;font-size:9.5px;">Bee-Car-WiFi: live camera, driving &amp; local AI · Add Home Wi-Fi for songs &amp; web.</div>
         <div class="chat-box" id="chatBox"></div>
         <div class="row" style="margin-top:5px;">
           <input id="chatText" type="text" class="grow" placeholder="Ask Bee anything..." onkeydown="if(event.key==='Enter')sendChat()" />
@@ -2048,24 +2089,22 @@ _PHONE_HTML = """<!doctype html>
       </div>
     </section>
 
-    <!-- TAB 3: GPS & BLUETOOTH -->
+    <!-- TAB 3: CAR WI-FI & GPS HOMING -->
     <section class="pane" id="tab-gps">
-      <div class="card grow-card">
-        <div class="card-h"><h2>Direct Bluetooth (Bee-Car)</h2></div>
-        <button class="bt" style="width:100%;padding:10px;" id="btBtn" onclick="connectBle()">Connect to Bee (Bluetooth)</button>
-        <div class="muted ell" id="boundInfo" style="margin-top:5px;">Connect directly without needing the same Wi-Fi.</div>
+      <div class="card">
+        <div class="card-h"><h2>Car Wi-Fi &amp; Signal Homing</h2><span class="r chip ok" id="apStateChip">Bee-Car-WiFi</span></div>
+        <div class="g2">
+          <div class="stat"><div class="k">Direct Signal</div><div class="v sm" id="rssiVal">--</div><div class="bar rssi"><i id="rssiBar"></i></div></div>
+          <div class="stat"><div class="k">Internet Wi-Fi</div><div class="v sm" id="inetWifiInfo">Offline</div></div>
+        </div>
+        <div class="muted ell" id="homingSub" style="margin-top:5px;">Come to Me tracks your phone signal directly over Bee-Car-WiFi.</div>
         <div class="row" style="margin-top:6px;">
-          <button class="sm grow" id="pairBtn" onclick="enablePairing()">Pi Pairing On</button>
-          <button class="sm grow" onclick="scanBle()">Scan Classic BT</button>
+          <button class="sm primary grow" onclick="openWifiPicker()">Internet Wi-Fi</button>
+          <button class="sm grow" onclick="connectToBee()">Reconnect Bee</button>
         </div>
-        <div class="row">
-          <input id="customName" type="text" class="grow" placeholder="Phone BT name (e.g. S23 Ultra)" />
-          <button class="sm" onclick="bindByName()">Save</button>
-        </div>
-        <div class="ble-list" id="bleList"></div>
       </div>
 
-      <div class="card">
+      <div class="card grow-card">
         <div class="card-h"><h2>GPS Homing</h2><button class="xs r" id="gpsBtn" onclick="toggleGps()">Share GPS</button></div>
         <div class="g2">
           <div class="stat"><div class="k">Car fix</div><div class="v sm" id="carGps">--</div></div>
@@ -2144,7 +2183,7 @@ _PHONE_HTML = """<!doctype html>
     </button>
     <button class="tab" data-tab="tab-gps" onclick="switchTab('tab-gps')">
       <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
-      <span>GPS/BT</span>
+      <span>GPS/Net</span>
     </button>
     <button class="tab" data-tab="tab-sys" onclick="switchTab('tab-sys')">
       <span class="tab-dot" id="sysUpdateDot"></span>
@@ -2154,48 +2193,30 @@ _PHONE_HTML = """<!doctype html>
   </nav>
 </div>
 
-<!-- Bluetooth Device Picker Modal -->
-<div class="pick-modal" id="btModal" onclick="if(event.target===this)closeBtPicker()">
-  <div class="pick-card">
-    <div class="pick-head">
-      <h3>Select Bluetooth Device</h3>
-      <button class="xs" id="btScanBtn" onclick="startBtPickerScan()">Scan</button>
-      <button class="xs" onclick="closeBtPicker()" aria-label="Close">✕</button>
-    </div>
-    <div class="pick-status" id="btPickStatus">Tap a device to connect.</div>
-    <div class="pick-list" id="btPickList"></div>
-  </div>
-</div>
-
-<!-- Wi-Fi Picker Modal -->
+<!-- Car Internet-Only Wi-Fi Picker Modal -->
 <div class="pick-modal" id="wifiModal" onclick="if(event.target===this)closeWifiPicker()">
   <div class="pick-card">
     <div class="pick-head">
-      <h3>Connect Car to Wi-Fi</h3>
+      <h3>Car Internet Wi-Fi (Optional)</h3>
+      <button class="xs danger" id="wifiDisconnBtn" style="display:none;" onclick="disconnectCarWifi()">Disconnect</button>
       <button class="xs" id="wifiRefreshBtn" onclick="refreshWifiPicker()">Refresh</button>
       <button class="xs" onclick="closeWifiPicker()" aria-label="Close">✕</button>
     </div>
-    <div class="pick-status" id="wifiPickStatus"></div>
+    <div class="pick-status" id="wifiPickStatus">Your phone stays on Bee-Car-WiFi. Connect the car to Home Wi-Fi for songs &amp; web search.</div>
     <div class="pick-list" id="wifiPickList"></div>
   </div>
 </div>
 
 <script>
-  const BEE_SVC = '7b3e0001-b3e0-4c6a-9a11-7b3e00010000';
-  const BEE_CMD = '7b3e0002-b3e0-4c6a-9a11-7b3e00010000';
-  const BEE_ST  = '7b3e0003-b3e0-4c6a-9a11-7b3e00010000';
-  const enc = new TextEncoder(), dec = new TextDecoder();
   const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
-  const isBtTunnel = isHttp && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
   const hasNativeBle = () => !!(window.BeeNativeBle && window.BeeNativeBle.isAvailable && window.BeeNativeBle.isAvailable());
   const modeNames = {idle:'Idle', manual:'Manual', autonomous:'Auto AI', follow:'Follow', come_to_me:'Come', gps_follow:'GPS', sentry:'Sentry'};
 
   let activeTab = 'tab-car';
   let safetyBypassOn = false;
-  let bleDevice = null, bleCmd = null, bleConnected = isBtTunnel, bleConnecting = false, wifiOk = isHttp;
+  let wifiOk = isHttp, inetConnected = false, inetSsid = '';
   let wifiFailStreak = 0;
-  let connMode = isBtTunnel ? 'bt' : ((hasNativeBle() && window.BeeNativeBle.getConnMode) ? window.BeeNativeBle.getConnMode() : (localStorage.getItem('connMode') || 'wifi'));
-  let lastLat = null, lastLon = null, gpsWatch = null, lastBleReply = '';
+  let lastLat = null, lastLon = null, gpsWatch = null;
   let lastLights = {headlights:'auto', hazard:false, underglow:'off'};
   let curPowerProfile = 'auto', curBrain = 'smart', curUiVer = null, wasDisconnected = false;
 
@@ -2214,9 +2235,50 @@ _PHONE_HTML = """<!doctype html>
 
   function apiBase() {
     if (isHttp) return '';
-    const h = hasNativeBle() ? (window.BeeNativeBle.getPiHost() || '192.168.8.38') : '192.168.8.38';
-    return `https://${h}:8443`;
+    const h = hasNativeBle() ? (window.BeeNativeBle.getPiHost() || '10.42.0.1') : '10.42.0.1';
+    return `http://${h}:8080`;
   }
+
+  // First-screen direct Car Wi-Fi splash control
+  function setSplashState(state, msg) {
+    const st = $('splashStatus'), btn = $('connectBeeBtn');
+    if (st) {
+      st.textContent = msg || '';
+      st.className = 'splash-status' + (state === 'error' || state === 'disconnected' ? ' err' : (state === 'connected' ? ' ok' : ''));
+    }
+    if (btn) {
+      btn.disabled = (state === 'connecting');
+      btn.textContent = state === 'connecting' ? 'Connecting...' : 'Connect to Bee';
+    }
+  }
+  function connectToBee() {
+    if (hasNativeBle() && window.BeeNativeBle.connectToBee) {
+      setSplashState('connecting', 'Joining Bee-Car-WiFi...');
+      window.BeeNativeBle.connectToBee();
+      return;
+    }
+    if (isHttp) {
+      location.reload();
+      return;
+    }
+    setSplashState('error', 'Connect your phone to Wi-Fi "Bee-Car-WiFi" (pass: beecar1234) and open http://10.42.0.1:8080/phone');
+  }
+  function connectHomeWifi() {
+    if (hasNativeBle() && window.BeeNativeBle.connectHomeWifi) {
+      setSplashState('connecting', 'Searching Home Wi-Fi for Orange Pi...');
+      window.BeeNativeBle.connectHomeWifi();
+      return;
+    }
+    if (hasNativeBle() && window.BeeNativeBle.rediscoverPi) {
+      setSplashState('connecting', 'Searching Home Wi-Fi for Orange Pi...');
+      window.BeeNativeBle.rediscoverPi();
+    }
+  }
+  window.onNativeConnectState = (state, msg) => {
+    setSplashState(state, msg);
+    if (msg) setHomingSub(msg);
+    updateConnBadge();
+  };
 
   // Tabs & battery-friendly camera pause when leaving Car tab
   function switchTab(id) {
@@ -2246,12 +2308,12 @@ _PHONE_HTML = """<!doctype html>
     const go = () => {
       camRetryTimer = null;
       if (!camActive || activeTab !== 'tab-car' || document.hidden) return;
-      if (isBtTunnel || camSnapMode) {
-        camImg.src = '/snap.jpg?' + (isBtTunnel ? 'bt=1&' : '') + 't=' + Date.now();
+      if (camSnapMode) {
+        camImg.src = '/snap.jpg?t=' + Date.now();
         camWatchdog = setTimeout(() => {
           camWatchdog = null;
           if (camActive && !document.hidden) startCam(300);
-        }, isBtTunnel ? 5000 : 3500);
+        }, 3500);
       } else {
         camImg.src = '/stream.mjpg?t=' + Date.now();
         camWatchdog = setTimeout(() => {
@@ -2266,7 +2328,7 @@ _PHONE_HTML = """<!doctype html>
     if (delayMs > 0) camRetryTimer = setTimeout(go, delayMs); else go();
   }
   function reconnectCam(delayMs = 0) {
-    if (!isBtTunnel) camSnapMode = false;
+    camSnapMode = false;
     startCam(delayMs);
   }
   camImg.addEventListener('error', () => {
@@ -2274,7 +2336,7 @@ _PHONE_HTML = """<!doctype html>
     clearCamTimers();
     camWrap.classList.add('nosignal');
     if (activeTab === 'tab-car' && !document.hidden) {
-      if (!isBtTunnel && !camSnapMode) {
+      if (!camSnapMode) {
         camSnapMode = true;
         startCam(600);
       } else {
@@ -2286,8 +2348,8 @@ _PHONE_HTML = """<!doctype html>
     if (!camActive) return;
     clearCamTimers();
     camWrap.classList.remove('nosignal');
-    if ((isBtTunnel || camSnapMode) && activeTab === 'tab-car' && !document.hidden) {
-      camRetryTimer = setTimeout(() => startCam(0), isBtTunnel ? 450 : 180);
+    if (camSnapMode && activeTab === 'tab-car' && !document.hidden) {
+      camRetryTimer = setTimeout(() => startCam(0), 180);
     }
   });
   document.addEventListener('visibilitychange', () => {
@@ -2295,194 +2357,35 @@ _PHONE_HTML = """<!doctype html>
     else if (activeTab === 'tab-car' && isHttp) reconnectCam(80);
   });
 
-  // Explicit Wi-Fi / Bluetooth Connection Mode Switcher
+  // Direct Car Wi-Fi Status & Internet Button
   function setHomingSub(msg) { const el = $('homingSub'); if (el) el.textContent = msg; }
   function updateConnBadge() {
-    const dot = $('connDot'), txt = $('connText');
-    const mw = $('modeWifiBtn'), mb = $('modeBtBtn'), b1 = $('btBtnTop'), b2 = $('btBtn');
-    mw.className = connMode === 'wifi' ? 'wifi-on' : '';
-    mb.className = connMode === 'bt' ? (bleConnected ? 'bt-on' : (bleConnecting ? 'bt-wait' : 'wifi-on')) : '';
-    if (connMode === 'bt') {
-      if (bleConnected) {
-        dot.className = 'dot ble'; txt.textContent = 'Bluetooth';
-        if (b1) { b1.textContent = 'BT On'; b1.classList.add('connected'); }
-        if (b2) { b2.textContent = 'Connected to Bee-Car'; b2.classList.add('connected'); }
-      } else if (bleConnecting) {
-        dot.className = 'dot'; txt.textContent = 'BT connecting...';
-        if (b1) { b1.textContent = 'BT...'; b1.classList.remove('connected'); }
-        if (b2) { b2.textContent = 'Connecting Bee-Car...'; b2.classList.remove('connected'); }
-      } else {
-        dot.className = 'dot off'; txt.textContent = 'BT offline';
-        if (b1) { b1.textContent = 'Connect BT'; b1.classList.remove('connected'); }
-        if (b2) { b2.textContent = 'Connect to Bee (Bluetooth)'; b2.classList.remove('connected'); }
-      }
+    const dot = $('connDot'), txt = $('connText'), ib = $('inetWifiBtn');
+    if (wifiOk) {
+      dot.className = 'dot wifi';
+      txt.textContent = (location.hostname === '10.42.0.1') ? 'Bee-Car-WiFi' : 'Wi-Fi';
+    } else if (wifiFailStreak > 0 && wifiFailStreak < 3) {
+      dot.className = 'dot';
+      txt.textContent = 'Reconnecting...';
     } else {
-      if (wifiOk) {
-        dot.className = 'dot wifi'; txt.textContent = 'Wi-Fi';
-        if (b1) { b1.textContent = 'Wi-Fi On'; b1.classList.add('connected'); }
-      } else if (wifiFailStreak > 0 && wifiFailStreak < 3) {
-        dot.className = 'dot'; txt.textContent = 'Wi-Fi retrying...';
-        if (b1) { b1.textContent = 'Wi-Fi...'; b1.classList.remove('connected'); }
+      dot.className = 'dot off';
+      txt.textContent = 'Offline';
+    }
+    if (ib) {
+      if (inetConnected) {
+        ib.className = 'inet-btn on';
+        ib.textContent = 'Net On';
+        ib.title = inetSsid ? `Internet via ${inetSsid}` : 'Internet connected';
       } else {
-        dot.className = 'dot off'; txt.textContent = 'Wi-Fi offline';
-        if (b1) { b1.textContent = 'Retry Wi-Fi'; b1.classList.remove('connected'); }
-      }
-      if (b2) {
-        b2.textContent = bleConnected ? 'Connected to Bee-Car' : 'Connect to Bee (Bluetooth)';
-        b2.classList.toggle('connected', bleConnected);
+        ib.className = 'inet-btn off';
+        ib.textContent = 'Internet';
+        ib.title = 'Connect car to Home Wi-Fi for songs & web search';
       }
     }
     paintAudioButtons();
   }
 
-  function selectConnMode(mode) {
-    connMode = mode === 'bt' ? 'bt' : 'wifi';
-    localStorage.setItem('connMode', connMode);
-    if (connMode === 'bt') {
-      wifiFailStreak = 0;
-      wifiOk = false;
-      stopCam();
-      setHomingSub('Switching to Bluetooth (Bee-Car)...');
-      if (hasNativeBle() && window.BeeNativeBle.setConnMode) {
-        window.BeeNativeBle.setConnMode('bt');
-      } else {
-        connectBle();
-      }
-    } else {
-      bleConnecting = false;
-      if (bleConnected) {
-        bleConnected = false; bleCmd = null;
-        if (hasNativeBle()) { try { window.BeeNativeBle.disconnect(); } catch (_) {} }
-      }
-      if (hasNativeBle() && window.BeeNativeBle.setConnMode) {
-        window.BeeNativeBle.setConnMode('wifi');
-      }
-      if (isHttp) {
-        wifiFailStreak = 0;
-        refresh();
-      } else {
-        setHomingSub('Connecting to Pi over Wi-Fi...');
-      }
-    }
-    updateConnBadge();
-  }
-
-  function quickConnAction() {
-    if (connMode === 'bt') {
-      connectBle();
-    } else if (hasNativeBle() && window.BeeNativeBle.connectWifi) {
-      setHomingSub('Reconnecting to Orange Pi Wi-Fi...');
-      window.BeeNativeBle.connectWifi();
-    } else if (isHttp) {
-      wifiFailStreak = 0;
-      refresh();
-    }
-  }
-
-  window.onNativeBleState = (state, msg) => {
-    bleConnected = (state === 'connected');
-    bleConnecting = (state === 'connecting');
-    if (msg) setHomingSub(msg);
-    const bm = $('btModal');
-    if (bm && bm.classList.contains('open')) {
-      const st = $('btPickStatus');
-      if (state === 'connected') {
-        closeBtPicker();
-      } else if (msg && st) {
-        st.textContent = msg;
-        st.className = 'pick-status' + (state === 'error' || state === 'disconnected' ? ' err' : '');
-      }
-    }
-    updateConnBadge();
-  };
-
-  // ---------------- Interactive BT Device Picker ----------------
-  let btPickerDevices = [];
-  function openBtPicker() {
-    const m = $('btModal');
-    if (!m) return;
-    m.classList.add('open');
-    startBtPickerScan();
-  }
-  function closeBtPicker() {
-    const m = $('btModal');
-    if (m) m.classList.remove('open');
-    if (hasNativeBle() && window.BeeNativeBle.stopBtDeviceScan) {
-      try { window.BeeNativeBle.stopBtDeviceScan(); } catch (_) {}
-    }
-  }
-  function startBtPickerScan() {
-    const st = $('btPickStatus'), list = $('btPickList');
-    if (hasNativeBle() && window.BeeNativeBle.startBtDeviceScan) {
-      st.textContent = 'Scanning paired & nearby Bluetooth devices...';
-      st.className = 'pick-status';
-      if (!btPickerDevices.length) list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">Searching...</div>';
-      try { window.BeeNativeBle.startBtDeviceScan(); } catch (e) {
-        st.textContent = 'Scan error: ' + e.message; st.className = 'pick-status err';
-      }
-      return;
-    }
-    st.textContent = 'Use BeeCar.apk for full Bluetooth device picking.';
-    st.className = 'pick-status';
-    list.innerHTML = '<button class="sm primary" onclick="closeBtPicker();connectBle();">Use Browser Bluetooth</button>';
-  }
-  window.onNativeBtScanError = msg => {
-    const st = $('btPickStatus');
-    if (!st) return;
-    st.textContent = msg || 'Bluetooth scan unavailable.';
-    st.className = 'pick-status err';
-  };
-  window.onNativeBtScanDone = () => {
-    const st = $('btPickStatus');
-    if (!st) return;
-    if (btPickerDevices.length) {
-      st.textContent = `Found ${btPickerDevices.length} device${btPickerDevices.length === 1 ? '' : 's'}. Tap one to connect.`;
-      st.className = 'pick-status';
-    } else {
-      st.textContent = 'No Bluetooth devices found. Tap Scan to retry.';
-      st.className = 'pick-status err';
-    }
-  };
-  window.onNativeBtDevices = arr => {
-    btPickerDevices = Array.isArray(arr) ? arr : [];
-    const list = $('btPickList');
-    if (!list) return;
-    if (!btPickerDevices.length) {
-      list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">No paired or nearby devices yet...</div>';
-      return;
-    }
-    list.innerHTML = btPickerDevices.map(d => {
-      const name = d.name || d.mac || 'Device';
-      const mac = d.mac || '';
-      const badges = [];
-      if (d.connected) badges.push('<span class="pick-tag ok">Connected</span>');
-      if (d.paired) badges.push('<span class="pick-tag bt">Paired</span>');
-      if (typeof d.rssi === 'number') badges.push(`<span>${d.rssi} dBm</span>`);
-      return `<div class="pick-item ${d.connected ? 'active' : ''}">` +
-        `<div class="pick-row">` +
-          `<div class="pick-meta"><div class="pick-name">${esc(name)}</div>` +
-          `<div class="pick-sub"><span>${esc(mac)}</span>${badges.join('')}</div></div>` +
-          `<button class="xs ${d.connected ? 'ok' : 'primary'}" data-mac="${esc(mac)}" data-name="${esc(name)}" onclick="pickBtDevice(this.dataset.mac,this.dataset.name)">${d.connected ? 'Use' : 'Connect'}</button>` +
-        `</div></div>`;
-    }).join('');
-  };
-  function pickBtDevice(mac, name) {
-    if (!mac) return;
-    connMode = 'bt';
-    localStorage.setItem('connMode', 'bt');
-    wifiFailStreak = 0; wifiOk = false; stopCam();
-    bleConnecting = true;
-    const st = $('btPickStatus');
-    if (st) { st.textContent = `Connecting to ${name || mac}...`; st.className = 'pick-status'; }
-    updateConnBadge();
-    if (hasNativeBle() && window.BeeNativeBle.connectBtDevice) {
-      window.BeeNativeBle.connectBtDevice(mac, name || mac);
-    } else {
-      connectBle();
-    }
-  }
-
-  // ---------------- Interactive Wi-Fi Picker ----------------
+  // ---------------- Car Internet-Only Wi-Fi Picker ----------------
   let wifiPollTimer = null, wifiPickNetworks = [], wifiPickCurrent = {}, wifiOpenPwSsid = null, wifiForcePwSsid = null;
   let wifiConnectTarget = '', wifiConnectStarted = 0;
   function stopWifiPoll() {
@@ -2508,19 +2411,34 @@ _PHONE_HTML = """<!doctype html>
     st.textContent = msg || '';
     st.className = 'pick-status' + (tone ? ' ' + tone : '');
   }
+  async function disconnectCarWifi() {
+    stopWifiPoll();
+    setWifiPickStatus('Disconnecting car Internet Wi-Fi...', '');
+    try {
+      const r = await fetch(apiBase() + '/api/wifi_disconnect', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+      const data = await r.json();
+      if (!data.ok) {
+        setWifiPickStatus(data.error || 'Could not disconnect Wi-Fi.', 'err');
+        return;
+      }
+      setWifiPickStatus('Disconnected Internet Wi-Fi. Still connected to Bee-Car-WiFi!', 'ok');
+      setTimeout(refreshWifiPicker, 700);
+    } catch (e) {
+      setWifiPickStatus('Disconnect error: ' + (e.message || e), 'err');
+    }
+  }
   async function refreshWifiPicker() {
     stopWifiPoll();
-    const list = $('wifiPickList');
+    const list = $('wifiPickList'), dbtn = $('wifiDisconnBtn');
     if (!isHttp) {
-      setWifiPickStatus('Connect via Bluetooth first to choose a Wi-Fi network for the car.', '');
-      list.innerHTML =
-        `<div class="row" style="gap:6px;margin-top:4px;">` +
-          `<button class="sm primary grow" onclick="closeWifiPicker();openBtPicker();">Pick Bluetooth Car</button>` +
-          `<button class="sm grow" onclick="closeWifiPicker();${hasNativeBle() && window.BeeNativeBle.connectWifi ? 'window.BeeNativeBle.connectWifi()' : "selectConnMode('wifi')"};">Try Saved Wi-Fi</button>` +
-        `</div>`;
+      setWifiPickStatus('Tap Connect to Bee first, then add Home Wi-Fi for internet.', '');
+      list.innerHTML = `<button class="sm primary" onclick="closeWifiPicker();connectToBee();">Connect to Bee</button>`;
+      if (dbtn) dbtn.style.display = 'none';
       return;
     }
-    setWifiPickStatus('Scanning Wi-Fi networks around the car...', '');
+    setWifiPickStatus('Scanning Wi-Fi networks for car internet (phone stays on Bee-Car-WiFi)...', '');
     list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">Scanning...</div>';
     try {
       const r = await fetch(apiBase() + '/api/wifi_scan', {
@@ -2535,9 +2453,11 @@ _PHONE_HTML = """<!doctype html>
       wifiPickNetworks = Array.isArray(data.networks) ? data.networks : [];
       wifiPickCurrent = data.wifi || {};
       const curSsid = wifiPickCurrent.ssid || '';
-      const curIp = wifiPickCurrent.ip || '';
+      if (dbtn) dbtn.style.display = curSsid ? 'inline-flex' : 'none';
       setWifiPickStatus(
-        curSsid ? `Car is on ${curSsid}${curIp ? ' (' + curIp + ')' : ''}. Pick a Wi-Fi to connect exclusively.` : 'Pick a Wi-Fi network for the car.',
+        curSsid
+          ? `Car internet: ${curSsid}. Your phone stays on Bee-Car-WiFi.`
+          : 'Pick a Home Wi-Fi for songs & web search. Your phone stays on Bee-Car-WiFi.',
         curSsid ? 'ok' : ''
       );
       renderWifiPickList();
@@ -2553,7 +2473,6 @@ _PHONE_HTML = """<!doctype html>
       list.innerHTML = '<div class="muted" style="font-size:11px;padding:6px;">No Wi-Fi networks found. Tap Refresh.</div>';
       return;
     }
-    const curIp = wifiPickCurrent.ip || '';
     list.innerHTML = wifiPickNetworks.map(n => {
       const ssid = n.ssid || '';
       const sec = n.security || '';
@@ -2569,11 +2488,7 @@ _PHONE_HTML = """<!doctype html>
       tags.push(`<span>${esc(sec || 'Open')}</span>`);
       let btn = '';
       if (inUse) {
-        if (curIp) {
-          btn = `<button class="xs ok" data-ip="${esc(curIp)}" onclick="useCurrentWifi(this.dataset.ip)">${isBtTunnel ? 'Use This Wi-Fi (' + esc(curIp) + ')' : 'Using'}</button>`;
-        } else {
-          btn = `<span class="pick-tag ok">Active</span>`;
-        }
+        btn = `<span class="pick-tag ok">Internet On</span>`;
       } else {
         btn = `<button class="xs primary" data-ssid="${esc(ssid)}" data-sec="${esc(sec)}" data-saved="${saved ? '1' : '0'}" onclick="onWifiPickClick(this.dataset.ssid,this.dataset.sec,this.dataset.saved==='1')">Connect</button>`;
         if (saved && sec && wifiForcePwSsid !== ssid) {
@@ -2597,14 +2512,6 @@ _PHONE_HTML = """<!doctype html>
     if (wifiOpenPwSsid) {
       const inp = $('wifiPwInput');
       if (inp) inp.focus();
-    }
-  }
-  function useCurrentWifi(ip) {
-    if (!ip) { closeWifiPicker(); return; }
-    if (isBtTunnel || !wifiOk) {
-      switchPhoneToWifiHost(ip);
-    } else {
-      closeWifiPicker();
     }
   }
   function openWifiNewPw(ssid) {
@@ -2640,6 +2547,7 @@ _PHONE_HTML = """<!doctype html>
   }
   window.onNativeWifiState = (state, msg) => {
     if (msg) setHomingSub(msg);
+    setSplashState(state, msg);
     const wm = $('wifiModal');
     if (wm && wm.classList.contains('open')) {
       const tone = state === 'connected' ? 'ok' : ((state === 'unreachable' || state === 'error') ? 'err' : '');
@@ -2648,23 +2556,11 @@ _PHONE_HTML = """<!doctype html>
     }
     updateConnBadge();
   };
-
-  function switchPhoneToWifiHost(ip) {
-    if (hasNativeBle() && window.BeeNativeBle.switchToWifiHost) {
-      setWifiPickStatus(`Checking Wi-Fi connection to ${ip}...`, '');
-      window.BeeNativeBle.switchToWifiHost(ip);
-    } else {
-      closeWifiPicker();
-      connMode = 'wifi';
-      localStorage.setItem('connMode', 'wifi');
-      location.href = `http://${ip}:8080/phone`;
-    }
-  }
   async function submitWifiConnect(ssid, password) {
     stopWifiPoll();
     wifiConnectTarget = ssid;
     wifiConnectStarted = Date.now();
-    setWifiPickStatus(`Connecting car to ${ssid}...`, '');
+    setWifiPickStatus(`Connecting car to ${ssid} for internet...`, '');
     try {
       const r = await fetch(apiBase() + '/api/wifi_connect', {
         method: 'POST',
@@ -2684,7 +2580,7 @@ _PHONE_HTML = """<!doctype html>
   async function pollWifiConnectStatus() {
     if (Date.now() - wifiConnectStarted > 65000) {
       stopWifiPoll();
-      setWifiPickStatus(`Timed out waiting for ${wifiConnectTarget}. Check password or connect via Bluetooth.`, 'err');
+      setWifiPickStatus(`Timed out waiting for ${wifiConnectTarget}. Check the password and retry.`, 'err');
       return;
     }
     try {
@@ -2694,71 +2590,25 @@ _PHONE_HTML = """<!doctype html>
       const data = await r.json();
       if (!data.ok) return;
       const lr = data.last_result || {};
-      const wf = data.wifi || {};
       if (lr.ssid && lr.ssid !== wifiConnectTarget) return;
       if (lr.time && lr.time < (wifiConnectStarted / 1000) - 5) return;
-      if (lr.state === 'connected' && wf.ip) {
+      if (lr.state === 'connected') {
         stopWifiPoll();
-        setWifiPickStatus(`Connected to ${wifiConnectTarget} (${wf.ip})! Switching...`, 'ok');
-        setTimeout(() => switchPhoneToWifiHost(wf.ip), 450);
+        // Keep the phone directly on Bee-Car-WiFi (10.42.0.1); car now uses wlan0 for internet!
+        setWifiPickStatus(`Car connected to ${wifiConnectTarget} for internet!`, 'ok');
+        refresh();
+        setTimeout(closeWifiPicker, 800);
       } else if (lr.state === 'failed') {
         stopWifiPoll();
         setWifiPickStatus(lr.message || 'Wi-Fi connection failed.', 'err');
       }
     } catch (_) {
-      if (!isBtTunnel) {
-        setWifiPickStatus(`Switching car to ${wifiConnectTarget}... Join that Wi-Fi or use Bluetooth if needed.`, '');
-      }
-    }
-  }
-  window.onNativeBleStatus = jsonStr => {
-    try { renderBleStatus(JSON.parse(jsonStr)); } catch (_) {}
-  };
-
-  async function connectBle() {
-    connMode = 'bt';
-    localStorage.setItem('connMode', 'bt');
-    if (hasNativeBle()) {
-      if (bleConnected) { window.BeeNativeBle.disconnect(); bleConnected = false; bleConnecting = false; updateConnBadge(); return; }
-      bleConnecting = true; updateConnBadge();
-      window.BeeNativeBle.connect();
-      return;
-    }
-    if (!navigator.bluetooth) {
-      setHomingSub('Install BeeCar.apk (System tab) or open in Chrome on Android for Bluetooth.');
-      return;
-    }
-    try {
-      bleConnecting = true; updateConnBadge();
-      const dev = await navigator.bluetooth.requestDevice({
-        filters: [{services:[BEE_SVC]}, {namePrefix:'Bee'}],
-        optionalServices: [BEE_SVC]
-      });
-      bleDevice = dev;
-      dev.addEventListener('gattserverdisconnected', () => { bleConnected = false; bleConnecting = false; bleCmd = null; updateConnBadge(); });
-      const server = await dev.gatt.connect();
-      const svc = await server.getPrimaryService(BEE_SVC);
-      bleCmd = await svc.getCharacteristic(BEE_CMD);
-      const stChar = await svc.getCharacteristic(BEE_ST);
-      await stChar.startNotifications();
-      stChar.addEventListener('characteristicvaluechanged', e => {
-        try { renderBleStatus(JSON.parse(dec.decode(e.target.value))); } catch (_) {}
-      });
-      try { renderBleStatus(JSON.parse(dec.decode(await stChar.readValue()))); } catch (_) {}
-      bleConnected = true; bleConnecting = false;
-      updateConnBadge();
-      setHomingSub('Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.');
-    } catch (e) {
-      bleConnecting = false;
-      if (!String(e).includes('cancelled')) setHomingSub('BT error: ' + e.message);
-      updateConnBadge();
+      setWifiPickStatus(`Connecting car to ${wifiConnectTarget}...`, '');
     }
   }
 
-    async function sendCmd(action, payload) {
+  async function sendCmd(action, payload) {
     const body = Object.assign({}, payload || {});
-    if (isBtTunnel && body.via === undefined) body.via = 'bt';
-    // Over HTTP (both Wi-Fi AND the Bluetooth RFCOMM tunnel!) every command uses full HTTP JSON
     if (isHttp) {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4500);
       try {
@@ -2768,10 +2618,6 @@ _PHONE_HTML = """<!doctype html>
         return await r.json();
       } catch (_) { return null; }
       finally { clearTimeout(timer); }
-    }
-    if (connMode === 'bt' && !bleConnected) {
-      setHomingSub('Bluetooth disconnected — tap BT to reconnect.');
-      return null;
     }
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
     try {
@@ -3070,27 +2916,11 @@ _PHONE_HTML = """<!doctype html>
     const txt = rssi != null ? `${Math.round(rssi)} dBm` : '--';
     if ($('rssiVal')) $('rssiVal').textContent = txt;
     if ($('rssiTop')) $('rssiTop').textContent = rssi != null ? `${Math.round(rssi)}` : '--';
-    const pct = rssi != null ? Math.max(0, Math.min(100, (rssi + 95) / 55 * 100)) : 0;
+    const pct = rssi != null ? Math.max(0, Math.min(100, (rssi + 90) / 55 * 100)) : 0;
     if ($('rssiBar')) $('rssiBar').style.width = pct.toFixed(0) + '%';
   }
-  function renderBleStatus(s) {
-    if (s.s != null) applyRssi(s.s);
-    if (wifiOk) return; // Wi-Fi /api/status already paints the full UI
-    if (s.b != null) $('batteryVal').textContent = s.b + '%';
-    $('modePill').textContent = (s.m === 'come_to_me' ? s.hs : (modeNames[s.m] || s.m)) || '--';
-    if (s.r) setHomingSub(s.r);
-    applyLights({headlights: s.hl || 'auto', hazard: !!s.hz, underglow: s.ug ? 'on' : 'off'});
-    if (s.reply && s.reply !== lastBleReply) {
-      lastBleReply = s.reply;
-      $('chatBox').innerHTML += `<div class="msg-a"><b>Bee (BLE)</b>${esc(s.reply)}</div>`;
-      $('chatBox').scrollTop = $('chatBox').scrollHeight;
-      if (!isHttp && phoneSpeakerOn && hasNativeBle() && window.BeeNativeBle.speak) {
-        try { window.BeeNativeBle.speak(s.reply); } catch (_) {}
-      }
-    }
-  }
 
-  // GPS & Classic BT Pairing
+  // GPS Sharing
   let nativeGpsOn = false;
   window.onNativeGps = (lat, lon, acc) => {
     lastLat = Number(lat); lastLon = Number(lon);
@@ -3127,29 +2957,6 @@ _PHONE_HTML = """<!doctype html>
       sendCmd('target_gps', {lat:latitude, lon:longitude, accuracy_m:accuracy});
     }, () => { $('gpsBtn').textContent = 'GPS Err'; }, {enableHighAccuracy:true, maximumAge:1500, timeout:10000});
   }
-  async function enablePairing() {
-    $('pairBtn').textContent = 'Pairing On (3m)'; $('pairBtn').classList.add('on');
-    const res = await postApi('/api/ble_pair', {duration_s:180});
-    $('bleList').innerHTML = (res && res.ok)
-      ? '<div class="muted" style="margin-top:6px;">Pi is discoverable as <b>orangepizero3w</b> for 3 minutes.</div>'
-      : '<div class="muted" style="margin-top:6px;">Enable pairing while connected to home Wi-Fi.</div>';
-  }
-  async function scanBle() {
-    $('bleList').innerHTML = '<div class="muted" style="margin-top:6px;">Scanning Bluetooth...</div>';
-    const poll = async () => {
-      const res = await postApi('/api/ble_devices', {scan:true, duration_s:10});
-      const devs = (res && res.devices) || [];
-      if (!devs.length) { $('bleList').innerHTML = '<div class="muted" style="margin-top:6px;">No devices yet...</div>'; return; }
-      $('bleList').innerHTML = devs.map(d => {
-        const tags = [d.paired?'Paired':'', d.connected?'Connected':'', d.rssi!=null?d.rssi+' dBm':''].filter(Boolean).join(' · ');
-        return `<div class="dev ${d.bound?'bound':''}"><div><b>${esc(d.name)}</b><div class="muted">${esc(tags)} · ${esc(d.mac)}</div></div>` +
-          `<button class="sm ${d.bound?'on':''}" onclick="bindPhone('${esc(d.mac)}','${esc(d.name)}')">${d.bound?'Bound':'Use'}</button></div>`;
-      }).join('');
-    };
-    await poll(); setTimeout(poll, 2200); setTimeout(poll, 4800);
-  }
-  async function bindPhone(mac, name) { await postApi('/api/ble_bind', {mac, name}); scanBle(); }
-  async function bindByName() { const name = $('customName').value.trim(); if (!name) return; await postApi('/api/ble_bind', {name}); $('customName').value = ''; }
 
   // Live 1:18 Audi RS7 Top-View Animation
   const carAnim = {thr:0, steer:0, road:0, streak:0, last:performance.now()};
@@ -3347,9 +3154,9 @@ _PHONE_HTML = """<!doctype html>
     $('micBtn').textContent = `Mic: ${micOn ? 'On' : 'Off'}`;
     $('micBtn').classList.toggle('primary', micOn);
     if ($('audioHint') && !nativeMicMsg) {
-      $('audioHint').textContent = isBtTunnel
-        ? 'Bluetooth tunnel: full car voice, music & 16 kHz mic.'
-        : 'Wi-Fi mode: full car voice, music & 16 kHz mic.';
+      $('audioHint').textContent = inetConnected
+        ? `Bee-Car-WiFi + Internet (${inetSsid || 'Home Wi-Fi'}): voice, songs & web ready.`
+        : 'Bee-Car-WiFi (offline): voice, driving & local AI ready · Tap Internet for songs/web.';
     }
   }
   function togglePhoneSpeaker() {
@@ -3556,7 +3363,7 @@ _PHONE_HTML = """<!doctype html>
     $('updateAppBtn').style.display = 'inline-flex';
     const curHost = window.BeeNativeBle.getPiHost() || '';
     $('piHostIn').value = curHost;
-    $('nativeHostInfo').textContent = isHttp ? `Connected to ${location.hostname}` : `Saved Pi: ${curHost || 'none'} (Bluetooth ready)`;
+    $('nativeHostInfo').textContent = isHttp ? `Connected to ${location.hostname}` : `Car AP: Bee-Car-WiFi (10.42.0.1)`;
     if (window.BeeNativeBle.getAppVersionCode) {
       try {
         appVerCode = Number(window.BeeNativeBle.getAppVersionCode()) || 0;
@@ -3595,18 +3402,25 @@ _PHONE_HTML = """<!doctype html>
     if (hasNativeBle()) { $('nativeHostInfo').textContent = 'Scanning Wi-Fi for Orange Pi...'; window.BeeNativeBle.rediscoverPi(); }
   }
 
-  // Unified HTTP Telemetry Poll (runs identically on BOTH Wi-Fi AND Bluetooth RFCOMM tunnel!)
+  // Unified HTTP Telemetry Poll over Direct Car Wi-Fi (or Home Wi-Fi)
   let refreshBusy = false;
   async function refresh() {
     if (refreshBusy || !isHttp) return;
     refreshBusy = true;
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), isBtTunnel ? 6000 : 3500);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 3500);
     try {
       const r = await fetch('/api/status', {cache:'no-store', signal:ctl.signal});
       const d = await r.json();
       wifiFailStreak = 0;
-      if (d.bt_mac && hasNativeBle() && window.BeeNativeBle.saveBtMac) {
-        try { window.BeeNativeBle.saveBtMac(d.bt_mac); } catch (_) {}
+      const iw = d.internet_wifi || {};
+      inetConnected = !!iw.connected;
+      inetSsid = iw.ssid || '';
+      if ($('inetWifiInfo')) {
+        $('inetWifiInfo').textContent = inetConnected ? (inetSsid || 'Connected') : 'Offline (optional)';
+      }
+      const ap = d.car_ap || {};
+      if ($('apStateChip')) {
+        $('apStateChip').textContent = ap.clients > 0 ? `Bee-Car-WiFi (${ap.clients})` : 'Bee-Car-WiFi';
       }
       if (d.ui_ver) {
         if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
@@ -3660,11 +3474,10 @@ _PHONE_HTML = """<!doctype html>
       $('aiSmart').classList.toggle('on', curBrain !== 'fast');
       $('aiFast').classList.toggle('on', curBrain === 'fast');
 
-      const hm = d.homing || {}, tgt = hm.target || {};
-      applyRssi(hm.rssi_dbm != null ? hm.rssi_dbm : tgt.rssi_dbm);
-      const bound = tgt.name || tgt.mac;
-      $('boundInfo').innerHTML = bound ? `<span class="dot ble" style="margin-right:5px;"></span>Bound to <b>${esc(bound)}</b>` : 'No phone bound yet. Tap Connect above.';
-      setHomingSub(d.reason || 'Ready.');
+      const hm = d.homing || {};
+      const sig = ap.rssi_dbm != null ? ap.rssi_dbm : hm.rssi_dbm;
+      applyRssi(sig);
+      setHomingSub(d.reason || 'Come to Me tracks your phone signal over Bee-Car-WiFi.');
       applyLights(d.lights);
 
       if (d.drive_speed != null && document.activeElement !== $('speedSlider') && document.activeElement !== $('carSpeedSlider')) {
@@ -3722,7 +3535,7 @@ _PHONE_HTML = """<!doctype html>
       else $('timersPill').style.display = 'none';
 
       const mus = d.music || {};
-      $('musicStatus').textContent = mus.playing ? `${mus.paused?'Paused':'Playing'}: ${(mus.title||'').slice(0,18)}` : (mus.queue_len ? `Queued: ${mus.queue_len}` : (isBtTunnel ? 'Wi-Fi' : 'Idle'));
+      $('musicStatus').textContent = mus.playing ? `${mus.paused?'Paused':'Playing'}: ${(mus.title||'').slice(0,18)}` : (mus.queue_len ? `Queued: ${mus.queue_len}` : (inetConnected ? 'Idle' : 'Add Wi-Fi'));
       $('musicStatus').dataset.tone = mus.playing ? (mus.paused ? '' : 'ok') : '';
       syncWebMusic(mus);
 
@@ -3755,13 +3568,15 @@ _PHONE_HTML = """<!doctype html>
   updateConnBadge();
   if (phoneSpeakerOn && isHttp) audioLoop();
   if (isHttp) {
+    $('connectSplash').classList.remove('show');
     if (activeTab === 'tab-car' && !document.hidden) reconnectCam(0);
     setTimeout(startPhoneMicAuto, 350);
     refresh();
-    setInterval(refresh, isBtTunnel ? 850 : 650);
+    setInterval(refresh, 650);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});
   } else {
-    setHomingSub(connMode === 'bt' ? 'Bluetooth mode — connecting to Bee-Car...' : 'Tap Wi-Fi or BT above to connect.');
+    $('connectSplash').classList.add('show');
+    setSplashState('idle', 'Make sure Bee is powered on, then tap Connect to Bee.');
   }
 </script>
 </body>
@@ -4288,6 +4103,8 @@ class CameraStreamServer:
                     return
                 if self._is_bt_request():
                     data.setdefault("via", "bt")
+                if self.client_address:
+                    data["_client_ip"] = str(self.client_address[0])
                 action = self.path.removeprefix("/api/").strip("/")
                 try:
                     result = parent.command_handler(action, data)

@@ -29,6 +29,7 @@ import os
 import pwd
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -51,12 +52,35 @@ DISCOVERY_PORT = 8766
 BEACON_PORT = 8767
 CAR_WEB_PORT = 8080
 WIFI_IF = "wlan0"
+AP_IF = "ap0"
+AP_SSID = "Bee-Car-WiFi"
+AP_PASS = "beecar1234"
+AP_IP = "10.42.0.1"
+AP_CIDR = "10.42.0.1/24"
+AP_RUN_DIR = Path("/run/bee_ap")
 CAR_MODES = ("idle", "manual", "autonomous", "follow", "come_to_me", "gps_follow", "face-demo")
 DISCOVERY_MAGIC = b"CAR_AGENT_DISCOVER"
 MAX_BODY = 16 * 1024
 MAX_LOG_BYTES = 5 * 1024 * 1024
 
 _UUID_RE = re.compile(r"\(([0-9a-f-]{36})\)")
+_CH_RE = re.compile(r"\bchannel\s+(\d+)\b")
+_STATION_RE = re.compile(r"^Station\s+([0-9A-Fa-f:]{17})", re.MULTILINE)
+
+
+def _find_bin(name: str, *fallbacks: str) -> Optional[str]:
+    found = shutil.which(name)
+    if found:
+        return found
+    for path in fallbacks:
+        if Path(path).exists():
+            return path
+    return None
+
+
+_IW_BIN = _find_bin("iw", "/usr/sbin/iw", "/sbin/iw")
+_HOSTAPD_BIN = _find_bin("hostapd", "/usr/sbin/hostapd", "/sbin/hostapd")
+_DNSMASQ_BIN = _find_bin("dnsmasq", "/usr/sbin/dnsmasq", "/sbin/dnsmasq")
 
 
 def log(msg: str) -> None:
@@ -214,8 +238,295 @@ def _friendly_nm_error(stderr: str) -> str:
     return text.replace("Error: ", "").splitlines()[-1][:200]
 
 
-class WifiManager:
+def _derive_ap_mac() -> Optional[str]:
+    """Derive a locally-administered MAC for ap0 that won't collide with wlan0 or p2p."""
+    try:
+        raw = Path(f"/sys/class/net/{WIFI_IF}/address").read_text().strip()
+        parts = [int(x, 16) for x in raw.split(":")]
+        if len(parts) != 6:
+            return None
+        parts[0] = (parts[0] | 0x02) & 0xFE  # locally administered, unicast
+        parts[5] = parts[5] ^ 0x02
+        return ":".join(f"{b:02x}" for b in parts)
+    except Exception:
+        return None
+
+
+def _detect_24g_channel() -> int:
+    """Return wlan0's 2.4 GHz channel if connected on 2.4 GHz; otherwise channel 6."""
+    if not _IW_BIN:
+        return 6
+    try:
+        out = subprocess.run([_IW_BIN, "dev", WIFI_IF, "info"], capture_output=True, text=True, timeout=3.0)
+        m = _CH_RE.search(out.stdout or "")
+        if m:
+            ch = int(m.group(1))
+            if 1 <= ch <= 13:
+                return ch
+    except Exception:
+        pass
+    return 6
+
+
+def _kill_stale_ap_procs() -> None:
+    """Terminate leftover hostapd/dnsmasq instances referencing AP_RUN_DIR."""
+    marker = str(AP_RUN_DIR).encode()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == os.getpid():
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if marker in cmd and (b"hostapd" in cmd or b"dnsmasq" in cmd):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    time.sleep(0.3)
+
+
+def _ap_has_ip() -> bool:
+    try:
+        out = subprocess.run(["ip", "-4", "addr", "show", "dev", AP_IF], capture_output=True, text=True, timeout=3.0)
+        return AP_IP in (out.stdout or "")
+    except Exception:
+        return False
+
+
+def _ap_client_count() -> int:
+    if not _IW_BIN:
+        return 0
+    try:
+        out = subprocess.run([_IW_BIN, "dev", AP_IF, "station", "dump"], capture_output=True, text=True, timeout=1.0)
+        return len(_STATION_RE.findall(out.stdout or ""))
+    except Exception:
+        return 0
+
+
+class CarApManager:
+    """Maintains the car's own always-on WPA2 hotspot (ap0 @ 10.42.0.1) alongside wlan0.
+
+    No IP forwarding / NAT is enabled so Android keeps 4G/5G mobile data alive when
+    bound to Bee-Car-WiFi via WifiNetworkSpecifier.
+    """
+
     def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._hostapd: Optional[subprocess.Popen[bytes]] = None
+        self._dnsmasq: Optional[subprocess.Popen[bytes]] = None
+        self._channel: int = 6
+        self._last_error: str = ""
+        self._watchdog: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        self._bring_up()
+        if self._watchdog is None:
+            self._watchdog = threading.Thread(target=self._watchdog_loop, name="ap-watchdog", daemon=True)
+            self._watchdog.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            self._stop_procs()
+
+    def _stop_procs(self) -> None:
+        for name in ("_dnsmasq", "_hostapd"):
+            proc = getattr(self, name)
+            if proc is not None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                setattr(self, name, None)
+
+    def _write_hostapd_conf(self, channel: int, use_11n: bool = True) -> Path:
+        conf = AP_RUN_DIR / "hostapd.conf"
+        lines = [
+            f"interface={AP_IF}",
+            "driver=nl80211",
+            f"ssid={AP_SSID}",
+            "hw_mode=g",
+            f"channel={channel}",
+        ]
+        if use_11n:
+            lines.append("ieee80211n=1")
+        lines += [
+            "wmm_enabled=1",
+            "auth_algs=1",
+            "wpa=2",
+            f"wpa_passphrase={AP_PASS}",
+            "wpa_key_mgmt=WPA-PSK",
+            "rsn_pairwise=CCMP",
+            "ignore_broadcast_ssid=0",
+            "",
+        ]
+        conf.write_text("\n".join(lines), encoding="utf-8")
+        return conf
+
+    def _launch_hostapd(self, channel: int, use_11n: bool) -> bool:
+        assert _HOSTAPD_BIN is not None
+        conf = self._write_hostapd_conf(channel, use_11n=use_11n)
+        log_path = AP_RUN_DIR / "hostapd.log"
+        logf = open(log_path, "ab")
+        try:
+            proc = subprocess.Popen(
+                [_HOSTAPD_BIN, str(conf)],
+                stdin=subprocess.DEVNULL,
+                stdout=logf,
+                stderr=subprocess.STDOUT,
+            )
+        finally:
+            logf.close()
+        time.sleep(1.2)
+        if proc.poll() is not None:
+            tail = ""
+            try:
+                tail = " | ".join(log_path.read_text(errors="replace").splitlines()[-3:])
+            except OSError:
+                pass
+            self._last_error = f"hostapd exited ({proc.returncode}): {tail}"[:260]
+            log(self._last_error)
+            return False
+        self._hostapd = proc
+        self._channel = channel
+        return True
+
+    def _bring_up(self) -> bool:
+        if not (_IW_BIN and _HOSTAPD_BIN and _DNSMASQ_BIN):
+            self._last_error = "Missing iw/hostapd/dnsmasq binary"
+            log(self._last_error)
+            return False
+        with self._lock:
+            self._stop_procs()
+            _kill_stale_ap_procs()
+            try:
+                AP_RUN_DIR.mkdir(parents=True, exist_ok=True)
+                if not Path(f"/sys/class/net/{AP_IF}").exists():
+                    add = subprocess.run(
+                        [_IW_BIN, "dev", WIFI_IF, "interface", "add", AP_IF, "type", "__ap"],
+                        capture_output=True, text=True, timeout=8.0,
+                    )
+                    if add.returncode != 0:
+                        self._last_error = f"iw add {AP_IF} failed: {(add.stderr or add.stdout).strip()}"[:240]
+                        log(self._last_error)
+                        return False
+                # Keep NetworkManager away from ap0 before & after configuring IP.
+                subprocess.run(["nmcli", "device", "set", AP_IF, "managed", "no"], capture_output=True, timeout=5.0)
+                subprocess.run(["ip", "link", "set", "dev", AP_IF, "down"], capture_output=True, timeout=5.0)
+                ap_mac = _derive_ap_mac()
+                if ap_mac:
+                    subprocess.run(["ip", "link", "set", "dev", AP_IF, "address", ap_mac], capture_output=True, timeout=5.0)
+                subprocess.run(["ip", "addr", "flush", "dev", AP_IF], capture_output=True, timeout=5.0)
+                add_ip = subprocess.run(
+                    ["ip", "addr", "add", AP_CIDR, "dev", AP_IF],
+                    capture_output=True, text=True, timeout=5.0,
+                )
+                if add_ip.returncode != 0 and "File exists" not in (add_ip.stderr or ""):
+                    self._last_error = f"ip addr add failed: {(add_ip.stderr or add_ip.stdout).strip()}"[:240]
+                    log(self._last_error)
+                    return False
+                subprocess.run(["ip", "link", "set", "dev", AP_IF, "up"], capture_output=True, timeout=5.0)
+                subprocess.run(["nmcli", "device", "set", AP_IF, "managed", "no"], capture_output=True, timeout=5.0)
+
+                ch = _detect_24g_channel()
+                ok = self._launch_hostapd(ch, use_11n=True)
+                if not ok:
+                    ok = self._launch_hostapd(6, use_11n=False)
+                if not ok:
+                    return False
+
+                dlog_path = AP_RUN_DIR / "dnsmasq.log"
+                dlog = open(dlog_path, "ab")
+                try:
+                    self._dnsmasq = subprocess.Popen(
+                        [
+                            _DNSMASQ_BIN,
+                            "--no-daemon",
+                            f"--interface={AP_IF}",
+                            "--bind-interfaces",
+                            f"--listen-address={AP_IP}",
+                            "--dhcp-range=10.42.0.20,10.42.0.120,255.255.255.0,12h",
+                            f"--dhcp-option=option:router,{AP_IP}",
+                            f"--dhcp-option=option:dns-server,{AP_IP}",
+                            f"--address=/bee.car/{AP_IP}",
+                            f"--address=/orangepizero3w.local/{AP_IP}",
+                            "--no-resolv",
+                            "--no-hosts",
+                            f"--pid-file={AP_RUN_DIR / 'dnsmasq.pid'}",
+                            f"--dhcp-leasefile={AP_RUN_DIR / 'dnsmasq.leases'}",
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=dlog,
+                        stderr=subprocess.STDOUT,
+                    )
+                finally:
+                    dlog.close()
+                time.sleep(0.4)
+                if self._dnsmasq.poll() is not None:
+                    tail = ""
+                    try:
+                        tail = " | ".join(dlog_path.read_text(errors="replace").splitlines()[-3:])
+                    except OSError:
+                        pass
+                    self._last_error = f"dnsmasq exited ({self._dnsmasq.returncode}): {tail}"[:240]
+                    log(self._last_error)
+                    return False
+                self._last_error = ""
+                log(f"car AP ready: ssid={AP_SSID} ip={AP_IP} ch={self._channel}")
+                return True
+            except Exception as exc:
+                self._last_error = str(exc)[:240]
+                log(f"car AP start error: {self._last_error}")
+                return False
+
+    def _is_healthy_locked(self) -> bool:
+        return (
+            Path(f"/sys/class/net/{AP_IF}").exists()
+            and self._hostapd is not None and self._hostapd.poll() is None
+            and self._dnsmasq is not None and self._dnsmasq.poll() is None
+            and _ap_has_ip()
+        )
+
+    def ensure_healthy(self) -> None:
+        with self._lock:
+            healthy = self._is_healthy_locked()
+            want_ch = _detect_24g_channel()
+            stale_ch = (want_ch != self._channel and 1 <= want_ch <= 13 and healthy is False)
+        if not healthy or stale_ch:
+            log(f"recovering car AP ({AP_SSID} @ {AP_IP})...")
+            self._bring_up()
+
+    def _watchdog_loop(self) -> None:
+        while not self._stop.wait(10.0):
+            self.ensure_healthy()
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            active = self._is_healthy_locked()
+            ch = self._channel
+            err = self._last_error
+        return {
+            "active": active,
+            "ssid": AP_SSID,
+            "ip": AP_IP,
+            "channel": ch,
+            "clients": _ap_client_count() if active else 0,
+            "last_error": err,
+        }
+
+
+class WifiManager:
+    def __init__(self, ap: Optional[CarApManager] = None) -> None:
+        self._ap = ap
         self._lock = threading.Lock()
         self._busy = False
         self.last_result: dict[str, Any] = {"state": "idle", "ssid": None, "message": "", "time": 0.0}
@@ -232,6 +543,20 @@ class WifiManager:
         self.last_result = {"state": state, "ssid": ssid, "message": message, "time": time.time()}
         self._status_cache = (0.0, {})
         log(f"wifi {state}: {ssid} {message}")
+
+    def disconnect(self) -> None:
+        with self._lock:
+            if self._busy:
+                raise RuntimeError("Already switching Wi-Fi, please wait")
+            self._busy = True
+        try:
+            _nmcli("device", "disconnect", WIFI_IF, timeout=15)
+            self._set_result("disconnected", "", "Disconnected")
+        finally:
+            with self._lock:
+                self._busy = False
+            if self._ap is not None:
+                threading.Thread(target=self._ap.ensure_healthy, daemon=True).start()
 
     def connect(self, ssid: str, password: Optional[str]) -> None:
         with self._lock:
@@ -289,6 +614,8 @@ class WifiManager:
         finally:
             with self._lock:
                 self._busy = False
+            if self._ap is not None:
+                self._ap.ensure_healthy()
 
 
 # --------------------------------------------------------------------------- #
@@ -557,7 +884,7 @@ def _repo_archive() -> bytes:
 # HTTP API
 # --------------------------------------------------------------------------- #
 
-def make_handler(token: str, wifi: WifiManager, car: CarProcess):
+def make_handler(token: str, wifi: WifiManager, car: CarProcess, ap: Optional[CarApManager] = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "CarAgent/1.0"
 
@@ -591,6 +918,7 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess):
             return {
                 "hostname": socket.gethostname(),
                 "wifi": wifi.status(),
+                "ap": ap.status() if ap is not None else {"active": False, "ssid": AP_SSID, "ip": AP_IP, "channel": 6, "clients": 0, "last_error": ""},
                 "wifi_last_result": wifi.last_result,
                 "car": car.status(),
                 "time": time.time(),
@@ -642,6 +970,9 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess):
                         raise ValueError("Invalid password")
                     wifi.connect(ssid, password)
                     self._send({"ok": True}, HTTPStatus.ACCEPTED)
+                elif path == "/wifi/disconnect":
+                    wifi.disconnect()
+                    self._send({"ok": True, "wifi": wifi.status()})
                 elif path == "/car/start":
                     car.start(str(body.get("mode", "idle")))
                     self._send({"ok": True, "car": car.status()})
@@ -666,10 +997,12 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess):
 
 def main() -> None:
     token = load_token()
-    wifi = WifiManager()
+    ap = CarApManager()
+    ap.start()
+    wifi = WifiManager(ap=ap)
     car = CarProcess()
     Discovery(wifi).start()
-    server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), make_handler(token, wifi, car))
+    server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), make_handler(token, wifi, car, ap))
     server.daemon_threads = True
 
     def _shutdown(_signum: int, _frame: object) -> None:
@@ -682,14 +1015,17 @@ def main() -> None:
         time.sleep(2.0)
         try:
             if not car.status()["running"]:
-                log("auto-starting car app (mode=idle) so Bee-Car Bluetooth & web app are ready on boot")
+                log("auto-starting car app (mode=idle) so Bee-Car-WiFi & web app are ready on boot")
                 car.start("idle")
         except Exception as exc:
             log(f"auto-start failed: {exc}")
 
     threading.Thread(target=_autostart_car, daemon=True).start()
-    log(f"listening on :{HTTP_PORT} (discovery udp :{DISCOVERY_PORT})")
-    server.serve_forever()
+    log(f"listening on :{HTTP_PORT} (discovery udp :{DISCOVERY_PORT}, ap={AP_SSID} @ {AP_IP})")
+    try:
+        server.serve_forever()
+    finally:
+        ap.stop()
 
 
 if __name__ == "__main__":

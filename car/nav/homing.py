@@ -32,6 +32,69 @@ _MFR_NAMES = {
 }
 _HEX_MAC_ALIAS_RE = re.compile(r"^[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}$")
 _HCITOOL_RSSI_RE = re.compile(r"RSSI\s+return\s+value:\s*(-?\d+)")
+_IW_STATION_RE = re.compile(r"^Station\s+([0-9A-Fa-f:]{17})\b")
+_IW_INACTIVE_RE = re.compile(r"inactive\s+time:\s*(\d+)\s*ms")
+_IW_SIGNAL_RE = re.compile(r"^\s*signal:\s*(-?\d+)")
+_IW_SIGNAL_AVG_RE = re.compile(r"^\s*signal\s+avg:\s*(-?\d+)")
+
+
+def parse_iw_station_dump(output: str) -> list[dict[str, Any]]:
+    """Parse `iw dev <ap_if> station dump` into `[{mac, rssi, inactive_ms}]`."""
+    stations: list[dict[str, Any]] = []
+    cur: Optional[dict[str, Any]] = None
+    sig_avg: Optional[int] = None
+
+    def _flush() -> None:
+        nonlocal cur, sig_avg
+        if cur is not None:
+            if cur["rssi"] is None and sig_avg is not None:
+                cur["rssi"] = sig_avg
+            stations.append(cur)
+        cur = None
+        sig_avg = None
+
+    for line in (output or "").splitlines():
+        m_st = _IW_STATION_RE.match(line.strip())
+        if m_st:
+            _flush()
+            cur = {"mac": m_st.group(1).upper(), "rssi": None, "inactive_ms": None}
+            continue
+        if cur is None:
+            continue
+        m_in = _IW_INACTIVE_RE.search(line)
+        if m_in:
+            cur["inactive_ms"] = int(m_in.group(1))
+            continue
+        m_sig = _IW_SIGNAL_RE.match(line)
+        if m_sig:
+            cur["rssi"] = int(m_sig.group(1))
+            continue
+        m_avg = _IW_SIGNAL_AVG_RE.match(line)
+        if m_avg:
+            sig_avg = int(m_avg.group(1))
+    _flush()
+    return stations
+
+
+def mac_for_ip_arp(ip: str, arp_path: str | Path = "/proc/net/arp") -> Optional[str]:
+    """Look up an IPv4 address in `/proc/net/arp` and return its uppercase MAC, if valid."""
+    target = (ip or "").strip()
+    if not target or target.startswith("127."):
+        return None
+    path = Path(arp_path)
+    if not path.exists():
+        return None
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) >= 4 and parts[0] == target:
+            mac = parts[3].strip().upper()
+            if mac and mac != "00:00:00:00:00:00" and len(mac) == 17:
+                return mac
+    return None
 
 
 def _parse_hcitool_rssi(output: str) -> Optional[int]:
@@ -60,6 +123,156 @@ class HomingCommand:
     delta_db: Optional[float] = None
     target_found: bool = False
     arrived: bool = False
+
+
+class WifiApRssiTracker:
+    """Direct Wi-Fi hotspot (`ap0`) RSSI tracker for zero-Bluetooth 'Come to Me' homing.
+
+    Polls `iw dev <iface> station dump` in a lightweight daemon thread:
+    - Fast (0.35 s) when `set_active(True)` during `come_to_me` mode
+    - Slow (2.0 s) when parked/idle so UI can display live direct signal strength.
+    """
+
+    def __init__(self, iface: str = "ap0", iw_bin: Optional[str] = None) -> None:
+        self.iface = iface
+        self._iw_bin = (
+            iw_bin
+            or ("/usr/sbin/iw" if Path("/usr/sbin/iw").exists() else None)
+            or ("/sbin/iw" if Path("/sbin/iw").exists() else None)
+            or shutil.which("iw")
+        )
+        self._lock = threading.Lock()
+        self._target_mac: Optional[str] = None
+        self._target_ip: Optional[str] = None
+        self._stations: list[dict[str, Any]] = []
+        self._rssi_ema: Optional[float] = None
+        self._rssi_last_t: float = 0.0
+        self._active = False
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name="wifi-ap-rssi", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=1.5)
+            self._thread = None
+
+    def set_active(self, active: bool) -> None:
+        with self._lock:
+            was_active = self._active
+            self._active = bool(active)
+            if active and not was_active:
+                # Reset stale EMA baseline so homing starts cleanly from fresh direct readings.
+                if (time.monotonic() - self._rssi_last_t) > 4.0:
+                    self._rssi_ema = None
+                    self._rssi_last_t = 0.0
+
+    def bind_target(self, mac: Optional[str] = None, ip: Optional[str] = None) -> dict[str, Any]:
+        clean_mac = (mac or "").strip().upper() or None
+        clean_ip = (ip or "").strip() or None
+        with self._lock:
+            if clean_mac is not None:
+                self._target_mac = clean_mac
+            if clean_ip is not None:
+                self._target_ip = clean_ip
+        return self.target_info()
+
+    def bind_from_ip(self, ip: Optional[str], arp_path: str | Path = "/proc/net/arp") -> Optional[str]:
+        clean_ip = (ip or "").strip()
+        if not clean_ip or clean_ip.startswith("127."):
+            return None
+        mac = mac_for_ip_arp(clean_ip, arp_path=arp_path)
+        with self._lock:
+            self._target_ip = clean_ip
+            if mac is not None:
+                self._target_mac = mac
+        return mac
+
+    def ingest_stations(self, stations: list[dict[str, Any]], *, now: Optional[float] = None) -> Optional[float]:
+        ts = time.monotonic() if now is None else now
+        clean = [s for s in (stations or []) if s.get("mac")]
+        with self._lock:
+            self._stations = clean
+            chosen: Optional[dict[str, Any]] = None
+            if self._target_mac:
+                for st in clean:
+                    if st["mac"] == self._target_mac and st.get("rssi") is not None:
+                        chosen = st
+                        break
+            if chosen is None:
+                with_rssi = [st for st in clean if st.get("rssi") is not None]
+                if with_rssi:
+                    active_ones = [
+                        st for st in with_rssi
+                        if st.get("inactive_ms") is not None and int(st["inactive_ms"]) < 10000
+                    ]
+                    pool = active_ones if active_ones else with_rssi
+                    chosen = max(pool, key=lambda st: int(st["rssi"]))
+            if chosen is not None and chosen.get("rssi") is not None:
+                val = float(chosen["rssi"])
+                if self._rssi_ema is None or (ts - self._rssi_last_t) > 8.0:
+                    self._rssi_ema = val
+                else:
+                    self._rssi_ema = self._rssi_ema * 0.60 + val * 0.40
+                self._rssi_last_t = ts
+                if not self._target_mac:
+                    self._target_mac = str(chosen["mac"]).upper()
+            return self._rssi_ema
+
+    def latest_rssi(self, max_age_s: float = 6.0) -> Optional[float]:
+        with self._lock:
+            if self._rssi_ema is None or (time.monotonic() - self._rssi_last_t) > max_age_s:
+                return None
+            return self._rssi_ema
+
+    def connected_clients(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(st) for st in self._stations]
+
+    def target_info(self) -> dict[str, Any]:
+        with self._lock:
+            fresh = self._rssi_ema is not None and (time.monotonic() - self._rssi_last_t) < 6.0
+            return {
+                "iface": self.iface,
+                "mac": self._target_mac,
+                "ip": self._target_ip,
+                "rssi_dbm": round(self._rssi_ema, 1) if self._rssi_ema is not None else None,
+                "fresh": fresh,
+                "clients": len(self._stations),
+                "active": self._active,
+                "source": "car_wifi",
+            }
+
+    def _poll_once(self) -> None:
+        if not self._iw_bin or not Path(f"/sys/class/net/{self.iface}").exists():
+            with self._lock:
+                self._stations = []
+            return
+        try:
+            res = subprocess.run(
+                [self._iw_bin, "dev", self.iface, "station", "dump"],
+                capture_output=True, text=True, timeout=1.5,
+            )
+            if res.returncode == 0:
+                self.ingest_stations(parse_iw_station_dump(res.stdout))
+        except Exception:
+            pass
+
+    def _loop(self) -> None:
+        while self._running:
+            self._poll_once()
+            with self._lock:
+                delay = 0.35 if self._active else 2.0
+            deadline = time.monotonic() + delay
+            while self._running and time.monotonic() < deadline:
+                time.sleep(0.05)
 
 
 class BleRssiTracker:

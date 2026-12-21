@@ -10,7 +10,13 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from car.nav.gps_nav import GpsNavigator
-from car.nav.homing import BleRssiTracker, ComeToMeNavigator
+from car.nav.homing import (
+    BleRssiTracker,
+    ComeToMeNavigator,
+    WifiApRssiTracker,
+    mac_for_ip_arp,
+    parse_iw_station_dump,
+)
 from car.sensors.gps import GpsFix
 from car.sensors.vl53l0x import ToFReading
 
@@ -170,18 +176,61 @@ def main() -> None:
         "callBeeToMe", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
         "togglePhoneSpeaker", "bodyShell", "tofBeamFL", "/download/BeeCar.apk",
         "def do_HEAD", '"/apk"', "_read_apk_info", "triggerAppUpdate", "onNativeUpdateState",
-        "selectConnMode", "setConnMode",
-        "openWifiPicker", "openBtPicker", "startBtDeviceScan", "connectBtDevice",
-        "switchToWifiHost", "/api/wifi_scan", "/api/wifi_connect", "/api/wifi_status",
+        "connectSplash", "connectToBee", "connectHomeWifi", "inetWifiBtn",
+        "openWifiPicker", "disconnectCarWifi",
+        "/api/wifi_scan", "/api/wifi_connect", "/api/wifi_status", "/api/wifi_disconnect",
     ):
         assert token in stream_src, f"Missing {token} in car/vision/stream.py"
 
-    # 7. v1.8 Wi-Fi provisioning proxy & exclusive autoconnect lock smoke check
+    # 6b. v2.0 Direct Car Wi-Fi AP RSSI tracker & ARP lookup unit tests
+    sample_dump = (
+        "Station aa:bb:cc:dd:ee:11 (on ap0)\n"
+        "\tinactive time:\t120 ms\n"
+        "\tsignal:\t\t-52 [-52] dBm\n"
+        "\tsignal avg:\t-54 dBm\n"
+        "Station 22:33:44:55:66:77 (on ap0)\n"
+        "\tinactive time:\t24000 ms\n"
+        "\tsignal avg:\t-39 dBm\n"
+    )
+    parsed = parse_iw_station_dump(sample_dump)
+    assert len(parsed) == 2
+    assert parsed[0] == {"mac": "AA:BB:CC:DD:EE:11", "rssi": -52, "inactive_ms": 120}
+    assert parsed[1] == {"mac": "22:33:44:55:66:77", "rssi": -39, "inactive_ms": 24000}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        arp_file = Path(tmp) / "arp"
+        arp_file.write_text(
+            "IP address       HW type     Flags       HW address            Mask     Device\n"
+            "10.42.0.25       0x1         0x2         aa:bb:cc:dd:ee:11     *        ap0\n",
+            encoding="utf-8",
+        )
+        assert mac_for_ip_arp("10.42.0.25", arp_path=arp_file) == "AA:BB:CC:DD:EE:11"
+        assert mac_for_ip_arp("127.0.0.1", arp_path=arp_file) is None
+        ap_tr = WifiApRssiTracker(iface="ap0")
+        assert ap_tr.bind_from_ip("10.42.0.25", arp_path=arp_file) == "AA:BB:CC:DD:EE:11"
+        ap_tr.ingest_stations(parsed, now=10.0)
+        assert ap_tr.target_info()["rssi_dbm"] == -52.0
+        ap_tr.ingest_stations([{"mac": "AA:BB:CC:DD:EE:11", "rssi": -42, "inactive_ms": 50}], now=10.5)
+        assert -49.0 <= ap_tr.target_info()["rssi_dbm"] <= -47.0
+        assert ap_tr.target_info()["source"] == "car_wifi"
+
+        # Unbound fallback picks most recently active station (ignores stale station)
+        ap_tr2 = WifiApRssiTracker(iface="ap0")
+        ap_tr2.ingest_stations(parsed, now=10.0)
+        assert ap_tr2.target_info()["mac"] == "AA:BB:CC:DD:EE:11"
+        assert ap_tr2.target_info()["rssi_dbm"] == -52.0
+
+    # 7. v2.0 Car AP (Bee-Car-WiFi) + Internet Wi-Fi proxy smoke check
     brain_src = (repo_root / "car" / "brain.py").read_text(encoding="utf-8")
-    for token in ("def _call_agent", 'action == "wifi_scan"', 'action == "wifi_connect"', 'action == "wifi_status"'):
+    for token in (
+        "def _call_agent", 'action == "wifi_scan"', 'action == "wifi_connect"',
+        'action == "wifi_status"', 'action == "wifi_disconnect"',
+        "WifiApRssiTracker", 'BEE_ENABLE_BT', '"car_ap"', '"internet_wifi"',
+    ):
         assert token in brain_src, f"Missing {token} in car/brain.py"
     agent_src = (repo_root / "pi_agent" / "car_agent.py").read_text(encoding="utf-8")
-    assert '"connection.autoconnect", "no"' in agent_src, "Missing exclusive Wi-Fi autoconnect lock in car_agent.py"
+    for token in ("class CarApManager", 'AP_SSID = "Bee-Car-WiFi"', 'AP_IP = "10.42.0.1"', '"/wifi/disconnect"', '"connection.autoconnect", "no"'):
+        assert token in agent_src, f"Missing {token} in pi_agent/car_agent.py"
 
     # 8. v1.9 phone voice accuracy regression checks
     assert '"Phone (BT mic)"' in brain_src and '"Phone mic"' in brain_src, "Missing phone mic entries in _VOICE_SOURCES"
@@ -212,15 +261,16 @@ def main() -> None:
         assert token in wiring_html, f"Missing {token} in docs/wiring_diagram.html"
     assert "min-width: 1380px" not in wiring_html, "Legacy fixed min-width should be removed from wiring_diagram.html"
 
-    # 11. v1.14 connection & camera reliability regression checks
+    # 11. v2.0 zero-Bluetooth direct Car Wi-Fi & camera reliability regression checks
     for token in ("get_snapshot", '"/snap.jpg"', "subjectAltName", "onNativeWifiState", "camSnapMode", "reconnectCam(0)"):
         assert token in stream_src, f"Missing {token} in car/vision/stream.py"
-    bt_java = (repo_root / "android_app" / "src" / "com" / "bee" / "car" / "BtTunnel.java").read_text(encoding="utf-8")
-    for token in ("FRAME_EOF", "pendingSocket", "isHealthy", "getLocalPort"):
-        assert token in bt_java, f"Missing {token} in BtTunnel.java"
-    for token in ("isPiHttpAlive", "findWifiNetwork", "onNativeWifiState", "startNativeGps", "activeBtPort"):
+    assert not (repo_root / "android_app" / "src" / "com" / "bee" / "car" / "BtTunnel.java").exists(), "BtTunnel.java should be removed in v2.0"
+    manifest_xml = (repo_root / "android_app" / "AndroidManifest.xml").read_text(encoding="utf-8")
+    assert "CHANGE_NETWORK_STATE" in manifest_xml
+    assert "BLUETOOTH" not in manifest_xml, "Bluetooth permissions should be removed in v2.0"
+    for token in ("isPiHttpAlive", "findWifiNetwork", "onNativeWifiState", "startNativeGps", "WifiNetworkSpecifier", "Bee-Car-WiFi", "connectToBee", "connectHomeWifi"):
         assert token in main_java, f"Missing {token} in MainActivity.java"
-    assert "https://\" + finalHost" not in main_java and "https://\" + clean" not in main_java, "MainActivity should load HTTP_PORT for WebView"
+    assert "https://\" + finalHost" not in main_java, "MainActivity should load HTTP_PORT for WebView"
 
     # 12. v1.15 default-ON speaker & mic regression checks
     for token in ("phoneSpeaker') !== '0'", "laptopSpeaker') !== '0'", "startPhoneMicAuto", "startLaptopMic(true)"):

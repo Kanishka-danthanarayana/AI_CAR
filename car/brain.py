@@ -43,7 +43,7 @@ from car.hal.servo import LinearServo
 from car.health import HealthMonitor
 from car.nav.ble_gatt import BeeBleGattServer
 from car.nav.gps_nav import GpsNavigator
-from car.nav.homing import BleRssiTracker, ComeToMeNavigator
+from car.nav.homing import BleRssiTracker, ComeToMeNavigator, WifiApRssiTracker
 from car.safety import SafetyDecision, SafetySupervisor
 from car.sensors.gps import GpsFix, NmeaGpsReader, QMC5883LCompass
 from car.sensors.vl53l0x import DualVL53L0X, ToFReading
@@ -93,8 +93,12 @@ class AutonomousCar:
         self.ble_tracker = BleRssiTracker(
             config_path=self.settings.models_dir.parent / "config" / "phone_beacon.json"
         )
+        self.wifi_ap_tracker = WifiApRssiTracker(iface="ap0")
         self.ble_gatt: Optional[BeeBleGattServer] = None
-        self.homing_nav = ComeToMeNavigator(target_label=self.settings.follow_target_class)
+        self.homing_nav = ComeToMeNavigator(
+            target_label=self.settings.follow_target_class,
+            close_rssi_dbm=-42.0,
+        )
         self.stt: Optional[VoskListener] = None
         self.llm: Optional[LocalLLMBrain] = None
         self.stream_server: Optional[CameraStreamServer] = None
@@ -209,14 +213,14 @@ class AutonomousCar:
 
     def _has_wifi(self) -> bool:
         try:
-            snap = self.health.snapshot() if self.health is not None else {}
+            snap = self.health.latest() if self.health is not None else {}
             w = snap.get("wifi") or {}
-            return w.get("state") == "connected" or w.get("rssi_dbm") is not None
+            return bool(w.get("ssid")) or (w.get("state") == "up" and w.get("rssi_dbm") is not None)
         except Exception:
-            return True
+            return False
 
     def _is_bt_only(self, via: str = "") -> bool:
-        return via == "bt" or not self._has_wifi()
+        return not self._has_wifi()
 
     def _on_tts_speaking(self, speaking: bool) -> None:
         if self.stt is not None:
@@ -425,20 +429,24 @@ class AutonomousCar:
         self._ai_thread = threading.Thread(target=self._ai_worker, name="ai-worker", daemon=True)
         self._ai_thread.start()
 
-        # Start BLE GATT server ('Bee-Car') so any phone connects directly with zero Wi-Fi setup
-        try:
-            gatt = BeeBleGattServer(
-                command_handler=self._handle_api_command,
-                status_provider=self._get_status,
-                on_phone_connected=lambda mac, name: self.ble_tracker.bind_target(mac=mac, name=name),
-                on_rssi=lambda mac, name, rssi: self.ble_tracker.ingest_sample(mac, name, rssi, connected=True),
-                local_name="Bee-Car",
-                http_port=self._stream_port,
-            )
-            if gatt.start():
-                self.ble_gatt = gatt
-        except Exception as exc:
-            print(f"[WARN] BLE GATT server unavailable: {exc}")
+        # Start direct Car Wi-Fi AP RSSI tracker (zero-Bluetooth 'Come to Me').
+        self.wifi_ap_tracker.start()
+
+        # Bluetooth is disabled by default; set BEE_ENABLE_BT=1 only if legacy BLE/RFCOMM is needed.
+        if os.environ.get("BEE_ENABLE_BT") == "1":
+            try:
+                gatt = BeeBleGattServer(
+                    command_handler=self._handle_api_command,
+                    status_provider=self._get_status,
+                    on_phone_connected=lambda mac, name: self.ble_tracker.bind_target(mac=mac, name=name),
+                    on_rssi=lambda mac, name, rssi: self.ble_tracker.ingest_sample(mac, name, rssi, connected=True),
+                    local_name="Bee-Car",
+                    http_port=self._stream_port,
+                )
+                if gatt.start():
+                    self.ble_gatt = gatt
+            except Exception as exc:
+                print(f"[WARN] BLE GATT server unavailable: {exc}")
 
         self.health.start()
 
@@ -527,6 +535,9 @@ class AutonomousCar:
         self._last_hw_flags_t = now
         esp = self.esp32.latest() if self.esp32 is not None else None
         esp_ok = self.esp32 is not None and self.esp32.connected
+        h_snap = self.health.latest() if self.health is not None else {}
+        w_info = h_snap.get("wifi") or {}
+        has_inet = bool(w_info.get("ssid")) or (w_info.get("state") == "up" and w_info.get("rssi_dbm") is not None)
         self._hw_flags_cache = {
             "ESP32-D": esp_ok,
             "Camera": self.camera is not None and self.camera.connected,
@@ -545,7 +556,8 @@ class AutonomousCar:
             "Piper TTS": self.voice.piper_available,
             "GPS": self.gps is not None,
             "Compass": self.compass is not None,
-            "BLE Beacon": bool(self.ble_gatt and self.ble_gatt.active),
+            "Car Wi-Fi AP": Path("/sys/class/net/ap0").exists(),
+            "Internet Wi-Fi": has_inet,
         }
         return self._hw_flags_cache
 
@@ -630,18 +642,18 @@ class AutonomousCar:
         saf_str = "bypassed" if getattr(self, "_safety_bypass", False) else "active"
         lt = getattr(self, "_lights", {"headlights": "auto", "hazard": False, "underglow": "off"})
         lt_str = f"lights hl={lt['headlights']}, haz={'on' if lt['hazard'] else 'off'}, under={lt['underglow']}"
-        bt_str = ""
-        bt = getattr(self, "ble_tracker", None)
-        if bt is not None:
-            ti = bt.target_info()
-            if ti.get("name") or ti.get("mac"):
+        ap_str = ""
+        ap_tr = getattr(self, "wifi_ap_tracker", None)
+        if ap_tr is not None:
+            ti = ap_tr.target_info()
+            if ti.get("clients") or ti.get("mac"):
                 rssi = ti.get("rssi_dbm")
-                bt_str = f"; phone {ti.get('name') or ti.get('mac')} {f'{rssi}dBm' if rssi is not None else 'scanning'}"
+                ap_str = f"; phone direct Wi-Fi {f'{rssi}dBm' if rssi is not None else 'connected'}"
         return (
             f"time {now_str}; {cam_str}; front {ahead}{rear_str}; "
             f"door {'open' if t['door_open'] else 'closed'}; mode {t['mode']}; "
             f"speed {spd_pct}%; power {pwr_prof}; safety {saf_str}; {lt_str}"
-            f"{batt_str}{temp_str}{mus_str}{t_str}{bt_str}; ESP32-D {esp_str}"
+            f"{batt_str}{temp_str}{mus_str}{t_str}{ap_str}; ESP32-D {esp_str}"
         )
 
     def _save_snapshot(self) -> Optional[str]:
@@ -1124,16 +1136,18 @@ class AutonomousCar:
                 self._manual_mood = None
             if mode == "come_to_me":
                 self.homing_nav.reset()
-                self.ble_tracker.set_active(True)
+                self.wifi_ap_tracker.set_active(True)
             else:
-                self.ble_tracker.set_active(False)
+                self.wifi_ap_tracker.set_active(False)
             if mode == "idle" and self.motor is not None:
                 self.motor.coast()
             return {"ok": True, "mode": mode}
 
         if action == "come_to_me":
-            if data.get("mac") or data.get("name"):
-                self.ble_tracker.bind_target(mac=data.get("mac"), name=data.get("name"))
+            if data.get("_client_ip"):
+                self.wifi_ap_tracker.bind_from_ip(str(data["_client_ip"]))
+            if data.get("mac") or data.get("ip"):
+                self.wifi_ap_tracker.bind_target(mac=data.get("mac"), ip=data.get("ip"))
             if "lat" in data and "lon" in data:
                 try:
                     with self._state_lock:
@@ -1143,8 +1157,8 @@ class AutonomousCar:
                     pass
             self.power.note_activity()
             res = self._handle_api_command("mode", {"mode": "come_to_me"})
-            self._announce_event("Car", "On my way! Tracing your signal and watching for obstacles.", beep_hz=880.0)
-            return {**res, "target": self.ble_tracker.target_info()}
+            self._announce_event("Car", "On my way! Tracing your Wi-Fi signal and watching for obstacles.", beep_hz=880.0)
+            return {**res, "target": self.wifi_ap_tracker.target_info()}
 
         if action == "ble_devices":
             if data.get("scan", True):
@@ -1405,8 +1419,15 @@ class AutonomousCar:
             return {
                 "ok": True,
                 "wifi": st.get("wifi") or {},
+                "ap": st.get("ap") or {},
                 "last_result": st.get("wifi_last_result") or {},
             }
+
+        if action == "wifi_disconnect":
+            sc, res = self._call_agent("POST", "/wifi/disconnect", body={}, timeout=20.0)
+            if sc >= 400:
+                return {"ok": False, "error": res.get("error", "Wi-Fi disconnect failed")}
+            return {"ok": True, "wifi": res.get("wifi") or {}}
 
         return {"ok": False, "error": f"unknown action: {action}"}
 
@@ -1602,7 +1623,7 @@ class AutonomousCar:
 
             elif mode == "come_to_me":
                 vis_steer, vis_clear = self._steer_with_camera_and_tof(dets, tof, allow_free_path=True)
-                homing_rssi = self.ble_tracker.latest_rssi(max_age_s=6.0)
+                homing_rssi = self.wifi_ap_tracker.latest_rssi(max_age_s=6.0)
                 if t0 < recover_until:
                     req_thr = -0.45
                     steer = recover_steer
@@ -1626,7 +1647,7 @@ class AutonomousCar:
                     if hcmd.arrived:
                         if self.motor is not None:
                             self.motor.brake()
-                        self.ble_tracker.set_active(False)
+                        self.wifi_ap_tracker.set_active(False)
                         with self._state_lock:
                             self._mode = "idle"
                         self._announce_event("Car", "I'm here! Need anything?", beep_hz=1046.0)
@@ -1856,6 +1877,11 @@ class AutonomousCar:
                     priority=True,
                 )
 
+            h_latest = self.health.latest()
+            w_latest = h_latest.get("wifi") or {}
+            has_inet = bool(w_latest.get("ssid")) or (w_latest.get("state") == "up" and w_latest.get("rssi_dbm") is not None)
+            ap_clients = self.wifi_ap_tracker.connected_clients()
+            ap_rssi = self.wifi_ap_tracker.latest_rssi(max_age_s=10.0)
             with self._state_lock:
                 self._telemetry = {
                     "mode": mode,
@@ -1872,7 +1898,7 @@ class AutonomousCar:
                     "door_open": door_open,
                     "reason": reason,
                     "mood": mood,
-                    "health": self.health.latest(),
+                    "health": h_latest,
                     "hardware": self._hardware_flags(),
                     "detections": [
                         {"label": d.label, "conf": round(d.confidence, 2), "x": round(d.center_x_norm, 2)}
@@ -1906,7 +1932,19 @@ class AutonomousCar:
                     "homing": {
                         "stage": homing_stage,
                         "rssi_dbm": round(homing_rssi, 1) if homing_rssi is not None else None,
-                        "target": self.ble_tracker.target_info(),
+                        "source": "car_wifi",
+                        "target": self.wifi_ap_tracker.target_info(),
+                    },
+                    "internet_wifi": {
+                        "connected": has_inet,
+                        "ssid": w_latest.get("ssid"),
+                        "rssi_dbm": w_latest.get("rssi_dbm"),
+                    },
+                    "car_ap": {
+                        "ssid": "Bee-Car-WiFi",
+                        "ip": "10.42.0.1",
+                        "clients": len(ap_clients),
+                        "rssi_dbm": round(ap_rssi, 1) if ap_rssi is not None else None,
                     },
                     "ai_model": self._ai_size,
                     "drive_speed": drive_speed,
@@ -2022,6 +2060,7 @@ class AutonomousCar:
             self.compass.close()
         if self.ble_gatt is not None:
             self.ble_gatt.stop()
+        self.wifi_ap_tracker.stop()
         self.ble_tracker.stop()
         if self.vision_worker is not None:
             self.vision_worker.stop()
