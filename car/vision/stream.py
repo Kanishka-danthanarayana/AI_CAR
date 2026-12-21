@@ -1619,12 +1619,21 @@ _PHONE_HTML = """<!doctype html>
     .hw.off { border-color:rgba(239,68,68,.28); color:#fca5a5; opacity:.82; }
     .hw .mini { border:1px solid var(--border2); background:var(--card2); color:var(--text); border-radius:5px; padding:1px 5px; font-size:9px; }
 
-    /* Car Tab 1/3 Camera + 2/3 Animation Split */
-    .car-split { flex:1; min-height:0; display:flex; flex-direction:column; gap:6px; overflow:hidden; }
+    /* Car Tab Resizable Camera + Animation Split (default 1/3 + 2/3) */
+    .car-split { flex:1; min-height:0; display:flex; flex-direction:column; gap:0; overflow:hidden; }
     .car-split-cam { flex:1 1 0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
     .car-split-anim { flex:2 1 0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
     .car-split-cam .cam { flex:1; min-height:0; }
     .car-split-anim .carview { flex:1; min-height:0; }
+    .car-split-bar {
+      flex:none; height:14px; display:flex; align-items:center; justify-content:center;
+      cursor:ns-resize; touch-action:none; user-select:none; -webkit-user-select:none;
+    }
+    .car-split-bar::before {
+      content:""; width:44px; height:4px; border-radius:99px;
+      background:var(--border2); transition:background .15s, width .15s;
+    }
+    .car-split-bar.dragging::before { background:var(--accent2); width:64px; }
 
     /* Live RS7 SVG (fills 2/3 Car tab split) */
     .carview {
@@ -1658,13 +1667,14 @@ _PHONE_HTML = """<!doctype html>
 
     /* Interactive Side Manual Controls & Synced Bottom Bar */
     .car-side {
-      position:absolute; top:50%; transform:translateY(-50%); z-index:6;
-      display:flex; flex-direction:column; gap:4px;
+      position:absolute; top:4px; bottom:4px; z-index:6;
+      display:flex; flex-direction:column; justify-content:center; gap:3px;
+      max-height:calc(100% - 8px);
     }
     .car-side.left { left:6px; }
     .car-side.right { right:6px; }
     .car-fab {
-      min-width:50px; height:28px; padding:0 7px; border-radius:8px;
+      flex:0 1 28px; min-height:16px; min-width:50px; padding:0 7px; border-radius:8px;
       font-size:9.5px; font-weight:800; letter-spacing:.02em;
       background:rgba(15,23,42,.74); border:1px solid rgba(148,163,184,.32); color:#e2e8f0;
       backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; gap:3px;
@@ -1828,9 +1838,9 @@ _PHONE_HTML = """<!doctype html>
         </div>
       </div>
 
-      <div class="car-split">
+      <div class="car-split" id="carSplit">
         <!-- Top 1/3: Live Camera -->
-        <div class="card car-split-cam" style="padding:6px 8px;">
+        <div class="card car-split-cam" id="carSplitCam" style="padding:6px 8px;">
           <div class="card-h" style="margin-bottom:4px;">
             <h2>Camera</h2><span class="sub">YOLO</span>
             <div class="r">
@@ -1850,8 +1860,10 @@ _PHONE_HTML = """<!doctype html>
           </div>
         </div>
 
+        <div class="car-split-bar" id="carSplitBar" role="separator" aria-label="Resize camera and car animation"></div>
+
         <!-- Bottom 2/3: Interactive Audi RS7 Animation + Joystick -->
-        <div class="card car-split-anim" style="padding:6px 8px;">
+        <div class="card car-split-anim" id="carSplitAnim" style="padding:6px 8px;">
           <div class="card-h" style="margin-bottom:4px;gap:5px;">
             <h2>1:18 Audi RS7</h2>
             <span class="chip" id="cvSpeed" style="padding:1px 6px;font-size:9px;">0%</span>
@@ -3015,6 +3027,48 @@ _PHONE_HTML = """<!doctype html>
     carViewEl.addEventListener('lostpointercapture', stopJog);
   }
   window.addEventListener('blur', stopJog);
+
+  // Draggable horizontal split bar between Camera & Audi RS7 Animation (default 1/3 + 2/3)
+  function applyCarSplit(ratio) {
+    const camPane = $('carSplitCam'), animPane = $('carSplitAnim');
+    if (!camPane || !animPane) return;
+    const r = Math.max(0.16, Math.min(0.84, Number(ratio) || (1 / 3)));
+    camPane.style.flex = `${r.toFixed(4)} 1 0`;
+    animPane.style.flex = `${(1 - r).toFixed(4)} 1 0`;
+  }
+  const carSplitBar = $('carSplitBar'), carSplitEl = $('carSplit');
+  if (carSplitBar && carSplitEl) {
+    let splitPid = null;
+    applyCarSplit(1 / 3);
+    const updateSplitFromPtr = e => {
+      const rect = carSplitEl.getBoundingClientRect();
+      const avail = rect.height - carSplitBar.offsetHeight;
+      if (avail <= 0) return;
+      const topH = e.clientY - rect.top - (carSplitBar.offsetHeight / 2);
+      applyCarSplit(topH / avail);
+    };
+    const endSplit = e => {
+      if (splitPid !== null && e.pointerId !== undefined && e.pointerId !== splitPid) return;
+      splitPid = null;
+      carSplitBar.classList.remove('dragging');
+    };
+    carSplitBar.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      splitPid = e.pointerId;
+      carSplitBar.classList.add('dragging');
+      try { carSplitBar.setPointerCapture(e.pointerId); } catch (_) {}
+      updateSplitFromPtr(e);
+    });
+    carSplitBar.addEventListener('pointermove', e => {
+      if (splitPid === null || e.pointerId !== splitPid) return;
+      e.preventDefault();
+      updateSplitFromPtr(e);
+    });
+    carSplitBar.addEventListener('pointerup', endSplit);
+    carSplitBar.addEventListener('pointercancel', endSplit);
+    carSplitBar.addEventListener('lostpointercapture', endSplit);
+    carSplitBar.addEventListener('dblclick', () => applyCarSplit(1 / 3));
+  }
 
   // Lights & RSSI helpers
   function applyLights(lt) {

@@ -249,6 +249,8 @@ def main() -> None:
     for tok in ("carBypassBtn", "carCtrBtn", "carHazBtn", "carHornBtn", "carGlowBtn", "carStopBtn"):
         assert tok in right_side, f"Missing {tok} in right car-side"
     assert ".car-fab.active" in phone_html
+    for tok in ("carSplitBar", "car-split-bar", "applyCarSplit"):
+        assert tok in phone_html, f"Missing {tok} in _PHONE_HTML"
 
     print("All homing tests passed!")
 
