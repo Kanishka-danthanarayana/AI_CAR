@@ -241,6 +241,14 @@ def main() -> None:
     ):
         assert token in phone_html, f"Missing {token} in _PHONE_HTML"
     assert 'id="frontMm"' not in phone_html, "Removed ToF strip should not remain in _PHONE_HTML"
+    # 14. v1.18 car modes on left side, Bypass/Ctr/Haz/Horn/Glow/Stop on right side
+    left_side = phone_html.split('<div class="car-side left">', 1)[1].split("</div>", 1)[0]
+    right_side = phone_html.split('<div class="car-side right">', 1)[1].split("</div>", 1)[0]
+    for tok in ("btnIdle", "btnManual", "btnAuto", "btnFollow", "btnCome", "btnGps", "btnSentry"):
+        assert tok in left_side, f"Missing {tok} in left car-side"
+    for tok in ("carBypassBtn", "carCtrBtn", "carHazBtn", "carHornBtn", "carGlowBtn", "carStopBtn"):
+        assert tok in right_side, f"Missing {tok} in right car-side"
+    assert ".car-fab.active" in phone_html
 
     print("All homing tests passed!")
 

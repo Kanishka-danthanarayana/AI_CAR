@@ -1659,21 +1659,22 @@ _PHONE_HTML = """<!doctype html>
     /* Interactive Side Manual Controls & Synced Bottom Bar */
     .car-side {
       position:absolute; top:50%; transform:translateY(-50%); z-index:6;
-      display:flex; flex-direction:column; gap:6px;
+      display:flex; flex-direction:column; gap:4px;
     }
-    .car-side.left { left:7px; }
-    .car-side.right { right:7px; }
+    .car-side.left { left:6px; }
+    .car-side.right { right:6px; }
     .car-fab {
-      min-width:46px; height:34px; padding:0 8px; border-radius:10px;
-      font-size:10px; font-weight:800; letter-spacing:.02em;
+      min-width:50px; height:28px; padding:0 7px; border-radius:8px;
+      font-size:9.5px; font-weight:800; letter-spacing:.02em;
       background:rgba(15,23,42,.74); border:1px solid rgba(148,163,184,.32); color:#e2e8f0;
       backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; gap:3px;
       transition:transform .12s, background .15s, border-color .15s;
     }
     .car-fab:active { transform:scale(.93); }
+    .car-fab.active { background:var(--accent); border-color:var(--accent2); color:#fff; box-shadow:0 2px 10px rgba(76,141,255,.35); }
     .car-fab.on { background:rgba(76,141,255,.38); border-color:#60a5fa; color:#fff; }
     .car-fab.horn {
-      height:44px; background:rgba(245,158,11,.24);
+      height:32px; background:rgba(245,158,11,.24);
       border-color:rgba(251,191,36,.72); color:#fde68a;
     }
     .car-fab.horn.on { background:rgba(245,158,11,.5); border-color:#fde68a; color:#fff; }
@@ -1726,8 +1727,8 @@ _PHONE_HTML = """<!doctype html>
       background:radial-gradient(circle, rgba(96,165,250,.68) 0%, rgba(76,141,255,.30) 72%);
     }
     .joy-hud {
-      position:absolute; top:8px; right:8px; pointer-events:none;
-      font-size:9.5px; font-weight:700; color:#cbd5e1;
+      position:absolute; top:6px; left:50%; transform:translateX(-50%); pointer-events:none;
+      font-size:9px; font-weight:700; color:#cbd5e1; white-space:nowrap;
       background:rgba(11,13,17,.58); border:1px solid rgba(148,163,184,.24);
       border-radius:999px; padding:2px 8px;
     }
@@ -1955,12 +1956,19 @@ _PHONE_HTML = """<!doctype html>
               <text id="cliffLabel" x="130" y="294" text-anchor="middle" class="svgtxt">--</text>
             </svg>
             <div class="car-side left">
-              <button type="button" class="car-fab" id="carBypassBtn" onclick="toggleCarBypass()">Bypass</button>
-              <button type="button" class="car-fab" id="carCtrBtn" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
-              <button type="button" class="car-fab" id="carHazBtn" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
+              <button type="button" class="car-fab" id="btnIdle" onclick="setMode('idle')">Idle</button>
+              <button type="button" class="car-fab" id="btnManual" onclick="setMode('manual')">Manual</button>
+              <button type="button" class="car-fab" id="btnAuto" onclick="setMode('autonomous')">Auto AI</button>
+              <button type="button" class="car-fab" id="btnFollow" onclick="setMode('follow')">Follow</button>
+              <button type="button" class="car-fab" id="btnCome" onclick="callBeeToMe()">Come</button>
+              <button type="button" class="car-fab" id="btnGps" onclick="setMode('gps_follow')">GPS</button>
+              <button type="button" class="car-fab" id="btnSentry" onclick="setMode('sentry')">Sentry</button>
             </div>
             <div class="car-side right">
               <button type="button" class="car-fab horn" id="carHornBtn" onclick="triggerHorn()">Horn</button>
+              <button type="button" class="car-fab" id="carBypassBtn" onclick="toggleCarBypass()">Bypass</button>
+              <button type="button" class="car-fab" id="carCtrBtn" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
+              <button type="button" class="car-fab" id="carHazBtn" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
               <button type="button" class="car-fab" id="carGlowBtn" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Glow</button>
               <button type="button" class="car-fab danger" id="carStopBtn" onclick="sendEstop()">Stop</button>
             </div>
@@ -1988,19 +1996,6 @@ _PHONE_HTML = """<!doctype html>
               <option value="sleeping">Mood: Sleep</option>
             </select>
           </div>
-        </div>
-      </div>
-
-      <div class="card" style="padding:5px 7px;">
-        <div class="modes-grid">
-          <button id="btnIdle" onclick="setMode('idle')">Idle</button>
-          <button id="btnManual" onclick="setMode('manual')">Manual</button>
-          <button id="btnAuto" onclick="setMode('autonomous')">Auto AI</button>
-          <button id="btnFollow" onclick="setMode('follow')">Follow</button>
-          <button id="btnCome" onclick="callBeeToMe()">Come</button>
-          <button id="btnGps" onclick="setMode('gps_follow')">GPS</button>
-          <button id="btnSentry" onclick="setMode('sentry')">Sentry</button>
-          <button class="danger" onclick="sendEstop()">Stop</button>
         </div>
       </div>
     </section>
