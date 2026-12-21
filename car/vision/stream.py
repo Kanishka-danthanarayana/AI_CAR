@@ -1027,8 +1027,9 @@ _DASHBOARD_HTML = """<!doctype html>
       carCaption.textContent = `${modeNames[d.mode] || d.mode || '--'}${d.door_open ? ' · door open' : ''}`;
     }
 
-    // Laptop speaker: play every clip + web music stream when Laptop speaker is On
-    let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') === '1';
+    // Laptop speaker: default ON — play every clip + web music stream unless user turns it off
+    let laptopSpeakerOn = localStorage.getItem('laptopSpeaker') !== '0';
+    let laptopMicWanted = localStorage.getItem('laptopMic') !== '0';
     let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
     let webMusicGen = 0, webMusicAutoTriedGen = 0, webMusicUnlocked = false, webMusicBlocked = false;
     let ttsDuckCount = 0, targetMusicVol = 0.8, lastServerPaused = false;
@@ -1078,6 +1079,9 @@ _DASHBOARD_HTML = """<!doctype html>
 
     function unlockWebAudio() {
       if (laptopSpeakerOn) ensureAudioCtx();
+      if (laptopMicWanted && !micStream && window.isSecureContext && navigator.mediaDevices) {
+        startLaptopMic(true);
+      }
       if (!webMusicEl) return;
       if (webMusicBlocked && webMusicEl.getAttribute('src') && webMusicEl.paused) {
         webMusicEl.play().then(() => {
@@ -1277,26 +1281,30 @@ _DASHBOARD_HTML = """<!doctype html>
       audioLoopRunning = false;
     }
 
-    // Laptop mic: stream 16 kHz mono PCM to the car's speech recognizer
-    let micStream = null, micCtx = null, micQueue = [], micSending = false, micErrAt = 0;
-    async function toggleLaptopMic() {
-      unlockWebAudio();
-      if (micStream) { stopLaptopMic(); return; }
+    // Laptop mic: default ON — stream 16 kHz mono PCM to the car's speech recognizer
+    let micStream = null, micCtx = null, micQueue = [], micSending = false, micErrAt = 0, micStarting = false;
+    async function startLaptopMic(silent = false) {
+      if (micStream || micStarting) return;
       if (!window.isSecureContext || !navigator.mediaDevices) {
-        const url = `https://${location.hostname}:8443/`;
-        if (confirm(`Browsers only allow the microphone on the secure page.\\n\\nOpen ${url} now? The first time, accept the certificate warning (Advanced > Continue).`))
-          location.href = url;
+        if (!silent) {
+          const url = `https://${location.hostname}:8443/`;
+          if (confirm(`Browsers only allow the microphone on the secure page.\\n\\nOpen ${url} now? The first time, accept the certificate warning (Advanced > Continue).`))
+            location.href = url;
+        }
         return;
       }
+      micStarting = true;
       try {
         micStream = await navigator.mediaDevices.getUserMedia({
           audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}
         });
       } catch (e) {
         micStream = null;
-        alert('Could not use the microphone: ' + e.message);
+        micStarting = false;
+        if (!silent) alert('Could not use the microphone: ' + e.message);
         return;
       }
+      micStarting = false;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       try { micCtx = new AudioCtx({sampleRate: 16000}); }
       catch (e) { micCtx = new AudioCtx(); }
@@ -1345,6 +1353,18 @@ _DASHBOARD_HTML = """<!doctype html>
       micStream.getTracks().forEach(t => t.addEventListener('ended', stopLaptopMic));
       paintAudioButtons();
     }
+    async function toggleLaptopMic() {
+      unlockWebAudio();
+      if (micStream) {
+        laptopMicWanted = false;
+        localStorage.setItem('laptopMic', '0');
+        stopLaptopMic();
+        return;
+      }
+      laptopMicWanted = true;
+      localStorage.setItem('laptopMic', '1');
+      await startLaptopMic(false);
+    }
     function stopLaptopMic() {
       if (micStream) micStream.getTracks().forEach(t => t.stop());
       if (micCtx) micCtx.close();
@@ -1377,6 +1397,7 @@ _DASHBOARD_HTML = """<!doctype html>
 
     paintAudioButtons();
     if (laptopSpeakerOn) audioLoop();
+    if (laptopMicWanted && window.isSecureContext && navigator.mediaDevices) startLaptopMic(true);
     setInterval(refresh, 250);
     refresh();
   </script>
@@ -3232,8 +3253,9 @@ _PHONE_HTML = """<!doctype html>
     $('carCaption').textContent = `${modeNames[d.mode] || d.mode || '--'}${d.door_open ? ' · door open' : ''}`;
   }
 
-  // Phone Speaker (TTS + Alerts + Music Ducking)
-  let phoneSpeakerOn = localStorage.getItem('phoneSpeaker') === '1';
+  // Phone Speaker: default ON (TTS + Alerts + Music Ducking)
+  let phoneSpeakerOn = localStorage.getItem('phoneSpeaker') !== '0';
+  let phoneMicWanted = localStorage.getItem('phoneMic') !== '0';
   let audioCtx = null, audioSeq = -1, audioLoopRunning = false;
   let webMusicGen = 0, webMusicAutoTriedGen = 0, webMusicUnlocked = false, webMusicBlocked = false;
   let ttsDuckCount = 0, targetMusicVol = 0.8, lastServerPaused = false;
@@ -3258,6 +3280,7 @@ _PHONE_HTML = """<!doctype html>
   }
   function unlockWebAudio() {
     if (phoneSpeakerOn) ensureAudioCtx();
+    if (phoneMicWanted && isHttp && !nativeMicOn && !micStream) startPhoneMicAuto();
     if (webMusicBlocked && webMusicEl.getAttribute('src') && webMusicEl.paused) {
       webMusicEl.play().then(() => { webMusicBlocked = false; musicHintEl.style.display = 'none'; }).catch(() => {});
       return;
@@ -3406,35 +3429,32 @@ _PHONE_HTML = """<!doctype html>
     $('chatBox').scrollTop = $('chatBox').scrollHeight;
     sendCmd('chat', {text: t});
   };
-  async function togglePhoneMic() {
-    unlockWebAudio();
-    if (hasNativeBle() && (window.BeeNativeBle.startWifiMic || window.BeeNativeBle.startBleVoice)) {
-      if (nativeMicOn) {
-        try { window.BeeNativeBle.stopMic(); } catch (_) {}
-        nativeMicOn = false; nativeMicMsg = '';
-        $('micBtn').style.boxShadow = '';
-        paintAudioButtons();
-        return;
-      }
-      if (wifiOk && isHttp && window.BeeNativeBle.startWifiMic) {
-        window.BeeNativeBle.startWifiMic();
-      } else if (window.BeeNativeBle.startBleVoice) {
-        window.BeeNativeBle.startBleVoice();
-      }
-      return;
-    }
-    if (micStream) { stopPhoneMic(); return; }
+  window.onNativeMicPermissionGranted = () => {
+    if (phoneMicWanted && isHttp && !nativeMicOn) startPhoneMicAuto();
+  };
+  let phoneMicStarting = false;
+  async function startPhoneBrowserMic(silent = false) {
+    if (micStream || phoneMicStarting) return;
     if (!window.isSecureContext || !navigator.mediaDevices) {
-      const url = `https://${location.hostname}:8443/phone`;
-      if (confirm(`Browser mic requires HTTPS.\n\nOpen ${url} now? (Or install BeeCar.apk for native mic & Bluetooth voice.)`))
-        location.href = url;
+      if (!silent) {
+        const url = `https://${location.hostname}:8443/phone`;
+        if (confirm(`Browser mic requires HTTPS.\n\nOpen ${url} now? (Or install BeeCar.apk for native mic & Bluetooth voice.)`))
+          location.href = url;
+      }
       return;
     }
+    phoneMicStarting = true;
     try {
       micStream = await navigator.mediaDevices.getUserMedia({
         audio: {channelCount:1, echoCancellation:true, noiseSuppression:true, autoGainControl:true}
       });
-    } catch (e) { micStream = null; alert('Mic error: ' + e.message); return; }
+    } catch (e) {
+      micStream = null;
+      phoneMicStarting = false;
+      if (!silent) alert('Mic error: ' + e.message);
+      return;
+    }
+    phoneMicStarting = false;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     try { micCtx = new AudioCtx({sampleRate:16000}); } catch (_) { micCtx = new AudioCtx(); }
     if (micCtx.state === 'suspended') await micCtx.resume();
@@ -3472,6 +3492,47 @@ _PHONE_HTML = """<!doctype html>
     src.connect(node); node.connect(micCtx.destination);
     micStream.getTracks().forEach(t => t.addEventListener('ended', stopPhoneMic));
     paintAudioButtons();
+  }
+  function startPhoneMicAuto() {
+    if (!phoneMicWanted || !isHttp || nativeMicOn || micStream) return;
+    if (hasNativeBle() && window.BeeNativeBle.startWifiMic) {
+      window.BeeNativeBle.startWifiMic();
+      return;
+    }
+    if (window.isSecureContext && navigator.mediaDevices) {
+      startPhoneBrowserMic(true);
+    }
+  }
+  async function togglePhoneMic() {
+    unlockWebAudio();
+    if (hasNativeBle() && (window.BeeNativeBle.startWifiMic || window.BeeNativeBle.startBleVoice)) {
+      if (nativeMicOn) {
+        phoneMicWanted = false;
+        localStorage.setItem('phoneMic', '0');
+        try { window.BeeNativeBle.stopMic(); } catch (_) {}
+        nativeMicOn = false; nativeMicMsg = '';
+        $('micBtn').style.boxShadow = '';
+        paintAudioButtons();
+        return;
+      }
+      phoneMicWanted = true;
+      localStorage.setItem('phoneMic', '1');
+      if (wifiOk && isHttp && window.BeeNativeBle.startWifiMic) {
+        window.BeeNativeBle.startWifiMic();
+      } else if (window.BeeNativeBle.startBleVoice) {
+        window.BeeNativeBle.startBleVoice();
+      }
+      return;
+    }
+    if (micStream) {
+      phoneMicWanted = false;
+      localStorage.setItem('phoneMic', '0');
+      stopPhoneMic();
+      return;
+    }
+    phoneMicWanted = true;
+    localStorage.setItem('phoneMic', '1');
+    await startPhoneBrowserMic(false);
   }
   function stopPhoneMic() {
     if (micStream) micStream.getTracks().forEach(t => t.stop());
@@ -3706,6 +3767,7 @@ _PHONE_HTML = """<!doctype html>
   if (phoneSpeakerOn && isHttp) audioLoop();
   if (isHttp) {
     if (activeTab === 'tab-drive' && !document.hidden) reconnectCam(0);
+    setTimeout(startPhoneMicAuto, 350);
     refresh();
     setInterval(refresh, isBtTunnel ? 850 : 650);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});

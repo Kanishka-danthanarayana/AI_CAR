@@ -222,6 +222,11 @@ def main() -> None:
         assert token in main_java, f"Missing {token} in MainActivity.java"
     assert "https://\" + finalHost" not in main_java and "https://\" + clean" not in main_java, "MainActivity should load HTTP_PORT for WebView"
 
+    # 12. v1.15 default-ON speaker & mic regression checks
+    for token in ("phoneSpeaker') !== '0'", "laptopSpeaker') !== '0'", "startPhoneMicAuto", "startLaptopMic(true)"):
+        assert token in stream_src, f"Missing {token} in car/vision/stream.py"
+    assert "onRequestPermissionsResult" in main_java and "onNativeMicPermissionGranted" in main_java
+
     print("All homing tests passed!")
 
 

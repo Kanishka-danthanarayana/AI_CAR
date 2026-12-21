@@ -877,8 +877,7 @@ public class MainActivity extends Activity {
     private boolean startMicInternal() {
         stopMicInternal();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
-            emitMicState(false, 0f, "Allow Microphone permission and tap Mic again.");
+            emitMicState(false, 0f, "Allow Microphone permission to start mic.");
             return false;
         }
         final int sampleRate = 16000;
@@ -1402,6 +1401,23 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void updateApp() { mainHandler.post(() -> startAppUpdateInternal()); }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_PERMS || permissions == null || grantResults == null) return;
+        for (int i = 0; i < permissions.length && i < grantResults.length; i++) {
+            if (Manifest.permission.RECORD_AUDIO.equals(permissions[i])
+                    && grantResults[i] == PackageManager.PERMISSION_GRANTED) {
+                mainHandler.post(() -> {
+                    if (webView != null && !destroyed) {
+                        webView.evaluateJavascript("window.onNativeMicPermissionGranted&&window.onNativeMicPermissionGranted();", null);
+                    }
+                });
+                break;
+            }
+        }
     }
 
     @SuppressWarnings("deprecation")
