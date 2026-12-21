@@ -95,11 +95,10 @@
     .zoom-canvas {
       width: 100%; height: 100%;
       display: flex; align-items: center; justify-content: center;
-      transform-origin: 0 0; will-change: transform;
     }
-    .zoom-canvas.anim { transition: transform 0.18s ease-out; }
     .svg-stage svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }
     .svg-stage.panning { cursor: grabbing; }
+    .pin-lbl { paint-order: stroke; stroke: #070b12; stroke-width: 3.2px; stroke-linejoin: round; font-weight: 600; }
 
     .wire { fill: none; stroke-width: 2.2; stroke-linecap: round; opacity: 0.78; transition: opacity 0.16s, stroke-width 0.16s; cursor: pointer; }
     .wire.dim { opacity: 0.07; }
@@ -202,6 +201,7 @@
         <button class="zoom-btn active" data-zoom="fit" onclick="setZoom('fit')">Fit</button>
         <button class="zoom-btn" data-zoom="150" onclick="setZoom('150')">1.5×</button>
         <button class="zoom-btn" data-zoom="200" onclick="setZoom('200')">2×</button>
+        <button class="zoom-btn" data-zoom="350" onclick="setZoom('350')">3.5×</button>
       </div>
       <button class="pill" onclick="resetFilter()">Reset</button>
       <a class="pill" href="/" onclick="if(history.length>1){history.back();return false;}">← App</a>
@@ -245,7 +245,7 @@
       </div>
       <div class="svg-stage" data-zoom-stage>
         <div class="zoom-canvas">
-          <svg id="schematic" viewBox="0 0 1760 1320" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"></svg>
+          <svg id="schematic" viewBox="0 0 1760 1320" preserveAspectRatio="xMidYMid meet" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" xmlns="http://www.w3.org/2000/svg"></svg>
         </div>
       </div>
     </section>
@@ -1072,13 +1072,13 @@ function buildOrangePi() {
     const cL = COLORS[o.type] || "#475569";
     el("circle", { cx: colL, cy, r: 7.5, fill: o.type === "FREE" ? "#1b2436" : cL, stroke: "#0a101d", "stroke-width": 1.4, class: "pin-dot" }, g);
     el("text", { x: colL, y: cy + 3.2, "text-anchor": "middle", fill: o.type === "FREE" ? "#64748b" : "#050a12", "font-size": 8.6, "font-weight": 700 }, g).textContent = o.p;
-    el("text", { x: colL - 11, y: cy + 3.2, "text-anchor": "end", fill: o.type === "FREE" ? "#475569" : "#e2e8f0", "font-size": 9.8, "font-family": "monospace" }, g).textContent = o.name;
+    el("text", { x: colL - 11, y: cy + 3.2, "text-anchor": "end", class: o.type === "FREE" ? "" : "pin-lbl", fill: o.type === "FREE" ? "#475569" : "#f1f5f9", "font-size": 9.8, "font-family": "monospace" }, g).textContent = o.name;
     pinCoords[`opi.pin${o.p}`] = { x: colL - 7.5, y: cy, side: "left", info: `Pi Pin ${o.p} (${o.name}): ${o.assign}` };
 
     const cR = COLORS[e.type] || "#475569";
     el("circle", { cx: colR, cy, r: 7.5, fill: e.type === "FREE" ? "#1b2436" : cR, stroke: "#0a101d", "stroke-width": 1.4, class: "pin-dot" }, g);
     el("text", { x: colR, y: cy + 3.2, "text-anchor": "middle", fill: e.type === "FREE" ? "#64748b" : "#050a12", "font-size": 8.6, "font-weight": 700 }, g).textContent = e.p;
-    el("text", { x: colR + 11, y: cy + 3.2, "text-anchor": "start", fill: e.type === "FREE" ? "#475569" : "#e2e8f0", "font-size": 9.8, "font-family": "monospace" }, g).textContent = e.name;
+    el("text", { x: colR + 11, y: cy + 3.2, "text-anchor": "start", class: e.type === "FREE" ? "" : "pin-lbl", fill: e.type === "FREE" ? "#475569" : "#f1f5f9", "font-size": 9.8, "font-family": "monospace" }, g).textContent = e.name;
     pinCoords[`opi.pin${e.p}`] = { x: colR + 7.5, y: cy, side: "right", info: `Pi Pin ${e.p} (${e.name}): ${e.assign}` };
   }
 }
@@ -1128,14 +1128,14 @@ function buildEsp32() {
   leftList.forEach(p => {
     const col = COLORS[p.type] || "#94a3b8";
     el("circle", { cx: X, cy: p.y, r: 5.5, fill: col, stroke: "#070b12", "stroke-width": 1.4, class: "pin-dot" }, g);
-    el("text", { x: X + 11, y: p.y + 3.5, fill: "#e2e8f0", "font-size": 10.2, "font-family": "monospace" }, g).textContent = p.label;
+    el("text", { x: X + 11, y: p.y + 3.5, class: "pin-lbl", fill: "#f1f5f9", "font-size": 10.2, "font-family": "monospace" }, g).textContent = p.label;
     pinCoords[`esp.${p.id}`] = { x: X, y: p.y, side: "left", info: `ESP32-D ${p.label}` };
   });
 
   rightList.forEach(p => {
     const col = p.type === "FREE" ? "#1b2436" : (COLORS[p.type] || "#94a3b8");
     el("circle", { cx: X + W, cy: p.y, r: 5.5, fill: col, stroke: "#070b12", "stroke-width": 1.4, class: "pin-dot" }, g);
-    el("text", { x: X + W - 11, y: p.y + 3.5, "text-anchor": "end", fill: p.type === "FREE" ? "#64748b" : "#e2e8f0", "font-size": 10.2, "font-family": "monospace" }, g).textContent = p.label;
+    el("text", { x: X + W - 11, y: p.y + 3.5, "text-anchor": "end", class: p.type === "FREE" ? "" : "pin-lbl", fill: p.type === "FREE" ? "#64748b" : "#f1f5f9", "font-size": 10.2, "font-family": "monospace" }, g).textContent = p.label;
     pinCoords[`esp.${p.id}`] = { x: X + W, y: p.y, side: "right", info: `ESP32-D ${p.label}` };
   });
 
@@ -1144,7 +1144,7 @@ function buildEsp32() {
 
 function drawComponentArt(m, g) {
   const cx = m.x + m.w / 2, cy = m.y + m.h / 2 + 12;
-  const art = el("g", { opacity: 0.92, "pointer-events": "none" }, g);
+  const art = el("g", { opacity: 0.58, "pointer-events": "none" }, g);
   const id = m.id;
   if (id === "cells") {
     el("rect", { x: cx - 22, y: cy - 28, width: 66, height: 22, rx: 5, fill: "#9f1239", stroke: "#fda4af", "stroke-width": 1 }, art);
@@ -1278,7 +1278,7 @@ function buildModules() {
           const cx = arr.length === 1 ? m.x + m.w / 2 : m.x + 48 + idx * (span / (arr.length - 1));
           const cy = side === "bottom" ? m.y + m.h : m.y;
           el("circle", { cx, cy, r: 4.5, fill: m.color, stroke: "#070b12", "stroke-width": 1.2 }, g);
-          el("text", { x: cx, y: side === "bottom" ? cy - 8 : cy + 13, "text-anchor": "middle", fill: "#dbeafe", "font-size": 8.9, "font-family": "monospace" }, g).textContent = p.label;
+          el("text", { x: cx, y: side === "bottom" ? cy - 8 : cy + 13, "text-anchor": "middle", class: "pin-lbl", fill: "#f1f5f9", "font-size": 8.9, "font-family": "monospace" }, g).textContent = p.label;
           pinCoords[`${m.id}.${p.id}`] = { x: cx, y: cy, side, info: `${m.title} -> ${p.label}` };
         });
         return;
@@ -1292,7 +1292,7 @@ function buildModules() {
         el("text", {
           x: side === "left" ? cx + 9 : cx - 9, y: cy + 3.5,
           "text-anchor": side === "left" ? "start" : "end",
-          fill: "#dbeafe", "font-size": 9.3, "font-family": "monospace"
+          class: "pin-lbl", fill: "#f1f5f9", "font-size": 9.3, "font-family": "monospace"
         }, g).textContent = p.label;
         pinCoords[`${m.id}.${p.id}`] = { x: cx, y: cy, side, info: `${m.title} -> ${p.label}` };
       });
@@ -1307,7 +1307,7 @@ function buildModules() {
 
 const wireEls = [];
 function buildWires() {
-  const layer = el("g", { id: "wiresLayer" });
+  const layer = document.getElementById("wiresLayer") || el("g", { id: "wiresLayer" });
   CONNECTIONS.forEach((c, idx) => {
     const a = pinCoords[c.from], b = pinCoords[c.to];
     if (!a || !b) return;
@@ -1448,19 +1448,34 @@ function selectModule(modId) {
 
 function resetFilter() { applyCategory("all"); }
 
-const MIN_ZOOM = 1.0, MAX_ZOOM = 5.0;
+// Native Vector SVG viewBox Zoom & Pan (razor-sharp at every magnification level)
+const MIN_ZOOM = 1.0, MAX_ZOOM = 8.0;
 const zoomControllers = [];
 let activeViewId = "view-schematic";
 
+function screenToSvg(svg, clientX, clientY) {
+  const ctm = svg.getScreenCTM && svg.getScreenCTM();
+  if (!ctm) return null;
+  const pt = svg.createSVGPoint();
+  pt.x = clientX; pt.y = clientY;
+  return pt.matrixTransform(ctm.inverse());
+}
+
+function svgUnitsPerPx(st) {
+  const r = st.svg.getBoundingClientRect();
+  const vw = st.baseW / st.scale, vh = st.baseH / st.scale;
+  return Math.max(vw / Math.max(1, r.width), vh / Math.max(1, r.height));
+}
+
 function clampZoom(st) {
   if (st.scale <= 1.01) {
-    st.scale = 1.0; st.tx = 0; st.ty = 0;
+    st.scale = 1.0; st.vx = 0; st.vy = 0;
     return;
   }
-  const w = st.stage.clientWidth || 1, h = st.stage.clientHeight || 1;
-  const minTx = w * (1 - st.scale), minTy = h * (1 - st.scale);
-  st.tx = Math.min(0, Math.max(minTx, st.tx));
-  st.ty = Math.min(0, Math.max(minTy, st.ty));
+  const vw = st.baseW / st.scale, vh = st.baseH / st.scale;
+  const maxVx = Math.max(0, st.baseW - vw), maxVy = Math.max(0, st.baseH - vh);
+  st.vx = Math.min(maxVx, Math.max(0, st.vx));
+  st.vy = Math.min(maxVy, Math.max(0, st.vy));
 }
 
 function syncZoomButtons(st) {
@@ -1472,30 +1487,37 @@ function syncZoomButtons(st) {
     const z = b.dataset.zoom;
     const on = (z === "fit" && s <= 1.05) ||
       (z === "150" && Math.abs(s - 1.5) < 0.08) ||
-      (z === "200" && Math.abs(s - 2.0) < 0.08);
+      (z === "200" && Math.abs(s - 2.0) < 0.08) ||
+      (z === "350" && Math.abs(s - 3.5) < 0.12);
     b.classList.toggle("active", on);
   });
 }
 
-function applyTransform(st, animate = false) {
-  st.canvas.classList.toggle("anim", !!animate);
-  st.canvas.style.transform = `translate3d(${st.tx.toFixed(1)}px, ${st.ty.toFixed(1)}px, 0) scale(${st.scale.toFixed(4)})`;
+function applyTransform(st) {
+  const vw = st.baseW / st.scale, vh = st.baseH / st.scale;
+  st.svg.setAttribute("viewBox", `${st.vx.toFixed(2)} ${st.vy.toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`);
   if (st.pane && st.pane.id === activeViewId) syncZoomButtons(st);
 }
 
-function zoomAt(st, nextScale, focalX, focalY, animate = false) {
+function zoomAt(st, nextScale, clientX, clientY) {
   const target = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextScale));
-  const prev = st.scale;
   if (target <= 1.01) {
-    st.scale = 1.0; st.tx = 0; st.ty = 0;
-  } else {
-    const k = target / prev;
-    st.scale = target;
-    st.tx = focalX - (focalX - st.tx) * k;
-    st.ty = focalY - (focalY - st.ty) * k;
-    clampZoom(st);
+    st.scale = 1.0; st.vx = 0; st.vy = 0;
+    applyTransform(st);
+    return;
   }
-  applyTransform(st, animate);
+  const curVw = st.baseW / st.scale, curVh = st.baseH / st.scale;
+  const focal = screenToSvg(st.svg, clientX, clientY);
+  const fx = focal ? focal.x : (st.vx + curVw / 2);
+  const fy = focal ? focal.y : (st.vy + curVh / 2);
+  const rx = (fx - st.vx) / curVw;
+  const ry = (fy - st.vy) / curVh;
+  st.scale = target;
+  const newVw = st.baseW / st.scale, newVh = st.baseH / st.scale;
+  st.vx = fx - rx * newVw;
+  st.vy = fy - ry * newVh;
+  clampZoom(st);
+  applyTransform(st);
 }
 
 function activeZoomController() {
@@ -1505,24 +1527,25 @@ function activeZoomController() {
 function initZoomStages() {
   document.querySelectorAll("[data-zoom-stage]").forEach(stage => {
     const canvas = stage.querySelector(".zoom-canvas");
-    if (!canvas) return;
+    const svgEl = stage.querySelector("svg");
+    if (!canvas || !svgEl) return;
+    const vb = (svgEl.getAttribute("viewBox") || "0 0 1760 1320").trim().split(/[\s,]+/).map(Number);
+    const baseW = vb[2] || 1760, baseH = vb[3] || 1320;
     const pane = stage.closest(".v-pane");
-    const st = { stage, canvas, pane, scale: 1.0, tx: 0, ty: 0 };
+    const st = { stage, canvas, svg: svgEl, pane, baseW, baseH, scale: 1.0, vx: 0, vy: 0 };
     zoomControllers.push(st);
 
     let mode = null; // "pinch" | "pan"
-    let startDist = 1, startMidX = 0, startMidY = 0, startScale = 1, startTx = 0, startTy = 0;
-    let panX = 0, panY = 0;
+    let startDist = 1, startScale = 1, startFocal = null;
+    let panX = 0, panY = 0, startVx = 0, startVy = 0;
     let lastTapT = 0, lastTapX = 0, lastTapY = 0;
 
     const pinchMetrics = touches => {
-      const r = stage.getBoundingClientRect();
       const a = touches[0], b = touches[1];
-      const dx = b.clientX - a.clientX, dy = b.clientY - a.clientY;
       return {
-        dist: Math.max(10, Math.hypot(dx, dy)),
-        midX: (a.clientX + b.clientX) / 2 - r.left,
-        midY: (a.clientY + b.clientY) / 2 - r.top
+        dist: Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY)),
+        midX: (a.clientX + b.clientX) / 2,
+        midY: (a.clientY + b.clientY) / 2
       };
     };
 
@@ -1531,9 +1554,9 @@ function initZoomStages() {
         e.preventDefault();
         mode = "pinch";
         const m = pinchMetrics(e.touches);
-        startDist = m.dist; startMidX = m.midX; startMidY = m.midY;
-        startScale = st.scale; startTx = st.tx; startTy = st.ty;
-        st.canvas.classList.remove("anim");
+        startDist = m.dist;
+        startScale = st.scale;
+        startFocal = screenToSvg(st.svg, m.midX, m.midY);
       } else if (e.touches.length === 1) {
         const t = e.touches[0];
         const now = Date.now();
@@ -1541,8 +1564,7 @@ function initZoomStages() {
         lastTapT = now; lastTapX = t.clientX; lastTapY = t.clientY;
         if (isDouble) {
           e.preventDefault();
-          const r = stage.getBoundingClientRect();
-          zoomAt(st, st.scale > 1.05 ? 1.0 : 2.2, t.clientX - r.left, t.clientY - r.top, true);
+          zoomAt(st, st.scale > 1.05 ? 1.0 : 2.8, t.clientX, t.clientY);
           mode = null;
           lastTapT = 0;
           return;
@@ -1550,7 +1572,7 @@ function initZoomStages() {
         // Do not preventDefault here so single-tap wire/module inspection continues working.
         mode = "pan";
         panX = t.clientX; panY = t.clientY;
-        startTx = st.tx; startTy = st.ty;
+        startVx = st.vx; startVy = st.vy;
       }
     }, { passive: false });
 
@@ -1560,47 +1582,53 @@ function initZoomStages() {
         if (mode !== "pinch") {
           mode = "pinch";
           const init = pinchMetrics(e.touches);
-          startDist = init.dist; startMidX = init.midX; startMidY = init.midY;
-          startScale = st.scale; startTx = st.tx; startTy = st.ty;
+          startDist = init.dist;
+          startScale = st.scale;
+          startFocal = screenToSvg(st.svg, init.midX, init.midY);
         }
         const m = pinchMetrics(e.touches);
         const nextScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, startScale * (m.dist / startDist)));
-        const k = nextScale / startScale;
+        const r = st.svg.getBoundingClientRect();
+        const newVw = st.baseW / nextScale, newVh = st.baseH / nextScale;
+        const upp = Math.max(newVw / Math.max(1, r.width), newVh / Math.max(1, r.height));
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const fx = startFocal ? startFocal.x : (st.baseW / 2);
+        const fy = startFocal ? startFocal.y : (st.baseH / 2);
         st.scale = nextScale;
-        st.tx = m.midX - (startMidX - startTx) * k;
-        st.ty = m.midY - (startMidY - startTy) * k;
+        st.vx = fx - newVw / 2 - (m.midX - cx) * upp;
+        st.vy = fy - newVh / 2 - (m.midY - cy) * upp;
         clampZoom(st);
-        applyTransform(st, false);
+        applyTransform(st);
       } else if (mode === "pan" && e.touches.length === 1 && st.scale > 1.01) {
         e.preventDefault();
         const t = e.touches[0];
-        st.tx = startTx + (t.clientX - panX);
-        st.ty = startTy + (t.clientY - panY);
+        const upp = svgUnitsPerPx(st);
+        st.vx = startVx - (t.clientX - panX) * upp;
+        st.vy = startVy - (t.clientY - panY) * upp;
         clampZoom(st);
-        applyTransform(st, false);
+        applyTransform(st);
       }
     }, { passive: false });
 
     const onTouchEnd = e => {
       if (e.touches.length === 1) {
-        // Re-anchor smoothly to remaining finger so lifting one finger never jumps.
         const t = e.touches[0];
         mode = "pan";
         panX = t.clientX; panY = t.clientY;
-        startTx = st.tx; startTy = st.ty;
+        startVx = st.vx; startVy = st.vy;
       } else if (e.touches.length === 0) {
         mode = null;
+        startFocal = null;
       }
     };
     stage.addEventListener("touchend", onTouchEnd, { passive: true });
     stage.addEventListener("touchcancel", onTouchEnd, { passive: true });
 
-    // Desktop wheel zoom anchored at cursor
+    // Desktop wheel zoom anchored at cursor (true vector re-render)
     stage.addEventListener("wheel", e => {
       e.preventDefault();
-      const r = stage.getBoundingClientRect();
-      const factor = e.deltaY < 0 ? 1.18 : (1 / 1.18);
-      zoomAt(st, st.scale * factor, e.clientX - r.left, e.clientY - r.top, false);
+      const factor = e.deltaY < 0 ? 1.2 : (1 / 1.2);
+      zoomAt(st, st.scale * factor, e.clientX, e.clientY);
     }, { passive: false });
 
     // Desktop click-drag pan when zoomed
@@ -1609,15 +1637,16 @@ function initZoomStages() {
       if (e.button !== 0 || st.scale <= 1.01) return;
       mousePan = true;
       mStartX = e.clientX; mStartY = e.clientY;
-      startTx = st.tx; startTy = st.ty;
+      startVx = st.vx; startVy = st.vy;
       stage.classList.add("panning");
     });
     window.addEventListener("mousemove", e => {
       if (!mousePan) return;
-      st.tx = startTx + (e.clientX - mStartX);
-      st.ty = startTy + (e.clientY - mStartY);
+      const upp = svgUnitsPerPx(st);
+      st.vx = startVx - (e.clientX - mStartX) * upp;
+      st.vy = startVy - (e.clientY - mStartY) * upp;
       clampZoom(st);
-      applyTransform(st, false);
+      applyTransform(st);
     });
     window.addEventListener("mouseup", () => {
       if (!mousePan) return;
@@ -1625,12 +1654,12 @@ function initZoomStages() {
       stage.classList.remove("panning");
     });
 
-    applyTransform(st, false);
+    applyTransform(st);
   });
 }
 
 window.addEventListener("resize", () => {
-  zoomControllers.forEach(st => { clampZoom(st); applyTransform(st, false); });
+  zoomControllers.forEach(st => { clampZoom(st); applyTransform(st); });
 });
 
 function switchView(viewId) {
@@ -1642,22 +1671,24 @@ function switchView(viewId) {
   const showZoom = viewId === "view-schematic" || viewId === "view-tof" || viewId === "view-layout";
   document.getElementById("zoomSeg").style.display = showZoom ? "inline-flex" : "none";
   const st = activeZoomController();
-  if (st) { clampZoom(st); applyTransform(st, false); }
+  if (st) { clampZoom(st); applyTransform(st); }
 }
 
 function setZoom(mode) {
   const st = activeZoomController();
   if (!st) return;
-  const cx = (st.stage.clientWidth || 1) / 2;
-  const cy = (st.stage.clientHeight || 1) / 2;
-  const scale = mode === "150" ? 1.5 : (mode === "200" ? 2.0 : 1.0);
-  zoomAt(st, scale, cx, cy, true);
+  const r = st.stage.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const scale = mode === "350" ? 3.5 : (mode === "200" ? 2.0 : (mode === "150" ? 1.5 : 1.0));
+  zoomAt(st, scale, cx, cy);
 }
 
 document.querySelectorAll("#filterBar .pill").forEach(btn => {
   btn.addEventListener("click", () => applyCategory(btn.dataset.cat));
 });
 
+// Create wires layer FIRST so wires always route cleanly behind module boxes & pin labels
+el("g", { id: "wiresLayer" });
 buildOrangePi();
 buildEsp32();
 buildModules();
