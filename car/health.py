@@ -27,10 +27,12 @@ class HealthMonitor:
         self._prev_idle = 0
         self._lock = threading.Lock()
         self._latest: dict[str, Any] = {}
+        self._wifi_cache_t: float = 0.0
+        self._wifi_cache: dict[str, Any] = {"iface": "wlan0", "state": "unknown", "rssi_dbm": None, "ssid": None}
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
-    def start(self, interval_s: float = 1.0) -> None:
+    def start(self, interval_s: float = 2.5) -> None:
         """Refresh `latest()` in a background thread so callers never block on sysfs/subprocess."""
         if self._running:
             return
@@ -149,6 +151,10 @@ class HealthMonitor:
             next(iter(temps.values()), None)
         )
         cpu_zones = [temps[z] for z in ("cpul_thermal_zone", "cpub_thermal_zone") if z in temps]
+        now = time.monotonic()
+        if now - self._wifi_cache_t >= 6.0 or self._wifi_cache_t == 0.0:
+            self._wifi_cache = self.read_wifi()
+            self._wifi_cache_t = now
         return {
             "cpu_percent": self.read_cpu_percent(),
             "cpu_temp_c": cpu_temp,
@@ -160,5 +166,5 @@ class HealthMonitor:
             "disk_used_gb": disk_used,
             "disk_total_gb": disk_total,
             "uptime_s": self.read_uptime_s(),
-            "wifi": self.read_wifi(),
+            "wifi": self._wifi_cache,
         }

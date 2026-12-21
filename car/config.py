@@ -126,6 +126,8 @@ class CarSettings:
     obstacle_stop_mm: int = 160
     obstacle_slow_mm: int = 320
     cliff_drop_mm: int = 115
+    center_drop_mm: int = 145
+    center_obs_mm: int = 45
     safety_poll_hz: float = 25.0
     watchdog_timeout_s: float = 0.6
 

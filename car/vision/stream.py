@@ -794,7 +794,7 @@ _DASHBOARD_HTML = """<!doctype html>
 
     let refreshBusy = false, curUiVer = null;
     async function refresh() {
-      if (refreshBusy) return;
+      if (refreshBusy || document.hidden) return;
       refreshBusy = true;
       try {
         const r = await fetch('/api/status', {cache: 'no-store'});
@@ -1398,7 +1398,7 @@ _DASHBOARD_HTML = """<!doctype html>
     paintAudioButtons();
     if (laptopSpeakerOn) audioLoop();
     if (laptopMicWanted && window.isSecureContext && navigator.mediaDevices) startLaptopMic(true);
-    setInterval(refresh, 250);
+    setInterval(refresh, 400);
     refresh();
   </script>
 </body>
@@ -1777,12 +1777,7 @@ _PHONE_HTML = """<!doctype html>
       border-radius:999px; padding:2px 8px;
     }
 
-    /* BT list */
-    .ble-list { flex:1; min-height:0; overflow-y:auto; margin-top:4px; }
-    .dev { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; border-radius:8px; background:var(--field); border:1px solid var(--border); margin-top:4px; font-size:11px; }
-    .dev.bound { border-color:var(--ok); }
-
-    /* BT & Wi-Fi Picker Modals */
+    /* Wi-Fi Picker Modal */
     .pick-modal {
       display:none; position:fixed; inset:0; z-index:100;
       background:rgba(5,7,11,.78); backdrop-filter:blur(4px);
@@ -3028,18 +3023,39 @@ _PHONE_HTML = """<!doctype html>
       coneEl.setAttribute('stroke-opacity', sop);
       if (dotEl) dotEl.setAttribute('fill', dot);
     };
+    const paintCenterTofZone = (coneEl, dotEl, mm, tilted) => {
+      if (!tilted) { paintTofZone(coneEl, dotEl, mm); return; }
+      if (!coneEl) return;
+      let fill = '#22c55e', fop = '0.20', stroke = '#4ade80', sop = '0.45', dot = '#22d3ee';
+      if (mm != null && (mm > 145 || mm < 45)) {
+        fill = '#ef4444'; fop = '0.56'; stroke = '#f87171'; sop = '0.95'; dot = '#ef4444';
+      } else if (mm != null && mm > 120) {
+        fill = '#f59e0b'; fop = '0.42'; stroke = '#fbbf24'; sop = '0.85'; dot = '#fbbf24';
+      }
+      coneEl.setAttribute('fill', fill);
+      coneEl.setAttribute('fill-opacity', fop);
+      coneEl.setAttribute('stroke', stroke);
+      coneEl.setAttribute('stroke-opacity', sop);
+      if (dotEl) dotEl.setAttribute('fill', dot);
+    };
+    const tilted = !!d.tilted_centers;
     const fc = d.front_center_mm != null ? d.front_center_mm : d.front_mm;
     const rc = d.rear_center_mm != null ? d.rear_center_mm : d.rear_mm;
-    paintTofZone($('tofBeam'),   $('tofDotFC'), fc);
+    paintCenterTofZone($('tofBeam'),   $('tofDotFC'), fc, tilted);
     paintTofZone($('tofBeamFL'), $('tofDotFL'), d.front_left_mm);
     paintTofZone($('tofBeamFR'), $('tofDotFR'), d.front_right_mm);
     paintTofZone($('tofBeamRL'), $('tofDotRL'), d.rear_left_mm);
     paintTofZone($('tofBeamRR'), $('tofDotRR'), d.rear_right_mm);
-    paintTofZone($('tofBeamRC'), $('tofDotRC'), rc);
-    $('tofLabel').textContent = fc == null ? 'Front: clear' : `Front ${fc} mm`;
+    paintCenterTofZone($('tofBeamRC'), $('tofDotRC'), rc, tilted);
+    $('tofLabel').textContent = fc == null ? 'Front: clear' : (tilted ? `FC↓ ${fc} mm` : `Front ${fc} mm`);
     $('tofLabel').setAttribute('y', 14);
-    $('rearTofLabel').textContent = rc == null ? '' : `Rear ${rc} mm`;
-    $('cliffLabel').textContent = d.cliff_mm == null ? 'Cliff: no sensor' : `Cliff ${d.cliff_mm} mm`;
+    $('rearTofLabel').textContent = rc == null ? '' : (tilted ? `RC↓ ${rc} mm` : `Rear ${rc} mm`);
+    if (tilted) {
+      const fDrop = fc != null && fc > 145, rDrop = rc != null && rc > 145;
+      $('cliffLabel').textContent = (fDrop || rDrop) ? 'STAIRS DROP DETECTED!' : `Stairs OK (FC ${fc??'--'} · RC ${rc??'--'})`;
+    } else {
+      $('cliffLabel').textContent = d.cliff_mm == null ? 'Cliff: no sensor' : `Cliff ${d.cliff_mm} mm`;
+    }
     const reason = String(d.reason || '');
     const alert = /(REAR|CLIFF|OBS|FAULT|WATCHDOG|ESTOP)/.test(reason) && !/OK$/.test(reason);
     $('carView').classList.toggle('alert', alert);
@@ -3472,7 +3488,7 @@ _PHONE_HTML = """<!doctype html>
   // Unified HTTP Telemetry Poll over Direct Car Wi-Fi (or Home Wi-Fi)
   let refreshBusy = false;
   async function refresh() {
-    if (refreshBusy || !isHttp) return;
+    if (refreshBusy || !isHttp || document.hidden) return;
     refreshBusy = true;
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 3500);
     try {
@@ -3639,7 +3655,7 @@ _PHONE_HTML = """<!doctype html>
     if (activeTab === 'tab-car' && !document.hidden) reconnectCam(0);
     setTimeout(startPhoneMicAuto, 350);
     refresh();
-    setInterval(refresh, 650);
+    setInterval(refresh, 750);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});
   } else {
     $('connectSplash').classList.add('show');

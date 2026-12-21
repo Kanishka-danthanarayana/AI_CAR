@@ -30,6 +30,9 @@ class Esp32Telemetry:
     rear_left_mm: Optional[int] = None
     rear_right_mm: Optional[int] = None
     rear_present: bool = False
+    rear_center_mm: Optional[int] = None
+    rear_center_present: bool = False
+    tilted_centers: bool = False
 
 
 def detect_esp32_ports(preferred: Optional[str] = None) -> list[str]:
@@ -140,6 +143,9 @@ class Esp32Bridge:
             rear_left_mm=self._opt_mm(data.get("rl")),
             rear_right_mm=self._opt_mm(data.get("rr")),
             rear_present=bool(data.get("ro", 0)),
+            rear_center_mm=self._opt_mm(data.get("rc")),
+            rear_center_present=bool(data.get("rco", 0)),
+            tilted_centers=bool(data.get("tc", "rc" in data)),
         )
         with self._lock:
             self._latest = telem
@@ -171,6 +177,9 @@ class Esp32Bridge:
             rear_left_mm=t.rear_left_mm,
             rear_right_mm=t.rear_right_mm,
             rear_expected=t.rear_present,
+            rear_center_mm=t.rear_center_mm,
+            rear_center_expected=t.rear_center_present,
+            tilted_centers=t.tilted_centers,
         )
 
     def send_control(

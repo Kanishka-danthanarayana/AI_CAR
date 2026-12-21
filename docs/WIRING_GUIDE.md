@@ -45,12 +45,12 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 |---|---|---|
 | TCA9548A `VIN` / `GND` | **3V3** / **GND** | 3.3V only |
 | TCA9548A `SDA` / `SCL` | **GPIO21** / **GPIO22** | Master I2C bus (`0x70`) |
-| `CH0` (`SD0/SC0`) | VL53L0X #1 (`0x29`) | Front-Center (`Stop <160 mm`) |
-| `CH1` (`SD1/SC1`) | VL53L0X #2 (`0x29`) | Cliff downward (`Drop >115 mm`) |
-| `CH2` (`SD2/SC2`) | VL53L0X #3 (`0x29`) | Front-Left (`~28°`) |
-| `CH3` (`SD3/SC3`) | VL53L0X #4 (`0x29`) | Front-Right (`~28°`) |
-| `CH4` (`SD4/SC4`) | VL53L0X #5 (`0x29`) | Rear-Left (`~22°`, rev safety) |
-| `CH5` (`SD5/SC5`) | VL53L0X #6 (`0x29`) | Rear-Right (`~22°`, rev safety) |
+| `CH0` (`SD0/SC0`) | VL53L0X #1 (`0x29`) | Front-Center (tilted ~35–45° ↓: front stairs `>145 mm` + close wall `<45 mm`) |
+| `CH1` (`SD1/SC1`) | VL53L0X #2 (`0x29`) | Rear-Center (tilted ~35–45° ↓: rear stairs `>145 mm` + close wall `<45 mm`) |
+| `CH2` (`SD2/SC2`) | VL53L0X #3 (`0x29`) | Front-Left (level, `~28°`) |
+| `CH3` (`SD3/SC3`) | VL53L0X #4 (`0x29`) | Front-Right (level, `~28°`) |
+| `CH4` (`SD4/SC4`) | VL53L0X #5 (`0x29`) | Rear-Left (level, `~22°`, rev safety) |
+| `CH5` (`SD5/SC5`) | VL53L0X #6 (`0x29`) | Rear-Right (level, `~22°`, rev safety) |
 
 *(All 6 sensors keep default `0x29` behind the mux. Legacy dual-ToF fallback still uses `GPIO25`/`GPIO26` XSHUT if no TCA9548A is detected.)*
 

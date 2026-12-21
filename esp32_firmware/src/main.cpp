@@ -80,6 +80,8 @@ static constexpr int   DOOR_OPEN_US      = 1900;
 static constexpr int   OBSTACLE_STOP_MM  = 160;
 static constexpr int   OBSTACLE_SLOW_MM  = 320;
 static constexpr int   CLIFF_DROP_MM     = 115;
+static constexpr int   CENTER_DROP_MM    = 145;  // tilted-down front/rear center stairs threshold
+static constexpr int   CENTER_OBS_MM     = 45;   // tilted-down front/rear center close wall stop
 
 // 100k + 47k voltage divider ratio = (100 + 47) / 47
 static constexpr float BATT_DIV_RATIO    = 147.0f / 47.0f;
@@ -93,12 +95,13 @@ static constexpr uint32_t TELEMETRY_HZ_MS  = 25;   // 40 Hz telemetry to Pi
 // -------------------- Globals --------------------
 HardwareSerial PiSerial(2);
 enum TofSlot : uint8_t {
-  TOF_FRONT_C = 0,  // CH0: Front Center
-  TOF_CLIFF   = 1,  // CH1: Front Cliff (downward)
-  TOF_FRONT_L = 2,  // CH2: Front-Left corner
-  TOF_FRONT_R = 3,  // CH3: Front-Right corner
-  TOF_REAR_L  = 4,  // CH4: Rear-Left corner
-  TOF_REAR_R  = 5,  // CH5: Rear-Right corner
+  TOF_FRONT_C = 0,  // CH0: Front-Center (tilted ~35-45 deg down: stairs + close wall)
+  TOF_REAR_C  = 1,  // CH1: Rear-Center (tilted ~35-45 deg down: rev stairs + close wall); legacy Cliff in direct XSHUT mode
+  TOF_CLIFF   = 1,  // Alias for legacy 2-sensor direct XSHUT fallback
+  TOF_FRONT_L = 2,  // CH2: Front-Left corner (level)
+  TOF_FRONT_R = 3,  // CH3: Front-Right corner (level)
+  TOF_REAR_L  = 4,  // CH4: Rear-Left corner (level)
+  TOF_REAR_R  = 5,  // CH5: Rear-Right corner (level)
   TOF_COUNT   = 6
 };
 static constexpr uint8_t TCA9548A_ADDR = 0x70;
@@ -320,48 +323,117 @@ static float evaluateSafety(uint32_t now, float reqThr) {
     safetyReason = (fabsf(reqThr) > 0.02f) ? "SAFETY_BYPASS" : "MANUAL_IDLE";
     return reqThr;
   }
-  bool anyFrontOk = tofOk[TOF_FRONT_C] || tofOk[TOF_FRONT_L] || tofOk[TOF_FRONT_R];
-  int frontMin = minTofValues(tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
-  bool anyRearOk = tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
-  int rearMin = minTofValues(tofMm[TOF_REAR_L], tofMm[TOF_REAR_R]);
+  if (hasTcaMux) {
+    // 6-ToF tilted-center layout: CH0=FC tilted ↓, CH1=RC tilted ↓, CH2..CH5=4 level corners
+    bool anyFrontCornerOk = tofOk[TOF_FRONT_L] || tofOk[TOF_FRONT_R];
+    int frontCornerMin = minTofValues(tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
+    bool anyRearCornerOk = tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
+    int rearCornerMin = minTofValues(tofMm[TOF_REAR_L], tofMm[TOF_REAR_R]);
 
-  if (reqThr > 0.02f) {
-    if (tofOk[TOF_CLIFF] && tofMm[TOF_CLIFF] < 0) {
-      safetyReason = "TOF_FAULT_CLIFF";
-      return 0.0f;
+    if (reqThr > 0.02f) {
+      if (tofOk[TOF_FRONT_C]) {
+        if (tofMm[TOF_FRONT_C] < 0) {
+          safetyReason = "TOF_FAULT_FRONT";
+          return 0.0f;
+        }
+        if (tofMm[TOF_FRONT_C] > CENTER_DROP_MM) {
+          safetyReason = "CLIFF_DROP";
+          return 0.0f;
+        }
+        if (tofMm[TOF_FRONT_C] < CENTER_OBS_MM) {
+          safetyReason = "OBSTACLE_STOP";
+          return 0.0f;
+        }
+      }
+      if (anyFrontCornerOk && frontCornerMin < 0) {
+        safetyReason = "TOF_FAULT_FRONT";
+        return 0.0f;
+      }
+      if (frontCornerMin >= 0 && frontCornerMin < OBSTACLE_STOP_MM) {
+        safetyReason = "OBSTACLE_STOP";
+        return 0.0f;
+      }
+      if (frontCornerMin >= 0 && frontCornerMin < OBSTACLE_SLOW_MM) {
+        float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
+        float scale = max(0.30f, (frontCornerMin - OBSTACLE_STOP_MM) / span);
+        safetyReason = "OBSTACLE_SLOW";
+        return reqThr * scale;
+      }
+    } else if (reqThr < -0.02f) {
+      if (tofOk[TOF_REAR_C]) {
+        if (tofMm[TOF_REAR_C] < 0) {
+          safetyReason = "TOF_FAULT_REAR";
+          return 0.0f;
+        }
+        if (tofMm[TOF_REAR_C] > CENTER_DROP_MM) {
+          safetyReason = "REAR_CLIFF";
+          return 0.0f;
+        }
+        if (tofMm[TOF_REAR_C] < CENTER_OBS_MM) {
+          safetyReason = "REAR_STOP";
+          return 0.0f;
+        }
+      }
+      if (anyRearCornerOk && rearCornerMin < 0) {
+        safetyReason = "TOF_FAULT_REAR";
+        return 0.0f;
+      }
+      if (rearCornerMin >= 0 && rearCornerMin < OBSTACLE_STOP_MM) {
+        safetyReason = "REAR_STOP";
+        return 0.0f;
+      }
+      if (rearCornerMin >= 0 && rearCornerMin < OBSTACLE_SLOW_MM) {
+        float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
+        float scale = max(0.35f, (rearCornerMin - OBSTACLE_STOP_MM) / span);
+        safetyReason = "REAR_SLOW";
+        return reqThr * scale;
+      }
     }
-    if (tofOk[TOF_CLIFF] && tofMm[TOF_CLIFF] > CLIFF_DROP_MM) {
-      safetyReason = "CLIFF_DROP";
-      return 0.0f;
-    }
-    if (anyFrontOk && frontMin < 0) {
-      safetyReason = "TOF_FAULT_FRONT";
-      return 0.0f;
-    }
-    if (frontMin >= 0 && frontMin < OBSTACLE_STOP_MM) {
-      safetyReason = "OBSTACLE_STOP";
-      return 0.0f;
-    }
-    if (frontMin >= 0 && frontMin < OBSTACLE_SLOW_MM) {
-      float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
-      float scale = max(0.30f, (frontMin - OBSTACLE_STOP_MM) / span);
-      safetyReason = "OBSTACLE_SLOW";
-      return reqThr * scale;
-    }
-  } else if (reqThr < -0.02f && anyRearOk) {
-    if (rearMin < 0) {
-      safetyReason = "TOF_FAULT_REAR";
-      return 0.0f;
-    }
-    if (rearMin < OBSTACLE_STOP_MM) {
-      safetyReason = "REAR_STOP";
-      return 0.0f;
-    }
-    if (rearMin < OBSTACLE_SLOW_MM) {
-      float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
-      float scale = max(0.35f, (rearMin - OBSTACLE_STOP_MM) / span);
-      safetyReason = "REAR_SLOW";
-      return reqThr * scale;
+  } else {
+    // Legacy 2-sensor direct XSHUT fallback (TOF_FRONT_C level, TOF_CLIFF straight down)
+    bool anyFrontOk = tofOk[TOF_FRONT_C] || tofOk[TOF_FRONT_L] || tofOk[TOF_FRONT_R];
+    int frontMin = minTofValues(tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
+    bool anyRearOk = tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
+    int rearMin = minTofValues(tofMm[TOF_REAR_L], tofMm[TOF_REAR_R]);
+
+    if (reqThr > 0.02f) {
+      if (tofOk[TOF_CLIFF] && tofMm[TOF_CLIFF] < 0) {
+        safetyReason = "TOF_FAULT_CLIFF";
+        return 0.0f;
+      }
+      if (tofOk[TOF_CLIFF] && tofMm[TOF_CLIFF] > CLIFF_DROP_MM) {
+        safetyReason = "CLIFF_DROP";
+        return 0.0f;
+      }
+      if (anyFrontOk && frontMin < 0) {
+        safetyReason = "TOF_FAULT_FRONT";
+        return 0.0f;
+      }
+      if (frontMin >= 0 && frontMin < OBSTACLE_STOP_MM) {
+        safetyReason = "OBSTACLE_STOP";
+        return 0.0f;
+      }
+      if (frontMin >= 0 && frontMin < OBSTACLE_SLOW_MM) {
+        float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
+        float scale = max(0.30f, (frontMin - OBSTACLE_STOP_MM) / span);
+        safetyReason = "OBSTACLE_SLOW";
+        return reqThr * scale;
+      }
+    } else if (reqThr < -0.02f && anyRearOk) {
+      if (rearMin < 0) {
+        safetyReason = "TOF_FAULT_REAR";
+        return 0.0f;
+      }
+      if (rearMin < OBSTACLE_STOP_MM) {
+        safetyReason = "REAR_STOP";
+        return 0.0f;
+      }
+      if (rearMin < OBSTACLE_SLOW_MM) {
+        float span = (float)(OBSTACLE_SLOW_MM - OBSTACLE_STOP_MM);
+        float scale = max(0.35f, (rearMin - OBSTACLE_STOP_MM) / span);
+        safetyReason = "REAR_SLOW";
+        return reqThr * scale;
+      }
     }
   }
   if (now - lastPiCmdMs > PI_WATCHDOG_MS) {
@@ -576,7 +648,7 @@ void loop() {
 
     readTof();
     float safeTarget = evaluateSafety(now, targetThrottle);
-    if (safeTarget == 0.0f && (safetyReason == "CLIFF_DROP" || safetyReason == "OBSTACLE_STOP" || safetyReason == "REAR_STOP" || safetyReason == "WATCHDOG_STOP")) {
+    if (safeTarget == 0.0f && (safetyReason == "CLIFF_DROP" || safetyReason == "REAR_CLIFF" || safetyReason == "OBSTACLE_STOP" || safetyReason == "REAR_STOP" || safetyReason == "WATCHDOG_STOP")) {
       actualThrottle = 0.0f;  // instant emergency stop
     } else {
       float maxStep = SLEW_RATE_PER_S * dt;
@@ -593,7 +665,7 @@ void loop() {
     // Drive car lighting system (hazard blinks @ 2 Hz; brake/reverse auto-boosts taillights)
     bool hzOn = ((now / 250) % 2) == 0;
     uint8_t hlOut = targetHazard ? (hzOn ? max((uint8_t)180, targetHeadlight) : (uint8_t)0) : targetHeadlight;
-    bool braking = (actualThrottle < -0.04f) || (safetyReason == "OBSTACLE_STOP") || (safetyReason == "CLIFF_DROP") || (safetyReason == "REAR_STOP");
+    bool braking = (actualThrottle < -0.04f) || (safetyReason == "OBSTACLE_STOP") || (safetyReason == "CLIFF_DROP") || (safetyReason == "REAR_CLIFF") || (safetyReason == "REAR_STOP");
     uint8_t tlOut = braking ? (uint8_t)255 : (targetHazard ? (hzOn ? (uint8_t)220 : (uint8_t)0) : targetTaillight);
     uint8_t ugOut = ecoMode ? (uint8_t)0 : targetUnderglow;
     ledcWrite(CH_LIGHT_HEAD, hlOut);
@@ -609,21 +681,25 @@ void loop() {
     renderFace(now);
   }
 
-  // 40 Hz telemetry back to Orange Pi (and USB bench monitor at 10 Hz)
+  // 40 Hz telemetry back to Orange Pi
   if (now - lastTelemMs >= TELEMETRY_HZ_MS) {
     lastTelemMs = now;
     bool anyFrontOk = tofOk[TOF_FRONT_C] || tofOk[TOF_FRONT_L] || tofOk[TOF_FRONT_R];
-    bool anyRearOk  = tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
-    int  fMin       = minTofValues(tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
-    char out[256];
+    bool anyRearOk  = tofOk[TOF_REAR_C] || tofOk[TOF_REAR_L] || tofOk[TOF_REAR_R];
+    int  fMin       = hasTcaMux
+      ? minTofValues(tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R])
+      : minTofValues(tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R]);
+    int  cVal       = hasTcaMux ? tofMm[TOF_FRONT_C] : tofMm[TOF_CLIFF];
+    char out[288];
     snprintf(
       out, sizeof(out),
-      "{\"f\":%d,\"c\":%d,\"fc\":%d,\"fl\":%d,\"fr\":%d,\"rl\":%d,\"rr\":%d,"
-      "\"bv\":%.2f,\"bp\":%d,\"st\":\"%s\",\"thr\":%.2f,\"fo\":%d,\"co\":%d,\"ro\":%d}\n",
-      fMin, tofMm[TOF_CLIFF], tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R],
-      tofMm[TOF_REAR_L], tofMm[TOF_REAR_R],
+      "{\"f\":%d,\"c\":%d,\"fc\":%d,\"fl\":%d,\"fr\":%d,\"rc\":%d,\"rl\":%d,\"rr\":%d,"
+      "\"bv\":%.2f,\"bp\":%d,\"st\":\"%s\",\"thr\":%.2f,\"fo\":%d,\"co\":%d,\"ro\":%d,\"rco\":%d,\"tc\":%d}\n",
+      fMin, cVal, tofMm[TOF_FRONT_C], tofMm[TOF_FRONT_L], tofMm[TOF_FRONT_R],
+      tofMm[TOF_REAR_C], tofMm[TOF_REAR_L], tofMm[TOF_REAR_R],
       battV, battPct, safetyReason.c_str(), actualThrottle,
-      anyFrontOk ? 1 : 0, tofOk[TOF_CLIFF] ? 1 : 0, anyRearOk ? 1 : 0
+      anyFrontOk ? 1 : 0, tofOk[TOF_FRONT_C] ? 1 : 0, anyRearOk ? 1 : 0,
+      tofOk[TOF_REAR_C] ? 1 : 0, hasTcaMux ? 1 : 0
     );
     PiSerial.print(out);
   }

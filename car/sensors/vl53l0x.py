@@ -88,15 +88,22 @@ class ToFReading:
     rear_left_mm: Optional[int] = None
     rear_right_mm: Optional[int] = None
     rear_expected: bool = False
+    rear_center_mm: Optional[int] = None
+    rear_center_expected: bool = False
+    tilted_centers: bool = False
 
     @property
     def min_front_mm(self) -> Optional[int]:
-        """Closest obstacle across Front-Center, Front-Left, and Front-Right sensors."""
+        """Closest level front obstacle (excludes tilted-down Front-Center when tilted_centers=True)."""
+        if self.tilted_centers:
+            return _min_mm(self.front_left_mm, self.front_right_mm)
         return _min_mm(self.front_mm, self.front_left_mm, self.front_right_mm)
 
     @property
     def min_rear_mm(self) -> Optional[int]:
-        """Closest obstacle across Rear-Left and Rear-Right sensors."""
+        """Closest level rear obstacle (excludes tilted-down Rear-Center when tilted_centers=True)."""
+        if self.tilted_centers:
+            return _min_mm(self.rear_left_mm, self.rear_right_mm)
         return _min_mm(self.rear_left_mm, self.rear_right_mm)
 
     def steer_hint(self, threshold_mm: int = 380) -> Optional[float]:
@@ -119,13 +126,13 @@ class DualVL53L0X:
     """Manages up to 6 VL53L0X sensors via TCA9548A (0x70) or legacy Dual XSHUT (0x30/0x31).
 
     Mux channels:
-      CH0: Front-Center, CH1: Front-Cliff, CH2: Front-Left, CH3: Front-Right,
-      CH4: Rear-Left,    CH5: Rear-Right.
+      CH0: Front-Center (tilted down), CH1: Rear-Center (tilted down),
+      CH2: Front-Left, CH3: Front-Right, CH4: Rear-Left, CH5: Rear-Right.
     """
 
     OUT_OF_RANGE_MM = 8000
     MUX_ADDR = 0x70
-    SLOT_NAMES = ("front", "cliff", "front_left", "front_right", "rear_left", "rear_right")
+    SLOT_NAMES = ("front", "rear_center", "front_left", "front_right", "rear_left", "rear_right")
 
     def __init__(
         self,
@@ -265,7 +272,7 @@ class DualVL53L0X:
             ]
         return ToFReading(
             front_mm=vals[0],
-            cliff_mm=vals[1],
+            cliff_mm=vals[0] if self._use_mux else vals[1],
             timestamp=now,
             front_expected=self.front_present,
             cliff_expected=self.cliff_present,
@@ -274,6 +281,9 @@ class DualVL53L0X:
             rear_left_mm=vals[4],
             rear_right_mm=vals[5],
             rear_expected=self.rear_present,
+            rear_center_mm=vals[1] if self._use_mux else None,
+            rear_center_expected=self.cliff_present if self._use_mux else False,
+            tilted_centers=self._use_mux,
         )
 
     def close(self) -> None:

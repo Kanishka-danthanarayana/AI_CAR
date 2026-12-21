@@ -120,6 +120,7 @@ class AutonomousCar:
         self._door_open = False
         self._lights: dict[str, Any] = {"headlights": "auto", "hazard": False, "underglow": "off"}
         self._cam_luma: Optional[float] = None
+        self._last_luma_t: float = 0.0
         self._ai_size: str = self.settings.llm_size
         self._ai_reloading = False
         self._target_lat: Optional[float] = None
@@ -1482,11 +1483,12 @@ class AutonomousCar:
         if self.vision_worker is not None:
             dets, _ = self.vision_worker.latest()
             frame = draw_detections(frame, dets)
-        t = self._get_status()
-        hud = (
-            f"{str(t['mode']).upper()} | F:{t['front_mm']}mm C:{t['cliff_mm']}mm | "
-            f"thr:{t['throttle']:.2f} str:{t['steer']:.2f} | {t['reason']}"
-        )
+        with self._state_lock:
+            t = self._telemetry
+            hud = (
+                f"{str(t.get('mode', 'idle')).upper()} | F:{t.get('front_mm')}mm C:{t.get('cliff_mm')}mm | "
+                f"thr:{float(t.get('throttle', 0.0)):.2f} str:{float(t.get('steer', 0.0)):.2f} | {t.get('reason', '')}"
+            )
         cv2.rectangle(frame, (0, 0), (frame.shape[1], 28), (16, 20, 28), -1)
         cv2.putText(frame, hud, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (90, 220, 255), 1, cv2.LINE_AA)
         return frame
@@ -1544,20 +1546,28 @@ class AutonomousCar:
                 ai_busy=(self._ai_busy or self._llm_busy),
                 has_motion=(t0 <= self._jog_deadline),
             )
+            has_view = bool(self.stream_server and self.stream_server.has_viewers)
+            is_idle = (self._mode == "idle") and (t0 > self._jog_deadline)
             if self.camera is not None:
-                has_view = bool(self.stream_server and self.stream_server.has_viewers)
-                self.camera.set_low_power(in_eco, sleep_s=(0.12 if has_view else 0.35))
+                if is_idle and not has_view:
+                    self.camera.set_low_power(True, sleep_s=0.25)   # ~4 FPS standby (instant wake for voice vision)
+                elif is_idle and has_view:
+                    self.camera.set_low_power(True, sleep_s=0.05)   # ~16-20 FPS smooth parked view
+                else:
+                    self.camera.set_low_power(in_eco, sleep_s=(0.12 if has_view else 0.35))
             if self.vision_worker is not None:
-                # Pause YOLO when parked in eco sleep with nobody viewing the live stream (saves ~50% idle CPU/battery);
-                # wakes instantly when someone opens the dashboard, drives, uses come_to_me, or asks about vision
-                has_view = bool(self.stream_server and self.stream_server.has_viewers)
-                self.vision_worker.set_low_power(in_eco)
                 cam_off = (self.camera is None) or (not self.camera.connected)
                 want_pause = (
                     cam_off
                     or self.thermal.throttled
-                    or (in_eco and self._mode == "idle" and (not has_view or self.power.profile == "eco"))
+                    or (is_idle and not has_view)
+                    or (in_eco and self._mode == "idle" and self.power.profile == "eco")
                 )
+                if not want_pause:
+                    if is_idle and self.power.profile != "performance":
+                        self.vision_worker.set_target_fps(3.0)  # Smooth parked boxes, ~65% lower idle CPU
+                    else:
+                        self.vision_worker.set_low_power(in_eco)
                 if want_pause != self._yolo_paused:
                     self.vision_worker.set_paused(want_pause)
                     self._yolo_paused = want_pause
@@ -1856,14 +1866,21 @@ class AutonomousCar:
             if gaze_x is None:
                 gaze_x = steer
 
-            # Compute effective car lighting (headlights auto-on in dark room, brake boost on stop/reverse)
-            if self.camera is not None and self.camera.connected and not in_eco:
-                _fr = self.camera.get_frame()
-                if _fr is not None and _fr.size > 0:
-                    self._cam_luma = float(_fr[::24, ::24].mean())
+            # Compute effective car lighting (sample camera luma only when auto headlights active, <=2 Hz)
             with self._state_lock:
                 lt_state = dict(self._lights)
             hl_mode = lt_state["headlights"]
+            if (
+                hl_mode == "auto"
+                and self.camera is not None
+                and self.camera.connected
+                and not in_eco
+                and (t0 - self._last_luma_t) >= 0.5
+            ):
+                self._last_luma_t = t0
+                _fr = self.camera.get_frame()
+                if _fr is not None and _fr.size > 0:
+                    self._cam_luma = float(_fr[::24, ::24].mean())
             if hl_mode == "high":
                 hl_pwm = 255
             elif hl_mode == "low":
@@ -1900,7 +1917,7 @@ class AutonomousCar:
                 if self.door is not None:
                     self.door.release()
 
-            if self.face is not None:
+            if self.face is not None and self.display is not None:
                 eff_f = tof.min_front_mm
                 f_str = "--" if eff_f is None else f"{eff_f}mm"
                 c_str = "--" if tof.cliff_mm is None else f"{tof.cliff_mm}mm"
@@ -1948,8 +1965,10 @@ class AutonomousCar:
                     "front_right_mm": tof.front_right_mm,
                     "rear_left_mm": tof.rear_left_mm,
                     "rear_right_mm": tof.rear_right_mm,
+                    "rear_center_mm": tof.rear_center_mm,
                     "rear_mm": tof.min_rear_mm,
                     "cliff_mm": tof.cliff_mm,
+                    "tilted_centers": tof.tilted_centers,
                     "throttle": applied_thr,
                     "steer": steer,
                     "door_open": door_open,

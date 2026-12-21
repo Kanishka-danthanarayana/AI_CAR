@@ -161,8 +161,33 @@ def active_wifi_uuid() -> Optional[str]:
 
 
 def wifi_status() -> dict[str, Any]:
+    """Read wlan0 status quickly via `iw` + `ip` (~2 ms); fallback to `nmcli` if `iw` missing."""
     status: dict[str, Any] = {"connected": False, "ssid": None, "signal": None,
                               "frequency_mhz": None, "connection": None, "ip": None}
+    if _IW_BIN:
+        try:
+            lnk = subprocess.run([_IW_BIN, "dev", WIFI_IF, "link"], capture_output=True, text=True, timeout=1.5)
+            out = lnk.stdout or ""
+            if lnk.returncode == 0 and "Connected to" in out:
+                status["connected"] = True
+                m_ssid = re.search(r"SSID:\s*(.+)", out)
+                m_sig = re.search(r"signal:\s*(-?\d+)\s*dBm", out)
+                m_freq = re.search(r"freq:\s*(\d+)", out)
+                if m_ssid:
+                    status["ssid"] = m_ssid.group(1).strip()
+                    status["connection"] = status["ssid"]
+                if m_sig:
+                    dbm = int(m_sig.group(1))
+                    status["signal"] = max(0, min(100, (dbm + 100) * 2))
+                if m_freq:
+                    status["frequency_mhz"] = int(m_freq.group(1))
+                ip_res = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", WIFI_IF], capture_output=True, text=True, timeout=1.5)
+                m_ip = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)", ip_res.stdout or "")
+                if m_ip:
+                    status["ip"] = m_ip.group(1)
+            return status
+        except Exception:
+            pass
     dev = _nmcli("-t", "-f", "GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS", "device", "show", WIFI_IF)
     for line in dev.stdout.splitlines():
         f = _split_terse(line)
@@ -536,7 +561,7 @@ class WifiManager:
 
     def status(self) -> dict[str, Any]:
         ts, cached = self._status_cache
-        if time.monotonic() - ts > 2.0 or not cached:
+        if time.monotonic() - ts > 10.0 or not cached:
             cached = wifi_status()
             self._status_cache = (time.monotonic(), cached)
         return cached
@@ -836,7 +861,7 @@ class Discovery:
                 time.sleep(2)
 
     def _beacon(self) -> None:
-        while not self._stop.wait(3.0):
+        while not self._stop.wait(6.0):
             for local_ip, bcast in _broadcast_addrs():
                 if local_ip.startswith("127."):
                     continue

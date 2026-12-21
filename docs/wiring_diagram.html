@@ -341,17 +341,16 @@
                 fill="none" stroke="#06b6d4" stroke-width="1.1" stroke-dasharray="4,3" opacity="0.5"/>
 
           <!-- 6 Individual VL53L0X Sensor Markers -->
-          <!-- #1 Front-Center (CH0) -->
-          <rect x="136" y="270" width="12" height="20" rx="2.5" fill="#06b6d4" stroke="#ecfeff" stroke-width="1.4"/>
-          <text x="84" y="246" text-anchor="middle" fill="#22d3ee" font-size="10.2" font-weight="700">#1 Front-Center (CH0)</text>
-          <text x="84" y="317" text-anchor="middle" fill="#94a3b8" font-size="9">Stop &lt;160mm · 0°</text>
+          <!-- #1 Front-Center (CH0 tilted down for front stairs + close wall) -->
+          <rect x="136" y="270" width="12" height="20" rx="2.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.4"/>
+          <text x="84" y="246" text-anchor="middle" fill="#fde68a" font-size="10.2" font-weight="700">#1 Front-Center ↓ (CH0)</text>
+          <text x="84" y="317" text-anchor="middle" fill="#94a3b8" font-size="9">Tilt ~40° ↓ · Stairs &gt;145mm</text>
 
-          <!-- #2 Cliff Downward (CH1) -->
-          <rect x="164" y="271" width="16" height="18" rx="3" fill="#082f49" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="3,2"/>
-          <circle cx="172" cy="280" r="3" fill="#fbbf24"/>
-          <line x1="172" y1="271" x2="196" y2="220" stroke="#fbbf24" stroke-width="1.1"/>
-          <text x="200" y="216" fill="#fde68a" font-size="10.2" font-weight="700">#2 Cliff ↓ (CH1)</text>
-          <text x="200" y="229" fill="#94a3b8" font-size="8.8">Under splitter · Drop &gt;115mm</text>
+          <!-- #2 Rear-Center (CH1 tilted down for rear stairs + close wall) -->
+          <rect x="968" y="270" width="12" height="20" rx="2.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.4"/>
+          <polygon points="974,280 1052,257 1052,303" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3"/>
+          <text x="1032" y="244" text-anchor="middle" fill="#fde68a" font-size="10.2" font-weight="700">#2 Rear-Center ↓ (CH1)</text>
+          <text x="1032" y="317" text-anchor="middle" fill="#94a3b8" font-size="8.8">Tilt ~40° ↓ · Rev Stairs &gt;145mm</text>
 
           <!-- #3 Front-Left (CH2) -->
           <g transform="translate(158,144) rotate(28)">
@@ -889,9 +888,9 @@ const MODULES = [
            {id:"ch0", label:"SD0/SC0 (CH0)", side:"right"}, {id:"ch1", label:"SD1/SC1 (CH1)", side:"right"},
            {id:"ch2", label:"SD2/SC2 (CH2)", side:"right"}, {id:"ch3", label:"SD3/SC3 (CH3)", side:"right"},
            {id:"ch4", label:"SD4/SC4 (CH4)", side:"right"}, {id:"ch5", label:"SD5/SC5 (CH5)", side:"right"} ] },
-  { id:"tof0", cat:"tof", x:1475, y:560, w:260, h:92, color:COLORS["I2C"], title:"VL53L0X #1 · Front-Center", sub:"TCA CH0 · 0x29 · Stop <160mm",
+  { id:"tof0", cat:"tof", x:1475, y:560, w:260, h:92, color:COLORS["I2C"], title:"VL53L0X #1 · Front-Center ↓", sub:"TCA CH0 · ~40° ↓ · Stairs >145mm",
     pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH0)", side:"left"} ] },
-  { id:"tof1", cat:"tof", x:1475, y:662, w:260, h:92, color:COLORS["I2C"], title:"VL53L0X #2 · Cliff ↓", sub:"TCA CH1 · 0x29 · Drop >115mm",
+  { id:"tof1", cat:"tof", x:1475, y:662, w:260, h:92, color:COLORS["I2C"], title:"VL53L0X #2 · Rear-Center ↓", sub:"TCA CH1 · ~40° ↓ · Rev Stairs >145mm",
     pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH1)", side:"left"} ] },
   { id:"tof2", cat:"tof", x:1475, y:764, w:260, h:92, color:COLORS["I2C"], title:"VL53L0X #3 · Front-Left", sub:"TCA CH2 · 0x29 · ~28° Left",
     pins:[ {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"}, {id:"bus", label:"SDA/SCL (CH2)", side:"left"} ] },
@@ -978,8 +977,8 @@ const CONNECTIONS = [
   { cat:"tof", type:"GND",  from:"tof3.gnd",        to:"tof4.gnd",     fromTxt:"VL53L0X #4 GND",       toTxt:"VL53L0X #5 (RL) GND",        note:"GND return from rear-left ToF" },
   { cat:"tof", type:"GND",  from:"tof4.gnd",        to:"tof5.gnd",     fromTxt:"VL53L0X #5 GND",       toTxt:"VL53L0X #6 (RR) GND",        note:"GND jumper from rear-right ToF" },
 
-  { cat:"tof", type:"I2C",  from:"tca9548.ch0",     to:"tof0.bus",     fromTxt:"TCA9548A SD0/SC0",     toTxt:"VL53L0X #1 (Front-Center)",  note:"Channel 0 I2C (0x29, forward center)" },
-  { cat:"tof", type:"I2C",  from:"tca9548.ch1",     to:"tof1.bus",     fromTxt:"TCA9548A SD1/SC1",     toTxt:"VL53L0X #2 (Cliff ↓)",       note:"Channel 1 I2C (0x29, >115mm drop)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch0",     to:"tof0.bus",     fromTxt:"TCA9548A SD0/SC0",     toTxt:"VL53L0X #1 (Front-Center ↓)", note:"Channel 0 I2C (0x29, ~40° down, stairs >145mm)" },
+  { cat:"tof", type:"I2C",  from:"tca9548.ch1",     to:"tof1.bus",     fromTxt:"TCA9548A SD1/SC1",     toTxt:"VL53L0X #2 (Rear-Center ↓)",  note:"Channel 1 I2C (0x29, ~40° down, rev stairs >145mm)" },
   { cat:"tof", type:"I2C",  from:"tca9548.ch2",     to:"tof2.bus",     fromTxt:"TCA9548A SD2/SC2",     toTxt:"VL53L0X #3 (Front-Left)",    note:"Channel 2 I2C (0x29, ~28° left + steer)" },
   { cat:"tof", type:"I2C",  from:"tca9548.ch3",     to:"tof3.bus",     fromTxt:"TCA9548A SD3/SC3",     toTxt:"VL53L0X #4 (Front-Right)",   note:"Channel 3 I2C (0x29, ~28° right + steer)" },
   { cat:"tof", type:"I2C",  from:"tca9548.ch4",     to:"tof4.bus",     fromTxt:"TCA9548A SD4/SC4",     toTxt:"VL53L0X #5 (Rear-Left)",     note:"Channel 4 I2C (0x29, reverse safety)" },

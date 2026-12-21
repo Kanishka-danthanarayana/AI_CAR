@@ -200,6 +200,11 @@ class VisionAIWorker:
             self._low_power = bool(enabled)
             self._interval = 1.25 if self._low_power else self._base_interval
 
+    def set_target_fps(self, fps: float) -> None:
+        """Set YOLO inference target FPS dynamically (e.g. 3.0 when parked with viewer, 10.0 active)."""
+        with self._lock:
+            self._interval = 1.0 / max(0.5, float(fps))
+
     def set_paused(self, paused: bool) -> None:
         """Pause inference (thermal guard / explicit eco). Clears detections while paused."""
         with self._lock:

@@ -269,7 +269,7 @@ class WifiApRssiTracker:
         while self._running:
             self._poll_once()
             with self._lock:
-                delay = 0.35 if self._active else 2.0
+                delay = 0.35 if self._active else 4.0
             deadline = time.monotonic() + delay
             while self._running and time.monotonic() < deadline:
                 time.sleep(0.05)

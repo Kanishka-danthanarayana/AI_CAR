@@ -49,6 +49,25 @@ def main() -> None:
     d_rear_stop = sup.evaluate(-0.5, tm_rear_stop)
     assert d_rear_stop.obstacle_blocked and d_rear_stop.safe_throttle == 0.0 and d_rear_stop.reason == "REAR_OBS:120mm"
 
+    # 1c. 6-ToF tilted-center layout (tc=1: CH0=FC tilted down, CH1=RC tilted down, CH2..5=level corners)
+    assert b._parse_line(
+        '{"f":600,"c":75,"fc":75,"fl":600,"fr":620,"rc":78,"rl":550,"rr":580,"bv":7.9,"bp":75,"st":"OK","thr":0.3,"fo":1,"co":1,"ro":1,"rco":1,"tc":1}'
+    )
+    tt = b.read_tof()
+    assert tt.tilted_centers and tt.rear_center_mm == 78 and tt.rear_center_expected
+    # Normal flat-floor reading (~75 mm) on tilted centers must NOT falsely trigger 160 mm corner wall stop
+    assert tt.min_front_mm == 600 and tt.min_rear_mm == 550
+    assert sup.evaluate(0.5, tt).reason == "OK"
+    assert sup.evaluate(-0.5, tt).reason == "OK"
+    # Front stair drop (>145 mm) & close center wall (<45 mm)
+    assert sup.evaluate(0.5, ToFReading(front_mm=165, cliff_mm=165, timestamp=time.monotonic(), front_left_mm=600, front_right_mm=600, tilted_centers=True)).reason == "FRONT_CLIFF:165mm"
+    assert sup.evaluate(0.5, ToFReading(front_mm=35, cliff_mm=35, timestamp=time.monotonic(), front_left_mm=600, front_right_mm=600, tilted_centers=True)).reason == "OBS:35mm"
+    # Rear stair drop (>145 mm) & close rear center wall (<45 mm)
+    assert sup.evaluate(-0.5, ToFReading(front_mm=75, cliff_mm=75, timestamp=time.monotonic(), rear_center_mm=170, rear_left_mm=600, rear_right_mm=600, tilted_centers=True)).reason == "REAR_CLIFF:170mm"
+    assert sup.evaluate(-0.5, ToFReading(front_mm=75, cliff_mm=75, timestamp=time.monotonic(), rear_center_mm=35, rear_left_mm=600, rear_right_mm=600, tilted_centers=True)).reason == "REAR_OBS:35mm"
+    # Level front corner obstacle (<160 mm) still stops cleanly
+    assert sup.evaluate(0.5, ToFReading(front_mm=75, cliff_mm=75, timestamp=time.monotonic(), front_left_mm=140, front_right_mm=600, tilted_centers=True)).reason == "OBS:140mm"
+
     # 2. PowerManager eco idle transition & wake
     pm = PowerManager(idle_delay_s=0.05, profile="auto")
     assert not pm.update("idle", ai_busy=False, has_motion=False)
