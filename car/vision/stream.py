@@ -1826,18 +1826,6 @@ _PHONE_HTML = """<!doctype html>
   <div class="panes">
     <!-- TAB 1: CAR (1/3 Camera + 2/3 Audi RS7 Animation & Controls) -->
     <section class="pane active" id="tab-car">
-      <div class="card" style="padding:6px 8px;">
-        <div class="row">
-          <button class="hero grow" style="padding:6px 9px;font-size:11.5px;" onclick="callBeeToMe()">CALL BEE TO ME</button>
-          <button class="xs bt" id="btBtnTop" onclick="quickConnAction()">Connect BT</button>
-        </div>
-        <div class="bar rssi" style="margin-top:4px;"><i id="rssiBar"></i></div>
-        <div class="row" style="margin-top:2px;justify-content:space-between;">
-          <span class="muted ell grow" id="homingSub" style="font-size:9.5px;">Ready. Tap Connect BT for Wi-Fi-free control.</span>
-          <span class="label" id="rssiVal" style="flex:none;">--</span>
-        </div>
-      </div>
-
       <div class="car-split" id="carSplit">
         <!-- Top 1/3: Live Camera -->
         <div class="card car-split-cam" id="carSplitCam" style="padding:4px;">
@@ -2308,6 +2296,7 @@ _PHONE_HTML = """<!doctype html>
   });
 
   // Explicit Wi-Fi / Bluetooth Connection Mode Switcher
+  function setHomingSub(msg) { const el = $('homingSub'); if (el) el.textContent = msg; }
   function updateConnBadge() {
     const dot = $('connDot'), txt = $('connText');
     const mw = $('modeWifiBtn'), mb = $('modeBtBtn'), b1 = $('btBtnTop'), b2 = $('btBtn');
@@ -2316,30 +2305,32 @@ _PHONE_HTML = """<!doctype html>
     if (connMode === 'bt') {
       if (bleConnected) {
         dot.className = 'dot ble'; txt.textContent = 'Bluetooth';
-        b1.textContent = 'BT On'; b1.classList.add('connected');
-        b2.textContent = 'Connected to Bee-Car'; b2.classList.add('connected');
+        if (b1) { b1.textContent = 'BT On'; b1.classList.add('connected'); }
+        if (b2) { b2.textContent = 'Connected to Bee-Car'; b2.classList.add('connected'); }
       } else if (bleConnecting) {
         dot.className = 'dot'; txt.textContent = 'BT connecting...';
-        b1.textContent = 'BT...'; b1.classList.remove('connected');
-        b2.textContent = 'Connecting Bee-Car...'; b2.classList.remove('connected');
+        if (b1) { b1.textContent = 'BT...'; b1.classList.remove('connected'); }
+        if (b2) { b2.textContent = 'Connecting Bee-Car...'; b2.classList.remove('connected'); }
       } else {
         dot.className = 'dot off'; txt.textContent = 'BT offline';
-        b1.textContent = 'Connect BT'; b1.classList.remove('connected');
-        b2.textContent = 'Connect to Bee (Bluetooth)'; b2.classList.remove('connected');
+        if (b1) { b1.textContent = 'Connect BT'; b1.classList.remove('connected'); }
+        if (b2) { b2.textContent = 'Connect to Bee (Bluetooth)'; b2.classList.remove('connected'); }
       }
     } else {
       if (wifiOk) {
         dot.className = 'dot wifi'; txt.textContent = 'Wi-Fi';
-        b1.textContent = 'Wi-Fi On'; b1.classList.add('connected');
+        if (b1) { b1.textContent = 'Wi-Fi On'; b1.classList.add('connected'); }
       } else if (wifiFailStreak > 0 && wifiFailStreak < 3) {
         dot.className = 'dot'; txt.textContent = 'Wi-Fi retrying...';
-        b1.textContent = 'Wi-Fi...'; b1.classList.remove('connected');
+        if (b1) { b1.textContent = 'Wi-Fi...'; b1.classList.remove('connected'); }
       } else {
         dot.className = 'dot off'; txt.textContent = 'Wi-Fi offline';
-        b1.textContent = 'Retry Wi-Fi'; b1.classList.remove('connected');
+        if (b1) { b1.textContent = 'Retry Wi-Fi'; b1.classList.remove('connected'); }
       }
-      b2.textContent = bleConnected ? 'Connected to Bee-Car' : 'Connect to Bee (Bluetooth)';
-      b2.classList.toggle('connected', bleConnected);
+      if (b2) {
+        b2.textContent = bleConnected ? 'Connected to Bee-Car' : 'Connect to Bee (Bluetooth)';
+        b2.classList.toggle('connected', bleConnected);
+      }
     }
     paintAudioButtons();
   }
@@ -2351,7 +2342,7 @@ _PHONE_HTML = """<!doctype html>
       wifiFailStreak = 0;
       wifiOk = false;
       stopCam();
-      $('homingSub').textContent = 'Switching to Bluetooth (Bee-Car)...';
+      setHomingSub('Switching to Bluetooth (Bee-Car)...');
       if (hasNativeBle() && window.BeeNativeBle.setConnMode) {
         window.BeeNativeBle.setConnMode('bt');
       } else {
@@ -2370,7 +2361,7 @@ _PHONE_HTML = """<!doctype html>
         wifiFailStreak = 0;
         refresh();
       } else {
-        $('homingSub').textContent = 'Connecting to Pi over Wi-Fi...';
+        setHomingSub('Connecting to Pi over Wi-Fi...');
       }
     }
     updateConnBadge();
@@ -2380,7 +2371,7 @@ _PHONE_HTML = """<!doctype html>
     if (connMode === 'bt') {
       connectBle();
     } else if (hasNativeBle() && window.BeeNativeBle.connectWifi) {
-      $('homingSub').textContent = 'Reconnecting to Orange Pi Wi-Fi...';
+      setHomingSub('Reconnecting to Orange Pi Wi-Fi...');
       window.BeeNativeBle.connectWifi();
     } else if (isHttp) {
       wifiFailStreak = 0;
@@ -2391,7 +2382,7 @@ _PHONE_HTML = """<!doctype html>
   window.onNativeBleState = (state, msg) => {
     bleConnected = (state === 'connected');
     bleConnecting = (state === 'connecting');
-    if (msg) $('homingSub').textContent = msg;
+    if (msg) setHomingSub(msg);
     const bm = $('btModal');
     if (bm && bm.classList.contains('open')) {
       const st = $('btPickStatus');
@@ -2648,7 +2639,7 @@ _PHONE_HTML = """<!doctype html>
     submitWifiConnect(ssid, pw);
   }
   window.onNativeWifiState = (state, msg) => {
-    if (msg) $('homingSub').textContent = msg;
+    if (msg) setHomingSub(msg);
     const wm = $('wifiModal');
     if (wm && wm.classList.contains('open')) {
       const tone = state === 'connected' ? 'ok' : ((state === 'unreachable' || state === 'error') ? 'err' : '');
@@ -2734,7 +2725,7 @@ _PHONE_HTML = """<!doctype html>
       return;
     }
     if (!navigator.bluetooth) {
-      $('homingSub').textContent = 'Install BeeCar.apk (System tab) or open in Chrome on Android for Bluetooth.';
+      setHomingSub('Install BeeCar.apk (System tab) or open in Chrome on Android for Bluetooth.');
       return;
     }
     try {
@@ -2756,10 +2747,10 @@ _PHONE_HTML = """<!doctype html>
       try { renderBleStatus(JSON.parse(dec.decode(await stChar.readValue()))); } catch (_) {}
       bleConnected = true; bleConnecting = false;
       updateConnBadge();
-      $('homingSub').textContent = 'Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.';
+      setHomingSub('Connected to Bee-Car via Bluetooth! Works with Wi-Fi off.');
     } catch (e) {
       bleConnecting = false;
-      if (!String(e).includes('cancelled')) $('homingSub').textContent = 'BT error: ' + e.message;
+      if (!String(e).includes('cancelled')) setHomingSub('BT error: ' + e.message);
       updateConnBadge();
     }
   }
@@ -2779,7 +2770,7 @@ _PHONE_HTML = """<!doctype html>
       finally { clearTimeout(timer); }
     }
     if (connMode === 'bt' && !bleConnected) {
-      $('homingSub').textContent = 'Bluetooth disconnected — tap BT to reconnect.';
+      setHomingSub('Bluetooth disconnected — tap BT to reconnect.');
       return null;
     }
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
@@ -3077,17 +3068,17 @@ _PHONE_HTML = """<!doctype html>
   }
   function applyRssi(rssi) {
     const txt = rssi != null ? `${Math.round(rssi)} dBm` : '--';
-    $('rssiVal').textContent = txt;
-    $('rssiTop').textContent = rssi != null ? `${Math.round(rssi)}` : '--';
+    if ($('rssiVal')) $('rssiVal').textContent = txt;
+    if ($('rssiTop')) $('rssiTop').textContent = rssi != null ? `${Math.round(rssi)}` : '--';
     const pct = rssi != null ? Math.max(0, Math.min(100, (rssi + 95) / 55 * 100)) : 0;
-    $('rssiBar').style.width = pct.toFixed(0) + '%';
+    if ($('rssiBar')) $('rssiBar').style.width = pct.toFixed(0) + '%';
   }
   function renderBleStatus(s) {
     if (s.s != null) applyRssi(s.s);
     if (wifiOk) return; // Wi-Fi /api/status already paints the full UI
     if (s.b != null) $('batteryVal').textContent = s.b + '%';
     $('modePill').textContent = (s.m === 'come_to_me' ? s.hs : (modeNames[s.m] || s.m)) || '--';
-    if (s.r) $('homingSub').textContent = s.r;
+    if (s.r) setHomingSub(s.r);
     applyLights({headlights: s.hl || 'auto', hazard: !!s.hz, underglow: s.ug ? 'on' : 'off'});
     if (s.reply && s.reply !== lastBleReply) {
       lastBleReply = s.reply;
@@ -3673,7 +3664,7 @@ _PHONE_HTML = """<!doctype html>
       applyRssi(hm.rssi_dbm != null ? hm.rssi_dbm : tgt.rssi_dbm);
       const bound = tgt.name || tgt.mac;
       $('boundInfo').innerHTML = bound ? `<span class="dot ble" style="margin-right:5px;"></span>Bound to <b>${esc(bound)}</b>` : 'No phone bound yet. Tap Connect above.';
-      $('homingSub').textContent = d.reason || 'Ready.';
+      setHomingSub(d.reason || 'Ready.');
       applyLights(d.lights);
 
       if (d.drive_speed != null && document.activeElement !== $('speedSlider') && document.activeElement !== $('carSpeedSlider')) {
@@ -3770,7 +3761,7 @@ _PHONE_HTML = """<!doctype html>
     setInterval(refresh, isBtTunnel ? 850 : 650);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});
   } else {
-    $('homingSub').textContent = connMode === 'bt' ? 'Bluetooth mode — connecting to Bee-Car...' : 'Tap Wi-Fi or BT above to connect.';
+    setHomingSub(connMode === 'bt' ? 'Bluetooth mode — connecting to Bee-Car...' : 'Tap Wi-Fi or BT above to connect.');
   }
 </script>
 </body>

@@ -167,7 +167,7 @@ def main() -> None:
     stream_src = (repo_root / "car" / "vision" / "stream.py").read_text(encoding="utf-8")
     for token in (
         "tab-bee", "tab-car", "tab-gps", "tab-sys",
-        "CALL BEE TO ME", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
+        "callBeeToMe", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
         "togglePhoneSpeaker", "bodyShell", "tofBeamFL", "/download/BeeCar.apk",
         "def do_HEAD", '"/apk"', "_read_apk_info", "triggerAppUpdate", "onNativeUpdateState",
         "selectConnMode", "setConnMode",
@@ -252,6 +252,8 @@ def main() -> None:
     for tok in ("carSplitBar", "car-split-bar", "applyCarSplit"):
         assert tok in phone_html, f"Missing {tok} in _PHONE_HTML"
     assert "<h2>Camera</h2>" not in phone_html, "Camera header row should be removed from _PHONE_HTML"
+    assert "CALL BEE TO ME" not in phone_html, "Duplicate top Call Bee button should be removed"
+    assert 'id="btnCome" onclick="callBeeToMe()"' in phone_html
 
     print("All homing tests passed!")
 
