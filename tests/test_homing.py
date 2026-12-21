@@ -240,6 +240,7 @@ def main() -> None:
         "safetyBypassOn",
     ):
         assert token in phone_html, f"Missing {token} in _PHONE_HTML"
+    assert 'id="frontMm"' not in phone_html, "Removed ToF strip should not remain in _PHONE_HTML"
 
     print("All homing tests passed!")
 

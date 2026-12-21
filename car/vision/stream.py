@@ -2003,15 +2003,6 @@ _PHONE_HTML = """<!doctype html>
           <button class="danger" onclick="sendEstop()">Stop</button>
         </div>
       </div>
-
-      <div class="card" style="padding:5px 7px;">
-        <div class="g4">
-          <div class="stat" style="padding:3px 6px;"><div class="k">Front</div><div class="v sm" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
-          <div class="stat" style="padding:3px 6px;"><div class="k">Cliff</div><div class="v sm" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
-          <div class="stat" style="padding:3px 6px;"><div class="k">Front L/R</div><div class="v sm" id="frontLrMm">--</div></div>
-          <div class="stat" style="padding:3px 6px;"><div class="k">Rear L/R</div><div class="v sm" id="rearLrMm">--</div></div>
-        </div>
-      </div>
     </section>
 
     <!-- TAB 2: BEE ASSISTANT -->
@@ -3660,12 +3651,12 @@ _PHONE_HTML = """<!doctype html>
         dets.map(x => `<span class="tag">${esc(x.label)} ${Math.round(x.conf * 100)}%</span>`).join(''));
 
       const fmtMm = v => v != null ? v + ' mm' : '--';
-      $('frontMm').textContent = d.front_mm != null ? d.front_mm + ' mm' : 'N/A';
-      $('frontBar').style.width = d.front_mm != null ? Math.min(100, d.front_mm / 1000 * 100) + '%' : '0%';
-      $('cliffMm').textContent = d.cliff_mm != null ? d.cliff_mm + ' mm' : 'N/A';
-      $('cliffBar').style.width = d.cliff_mm != null ? Math.min(100, d.cliff_mm / 300 * 100) + '%' : '0%';
-      $('frontLrMm').textContent = (d.front_left_mm != null || d.front_right_mm != null) ? `${fmtMm(d.front_left_mm)} / ${fmtMm(d.front_right_mm)}` : 'N/A';
-      $('rearLrMm').textContent = (d.rear_left_mm != null || d.rear_right_mm != null) ? `${fmtMm(d.rear_left_mm)} / ${fmtMm(d.rear_right_mm)}` : 'N/A';
+      if ($('frontMm')) $('frontMm').textContent = d.front_mm != null ? d.front_mm + ' mm' : 'N/A';
+      if ($('frontBar')) $('frontBar').style.width = d.front_mm != null ? Math.min(100, d.front_mm / 1000 * 100) + '%' : '0%';
+      if ($('cliffMm')) $('cliffMm').textContent = d.cliff_mm != null ? d.cliff_mm + ' mm' : 'N/A';
+      if ($('cliffBar')) $('cliffBar').style.width = d.cliff_mm != null ? Math.min(100, d.cliff_mm / 300 * 100) + '%' : '0%';
+      if ($('frontLrMm')) $('frontLrMm').textContent = (d.front_left_mm != null || d.front_right_mm != null) ? `${fmtMm(d.front_left_mm)} / ${fmtMm(d.front_right_mm)}` : 'N/A';
+      if ($('rearLrMm')) $('rearLrMm').textContent = (d.rear_left_mm != null || d.rear_right_mm != null) ? `${fmtMm(d.rear_left_mm)} / ${fmtMm(d.rear_right_mm)}` : 'N/A';
       if ($('thrVal')) $('thrVal').textContent = d.throttle != null ? Math.round(d.throttle * 100) + '%' : '0%';
       if ($('strVal')) $('strVal').textContent = d.steer != null ? Math.round(d.steer * 100) + '%' : '0%';
       if ($('doorVal')) $('doorVal').textContent = d.door_open ? 'Open' : 'Closed';
