@@ -376,7 +376,7 @@ class CarApManager:
         assert _HOSTAPD_BIN is not None
         conf = self._write_hostapd_conf(channel, use_11n=use_11n)
         log_path = AP_RUN_DIR / "hostapd.log"
-        logf = open(log_path, "ab")
+        logf = open(log_path, "wb")
         try:
             proc = subprocess.Popen(
                 [_HOSTAPD_BIN, str(conf)],
@@ -445,20 +445,19 @@ class CarApManager:
                     return False
 
                 dlog_path = AP_RUN_DIR / "dnsmasq.log"
-                dlog = open(dlog_path, "ab")
+                dlog = open(dlog_path, "wb")
                 try:
                     self._dnsmasq = subprocess.Popen(
                         [
                             _DNSMASQ_BIN,
                             "--no-daemon",
+                            "--port=0",
                             f"--interface={AP_IF}",
+                            "--except-interface=lo",
                             "--bind-interfaces",
-                            f"--listen-address={AP_IP}",
                             "--dhcp-range=10.42.0.20,10.42.0.120,255.255.255.0,12h",
                             f"--dhcp-option=option:router,{AP_IP}",
-                            f"--dhcp-option=option:dns-server,{AP_IP}",
-                            f"--address=/bee.car/{AP_IP}",
-                            f"--address=/orangepizero3w.local/{AP_IP}",
+                            "--dhcp-option=6",
                             "--no-resolv",
                             "--no-hosts",
                             f"--pid-file={AP_RUN_DIR / 'dnsmasq.pid'}",

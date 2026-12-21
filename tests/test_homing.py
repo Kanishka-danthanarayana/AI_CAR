@@ -229,7 +229,7 @@ def main() -> None:
     ):
         assert token in brain_src, f"Missing {token} in car/brain.py"
     agent_src = (repo_root / "pi_agent" / "car_agent.py").read_text(encoding="utf-8")
-    for token in ("class CarApManager", 'AP_SSID = "Bee-Car-WiFi"', 'AP_IP = "10.42.0.1"', '"/wifi/disconnect"', '"connection.autoconnect", "no"'):
+    for token in ("class CarApManager", 'AP_SSID = "Bee-Car-WiFi"', 'AP_IP = "10.42.0.1"', '"--port=0"', '"/wifi/disconnect"', '"connection.autoconnect", "no"'):
         assert token in agent_src, f"Missing {token} in pi_agent/car_agent.py"
 
     # 8. v1.9 phone voice accuracy regression checks
