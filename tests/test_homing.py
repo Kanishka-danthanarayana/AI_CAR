@@ -309,6 +309,28 @@ def main() -> None:
     for token in ("2S Balance BMS", "USB-C 2S Charger", "Main Switch", "1000µF", "470µF", "MOSFET", "drawComponentArt"):
         assert token in wiring_html, f"Missing {token} in docs/wiring_diagram.html"
 
+    # 16. Cloud OTA updater (with rollback) & Safe Power/Shutdown regression checks
+    assert 'LOG_DIR = Path("/tmp/bee_logs")' in agent_src, "car_app.log should be stored in RAM (/tmp)"
+    for token in (
+        "class OtaManager", "OTA_TOKEN_FILE", "_scrub_secret", "_build_github_auth_url",
+        "_rollback", '"/ota/status"', '"/ota/check"', '"/ota/update"', '"sync"',
+    ):
+        assert token in agent_src, f"Missing {token} in pi_agent/car_agent.py"
+    for token in (
+        "def _trigger_safe_shutdown", 'action == "pi_shutdown"',
+        'action == "ota_check"', 'action == "ota_update"', 'action == "ota_status"',
+        "batt_v >= 4.5", "_crit_batt_since",
+    ):
+        assert token in brain_src, f"Missing {token} in car/brain.py"
+    for token in ("shutdownBtn", "shutdownBee", "otaCarBtn", "triggerCarOta", "pollCarOtaStatus"):
+        assert token in phone_html, f"Missing {token} in _PHONE_HTML"
+    # Direct unit test of OTA URL builder & token scrubber (POSIX runtime)
+    if sys.platform != "win32":
+        from pi_agent.car_agent import _build_github_auth_url, _scrub_secret
+        assert _build_github_auth_url("https://github.com/org/repo.git", "ghp_abc") == "https://x-access-token:ghp_abc@github.com/org/repo.git"
+        assert _build_github_auth_url("https://github.com/org/repo.git", "") == "https://github.com/org/repo.git"
+        assert "ghp_abc" not in _scrub_secret("fatal: bad token ghp_abc", "ghp_abc")
+
     print("All homing tests passed!")
 
 

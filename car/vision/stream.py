@@ -2135,7 +2135,7 @@ _PHONE_HTML = """<!doctype html>
       </div>
 
       <div class="card">
-        <div class="card-h"><h2>Power &amp; AI Brain</h2><a class="btn xs r" href="/wiring" target="_blank">Wiring</a></div>
+        <div class="card-h"><h2>Power &amp; AI Brain</h2><div class="r"><a class="btn xs" href="/wiring" target="_blank">Wiring</a><button class="xs danger" id="shutdownBtn" onclick="shutdownBee()">Shut down</button></div></div>
         <div class="g3">
           <button class="xs" id="pwrAuto" onclick="sendCmd('power',{profile:'auto'})">Auto</button>
           <button class="xs" id="pwrEco" onclick="sendCmd('power',{profile:'eco'})">Eco</button>
@@ -2153,6 +2153,7 @@ _PHONE_HTML = """<!doctype html>
         <div class="row" style="margin-top:5px;">
           <button class="sm primary grow" id="updateAppBtn" style="display:none;" onclick="triggerAppUpdate()">Update App</button>
           <a class="btn sm primary grow" id="apkLink" href="/download/BeeCar.apk">Download APK</a>
+          <button class="sm ok-btn grow" id="otaCarBtn" onclick="triggerCarOta()">Update Car SW</button>
         </div>
         <div id="nativeHostCard" style="display:none;margin-top:5px;">
           <div class="row">
@@ -3393,6 +3394,72 @@ _PHONE_HTML = """<!doctype html>
     $('updateAppBtn').disabled = true;
     $('updateStatus').textContent = 'Starting update...';
     window.BeeNativeBle.updateApp();
+  }
+  let otaPollTimer = null, otaBusy = false;
+  function stopOtaPoll() {
+    if (otaPollTimer) { clearInterval(otaPollTimer); otaPollTimer = null; }
+  }
+  async function triggerCarOta() {
+    if (otaBusy) return;
+    if (!inetConnected) {
+      $('updateStatus').textContent = 'Connect car to Home Wi-Fi first (tap Internet above).';
+      openWifiPicker();
+      return;
+    }
+    const btn = $('otaCarBtn');
+    otaBusy = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
+    $('updateStatus').textContent = 'Checking GitHub for car updates...';
+    try {
+      const r = await fetch(apiBase() + '/api/ota_update', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        otaBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'Update Car SW'; }
+        $('updateStatus').textContent = d.error || 'Could not start update.';
+        return;
+      }
+      stopOtaPoll();
+      otaPollTimer = setInterval(pollCarOtaStatus, 1500);
+    } catch (e) {
+      otaBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Update Car SW'; }
+      $('updateStatus').textContent = 'Update request failed: ' + (e.message || e);
+    }
+  }
+  async function pollCarOtaStatus() {
+    try {
+      const r = await fetch(apiBase() + '/api/ota_status', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+      const d = await r.json();
+      if (!d.ok) return;
+      const o = d.ota || {};
+      const st = o.state || 'idle';
+      if (o.message) $('updateStatus').textContent = o.message;
+      if (st === 'done' || st === 'up_to_date' || st === 'failed') {
+        stopOtaPoll();
+        otaBusy = false;
+        const btn = $('otaCarBtn');
+        if (btn) { btn.disabled = false; btn.textContent = 'Update Car SW'; }
+        if (st === 'done') setTimeout(() => location.reload(), 1200);
+      }
+    } catch (_) {
+      $('updateStatus').textContent = 'Restarting Bee with new software...';
+    }
+  }
+  async function shutdownBee() {
+    if (!confirm('Shut down Bee safely?\\nWait ~10 seconds before switching power OFF.')) return;
+    const btn = $('shutdownBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Stopping...'; }
+    $('updateStatus').textContent = 'Shutting down Bee safely...';
+    try {
+      await fetch(apiBase() + '/api/pi_shutdown', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+    } catch (_) {}
   }
   function setNativeHost() {
     const h = $('piHostIn').value.trim();

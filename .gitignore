@@ -13,6 +13,7 @@ logs/
 
 # Device-local secrets & TLS certificates
 config/agent_token
+config/ota_token
 config/certs/
 config/bee_memory.json
 config/phone_beacon.json

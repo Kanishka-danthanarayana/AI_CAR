@@ -24,6 +24,7 @@ seconds.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pwd
@@ -35,6 +36,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,7 +44,8 @@ from typing import Any, Optional
 
 APP_DIR = Path(__file__).resolve().parent.parent
 TOKEN_FILE = APP_DIR / "config" / "agent_token"
-LOG_DIR = APP_DIR / "logs"
+OTA_TOKEN_FILE = APP_DIR / "config" / "ota_token"
+LOG_DIR = Path("/tmp/bee_logs")
 CAR_LOG = LOG_DIR / "car_app.log"
 VENV_PY = APP_DIR / ".venv" / "bin" / "python"
 CAR_USER = os.environ.get("CAR_USER", "orangepi")
@@ -847,12 +850,16 @@ class Discovery:
 
 
 def _shutdown_pi_worker(car: CarProcess) -> None:
-    # Let the HTTP response flush back to Car Control before tearing down Wi-Fi / OS
+    # Let the HTTP response flush back before tearing down Wi-Fi / OS
     time.sleep(0.4)
     try:
         car.stop()
     except Exception as exc:
         log(f"stop before shutdown failed: {exc}")
+    try:
+        subprocess.run(["sync"], timeout=5, check=False)
+    except Exception:
+        pass
     for cmd in (["systemctl", "poweroff"], ["shutdown", "-h", "now"]):
         try:
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -860,6 +867,259 @@ def _shutdown_pi_worker(car: CarProcess) -> None:
         except OSError:
             continue
     log("poweroff command failed")
+
+
+# --------------------------------------------------------------------------- #
+# Cloud OTA Updater (with automatic rollback on failed compile / health check)
+# --------------------------------------------------------------------------- #
+
+def _scrub_secret(text: str, secret: str) -> str:
+    if not text or not secret:
+        return text or ""
+    return text.replace(secret, "***")
+
+
+def _build_github_auth_url(origin_url: str, token: str) -> str:
+    url = (origin_url or "").strip()
+    tok = (token or "").strip()
+    if tok and url.startswith("https://github.com/"):
+        return "https://x-access-token:" + tok + "@github.com/" + url[len("https://github.com/"):]
+    return url
+
+
+def _file_sha256(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+class OtaManager:
+    """Pulls updates from origin/main over Home Wi-Fi with automatic rollback."""
+
+    def __init__(self, car: CarProcess, wifi: WifiManager) -> None:
+        self._car = car
+        self._wifi = wifi
+        self._lock = threading.Lock()
+        self._busy = False
+        self.last_status: dict[str, Any] = {
+            "state": "idle",
+            "current": self.current_short_head(),
+            "remote": "",
+            "behind": 0,
+            "rolled_back": False,
+            "message": "",
+            "time": 0.0,
+        }
+
+    def _load_ota_token(self) -> str:
+        if OTA_TOKEN_FILE.exists():
+            try:
+                return OTA_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            except OSError:
+                return ""
+        return ""
+
+    def _run_git_user(self, *args: str, timeout: float = 35.0) -> subprocess.CompletedProcess:
+        env = dict(os.environ)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "timeout": timeout,
+            "env": env,
+        }
+        try:
+            pw = pwd.getpwnam(CAR_USER)
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                kwargs["user"] = pw.pw_uid
+                kwargs["group"] = pw.pw_gid
+                env["HOME"] = pw.pw_dir
+                env["USER"] = CAR_USER
+        except (KeyError, AttributeError):
+            pass
+        return subprocess.run(_git_args(*args), **kwargs)
+
+    def current_head(self) -> str:
+        try:
+            res = self._run_git_user("rev-parse", "HEAD", timeout=5.0)
+            return res.stdout.strip() if res.returncode == 0 else ""
+        except Exception:
+            return ""
+
+    def current_short_head(self) -> str:
+        head = self.current_head()
+        return head[:7] if head else ""
+
+    def _auth_remote_url(self, token: str) -> str:
+        res = self._run_git_user("remote", "get-url", "origin", timeout=5.0)
+        if res.returncode != 0:
+            raise ValueError("Git origin remote is not configured.")
+        return _build_github_auth_url(res.stdout.strip(), token)
+
+    def _friendly_fetch_error(self, raw_err: str, token: str) -> str:
+        clean = _scrub_secret(raw_err, token).strip()
+        low = clean.lower()
+        if any(k in low for k in ("authentication failed", "could not read username", "repository not found", "403", "401")):
+            return "Private repo: add a read-only GitHub token to config/ota_token (or make the repo public)."
+        return (clean.splitlines()[-1] if clean else "Failed to fetch update from GitHub.")[:200]
+
+    def _set_status(
+        self,
+        state: str,
+        message: str,
+        *,
+        current: Optional[str] = None,
+        remote: Optional[str] = None,
+        behind: Optional[int] = None,
+        rolled_back: bool = False,
+    ) -> None:
+        cur = current if current is not None else self.last_status.get("current", "")
+        rem = remote if remote is not None else self.last_status.get("remote", "")
+        beh = behind if behind is not None else self.last_status.get("behind", 0)
+        self.last_status = {
+            "state": state,
+            "current": cur,
+            "remote": rem,
+            "behind": beh,
+            "rolled_back": rolled_back,
+            "message": message,
+            "time": time.time(),
+        }
+        log(f"ota {state}: {message}")
+
+    def status(self) -> dict[str, Any]:
+        st = dict(self.last_status)
+        if not st.get("current"):
+            st["current"] = self.current_short_head()
+        return st
+
+    def check(self) -> dict[str, Any]:
+        cur_short = self.current_short_head()
+        if not self._wifi.status().get("connected"):
+            return {"ok": False, "error": "Connect the car to Home Wi-Fi first.", "current": cur_short}
+        token = self._load_ota_token()
+        try:
+            url = self._auth_remote_url(token)
+            fetch = self._run_git_user("fetch", "--prune", url, "main", timeout=30.0)
+            if fetch.returncode != 0:
+                msg = self._friendly_fetch_error(fetch.stderr or fetch.stdout, token)
+                return {"ok": False, "error": msg, "current": cur_short}
+            rem_res = self._run_git_user("rev-parse", "--short", "FETCH_HEAD", timeout=5.0)
+            rem_short = rem_res.stdout.strip() if rem_res.returncode == 0 else ""
+            cnt_res = self._run_git_user("rev-list", "--count", "HEAD..FETCH_HEAD", timeout=5.0)
+            behind = int(cnt_res.stdout.strip()) if cnt_res.returncode == 0 and cnt_res.stdout.strip().isdigit() else 0
+            return {
+                "ok": True,
+                "current": cur_short,
+                "remote": rem_short,
+                "behind": behind,
+                "up_to_date": behind == 0,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": _scrub_secret(str(exc), token)[:200], "current": cur_short}
+
+    def start_update(self) -> None:
+        with self._lock:
+            if self._busy:
+                raise RuntimeError("Update already in progress")
+            self._busy = True
+        self._set_status("checking", "Checking GitHub for updates...", current=self.current_short_head())
+        threading.Thread(target=self._update_worker, name="ota-worker", daemon=True).start()
+
+    def _wait_car_healthy(self, timeout_s: float) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{CAR_WEB_PORT}/api/status", timeout=2.0) as r:
+                    if r.status == 200:
+                        return True
+            except Exception:
+                time.sleep(1.0)
+        return False
+
+    def _rollback(self, prev_head: str, prev_short: str, prev_mode: str, reason: str) -> None:
+        self._set_status("rolling_back", f"{reason} Rolling back to {prev_short}...", current=prev_short, rolled_back=True)
+        self._run_git_user("reset", "--hard", prev_head, timeout=20.0)
+        try:
+            self._car.start(prev_mode)
+            self._wait_car_healthy(20.0)
+        except Exception as exc:
+            log(f"rollback restart warning: {exc}")
+        self._set_status(
+            "failed",
+            f"Update failed health check; rolled back to {prev_short}.",
+            current=prev_short,
+            rolled_back=True,
+        )
+
+    def _update_worker(self) -> None:
+        token = self._load_ota_token()
+        try:
+            if not self._wifi.status().get("connected"):
+                self._set_status("failed", "Connect the car to Home Wi-Fi first.", current=self.current_short_head())
+                return
+
+            prev_head = self.current_head()
+            prev_short = prev_head[:7] if prev_head else ""
+            prev_mode = self._car.status().get("mode") or "idle"
+            agent_file = APP_DIR / "pi_agent" / "car_agent.py"
+            prev_agent_sha = _file_sha256(agent_file)
+
+            url = self._auth_remote_url(token)
+            self._set_status("downloading", "Downloading latest code from GitHub...", current=prev_short)
+            fetch = self._run_git_user("fetch", "--prune", url, "main", timeout=45.0)
+            if fetch.returncode != 0:
+                msg = self._friendly_fetch_error(fetch.stderr or fetch.stdout, token)
+                self._set_status("failed", msg, current=prev_short)
+                return
+
+            rem_res = self._run_git_user("rev-parse", "FETCH_HEAD", timeout=5.0)
+            fetch_head = rem_res.stdout.strip() if rem_res.returncode == 0 else ""
+            rem_short = fetch_head[:7] if fetch_head else ""
+            if not fetch_head:
+                self._set_status("failed", "Could not read fetched commit.", current=prev_short)
+                return
+            if fetch_head == prev_head:
+                self._set_status("up_to_date", f"Already up to date ({prev_short}).", current=prev_short, remote=rem_short, behind=0)
+                return
+
+            merge = self._run_git_user("merge", "--ff-only", "FETCH_HEAD", timeout=25.0)
+            if merge.returncode != 0:
+                detail = _scrub_secret((merge.stderr or merge.stdout).strip(), token).splitlines()[-1] if (merge.stderr or merge.stdout) else "merge conflict"
+                self._set_status("failed", f"Could not apply update: {detail[:160]}", current=prev_short, remote=rem_short)
+                return
+
+            compile_res = subprocess.run(
+                [str(VENV_PY), "-m", "py_compile", "car/brain.py", "pi_agent/car_agent.py"],
+                cwd=str(APP_DIR),
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+            )
+            if compile_res.returncode != 0:
+                self._rollback(prev_head, prev_short, prev_mode, "Syntax check failed.")
+                return
+
+            self._set_status("restarting", f"Restarting Bee with {rem_short}...", current=rem_short, remote=rem_short)
+            self._car.stop()
+            self._car.start(prev_mode)
+            if not self._wait_car_healthy(35.0):
+                self._rollback(prev_head, prev_short, prev_mode, "Car app did not come back online.")
+                return
+
+            new_agent_sha = _file_sha256(agent_file)
+            self._set_status("done", f"Updated to {rem_short}!", current=rem_short, remote=rem_short, behind=0)
+            if new_agent_sha and new_agent_sha != prev_agent_sha:
+                def _restart_self() -> None:
+                    time.sleep(2.0)
+                    os.kill(os.getpid(), signal.SIGTERM)
+                threading.Thread(target=_restart_self, daemon=True).start()
+        except Exception as exc:
+            self._set_status("failed", _scrub_secret(str(exc), token)[:200], current=self.current_short_head())
+        finally:
+            with self._lock:
+                self._busy = False
 
 
 def _git_args(*args: str) -> list[str]:
@@ -883,7 +1143,13 @@ def _repo_archive() -> bytes:
 # HTTP API
 # --------------------------------------------------------------------------- #
 
-def make_handler(token: str, wifi: WifiManager, car: CarProcess, ap: Optional[CarApManager] = None):
+def make_handler(
+    token: str,
+    wifi: WifiManager,
+    car: CarProcess,
+    ap: Optional[CarApManager] = None,
+    ota: Optional[OtaManager] = None,
+):
     class Handler(BaseHTTPRequestHandler):
         server_version = "CarAgent/1.0"
 
@@ -920,6 +1186,7 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess, ap: Optional[Ca
                 "ap": ap.status() if ap is not None else {"active": False, "ssid": AP_SSID, "ip": AP_IP, "channel": 6, "clients": 0, "last_error": ""},
                 "wifi_last_result": wifi.last_result,
                 "car": car.status(),
+                "ota": ota.status() if ota is not None else {"state": "idle"},
                 "time": time.time(),
             }
 
@@ -934,6 +1201,8 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess, ap: Optional[Ca
                     self._send({"networks": wifi_scan()})
                 elif path == "/car/log":
                     self._send({"log": _tail(CAR_LOG, 80)})
+                elif path == "/ota/status":
+                    self._send(ota.status() if ota is not None else {"state": "idle"})
                 elif path == "/wiring":
                     w_file = APP_DIR / "docs" / "wiring_diagram.html"
                     if w_file.exists():
@@ -982,6 +1251,15 @@ def make_handler(token: str, wifi: WifiManager, car: CarProcess, ap: Optional[Ca
                     log("poweroff requested via agent API")
                     threading.Thread(target=_shutdown_pi_worker, args=(car,), daemon=True).start()
                     self._send({"ok": True, "status": "shutting_down"}, HTTPStatus.ACCEPTED)
+                elif path == "/ota/check":
+                    if ota is None:
+                        raise RuntimeError("OTA manager unavailable")
+                    self._send(ota.check())
+                elif path == "/ota/update":
+                    if ota is None:
+                        raise RuntimeError("OTA manager unavailable")
+                    ota.start_update()
+                    self._send({"ok": True, "ota": ota.status()}, HTTPStatus.ACCEPTED)
                 else:
                     self._send({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             except (ValueError, KeyError) as exc:
@@ -1000,8 +1278,9 @@ def main() -> None:
     ap.start()
     wifi = WifiManager(ap=ap)
     car = CarProcess()
+    ota = OtaManager(car=car, wifi=wifi)
     Discovery(wifi).start()
-    server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), make_handler(token, wifi, car, ap))
+    server = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), make_handler(token, wifi, car, ap, ota))
     server.daemon_threads = True
 
     def _shutdown(_signum: int, _frame: object) -> None:

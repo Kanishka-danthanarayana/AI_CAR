@@ -203,6 +203,8 @@ class AutonomousCar:
         self._chat_mode_ttl_s: float = 300.0
         self._snapshot_dir = self.settings.models_dir.parent / "snapshots"
         self._last_low_batt_alert_t: float = 0.0
+        self._crit_batt_since: Optional[float] = None
+        self._crit_shutdown_sent: bool = False
         self._last_thermal_alert_t: float = 0.0
         self._last_sentry_greet_t: float = 0.0
         self._last_mic_bt: bool = False
@@ -1123,6 +1125,29 @@ class AutonomousCar:
         except Exception as exc:
             return 502, {"ok": False, "error": f"Pi Wi-Fi agent unreachable: {exc}"}
 
+    def _trigger_safe_shutdown(self, message: str = "Goodnight! Shutting down safely.") -> dict[str, Any]:
+        with self._state_lock:
+            self._mode = "idle"
+            self._safety_bypass = False
+            self._jog_throttle = 0.0
+            self._jog_steer = 0.0
+            self._jog_deadline = 0.0
+            self._voice_drive_until = 0.0
+        if self.esp32 is not None:
+            self.esp32.estop()
+        if self.motor is not None:
+            self.motor.brake()
+        if self.steering is not None:
+            self.steering.set_normalized(0.0)
+        self._announce_event("Car", message, priority=True)
+
+        def _do_poweroff() -> None:
+            time.sleep(2.5)
+            self._call_agent("POST", "/pi/shutdown", body={}, timeout=8.0)
+
+        threading.Thread(target=_do_poweroff, name="safe-shutdown", daemon=True).start()
+        return {"ok": True, "status": "shutting_down", "message": message}
+
     def _handle_api_command(self, action: str, data: dict[str, Any]) -> dict[str, Any]:
         if action == "mode":
             mode = str(data.get("mode", "idle")).lower()
@@ -1428,6 +1453,27 @@ class AutonomousCar:
             if sc >= 400:
                 return {"ok": False, "error": res.get("error", "Wi-Fi disconnect failed")}
             return {"ok": True, "wifi": res.get("wifi") or {}}
+
+        if action == "pi_shutdown":
+            return self._trigger_safe_shutdown("Goodnight! Shutting down safely.")
+
+        if action == "ota_check":
+            sc, res = self._call_agent("POST", "/ota/check", body={}, timeout=30.0)
+            if sc >= 400:
+                return {"ok": False, "error": res.get("error", "Update check failed")}
+            return res
+
+        if action == "ota_update":
+            sc, res = self._call_agent("POST", "/ota/update", body={}, timeout=10.0)
+            if sc >= 400:
+                return {"ok": False, "error": res.get("error", "Could not start car update")}
+            return res
+
+        if action == "ota_status":
+            sc, res = self._call_agent("GET", "/ota/status", timeout=8.0)
+            if sc >= 400:
+                return {"ok": False, "error": res.get("error", "Could not read update status")}
+            return {"ok": True, "ota": res}
 
         return {"ok": False, "error": f"unknown action: {action}"}
 
@@ -1866,6 +1912,17 @@ class AutonomousCar:
 
             esp_t = self.esp32.latest() if (self.esp32 is not None and self.esp32.connected) else None
             batt_pct = esp_t.batt_pct if esp_t is not None else None
+            batt_v = esp_t.batt_v if esp_t is not None else None
+            if batt_pct is not None and batt_pct <= 5 and batt_v is not None and batt_v >= 4.5:
+                if self._crit_batt_since is None:
+                    self._crit_batt_since = t0
+                elif (t0 - self._crit_batt_since) >= 8.0 and not self._crit_shutdown_sent:
+                    self._crit_shutdown_sent = True
+                    self._trigger_safe_shutdown(
+                        f"Battery critical at {batt_pct} percent. Goodnight, shutting down safely!"
+                    )
+            else:
+                self._crit_batt_since = None
             if batt_pct is not None and batt_pct <= 18 and t0 - self._last_low_batt_alert_t >= 180.0:
                 self._last_low_batt_alert_t = t0
                 self._announce_event("Car (alert)", f"Heads up, battery is low at {batt_pct} percent.", priority=True)
