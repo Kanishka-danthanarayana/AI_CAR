@@ -1619,9 +1619,16 @@ _PHONE_HTML = """<!doctype html>
     .hw.off { border-color:rgba(239,68,68,.28); color:#fca5a5; opacity:.82; }
     .hw .mini { border:1px solid var(--border2); background:var(--card2); color:var(--text); border-radius:5px; padding:1px 5px; font-size:9px; }
 
-    /* Live RS7 SVG (flex-fills Car tab) */
+    /* Car Tab 1/3 Camera + 2/3 Animation Split */
+    .car-split { flex:1; min-height:0; display:flex; flex-direction:column; gap:6px; overflow:hidden; }
+    .car-split-cam { flex:1 1 0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+    .car-split-anim { flex:2 1 0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+    .car-split-cam .cam { flex:1; min-height:0; }
+    .car-split-anim .carview { flex:1; min-height:0; }
+
+    /* Live RS7 SVG (fills 2/3 Car tab split) */
     .carview {
-      position:relative; flex:1; min-height:140px; border-radius:10px; overflow:hidden; border:1px solid var(--border); background:#0d1016;
+      position:relative; flex:1; min-height:0; border-radius:10px; overflow:hidden; border:1px solid var(--border); background:#0d1016;
       display:flex; align-items:center; justify-content:center;
     }
     .carview svg { height:100%; width:auto; max-width:100%; display:block; }
@@ -1686,7 +1693,7 @@ _PHONE_HTML = """<!doctype html>
     }
     .joy-overlay.dragging { cursor:grabbing; }
     .joy-ring {
-      position:relative; width:168px; height:168px; border-radius:50%;
+      position:relative; width:152px; height:152px; border-radius:50%;
       background:rgba(15,23,42,.12); border:1.5px dashed rgba(148,163,184,.36);
       box-shadow:inset 0 0 24px rgba(76,141,255,.08);
       pointer-events:none; transition:border-color .15s, background .15s;
@@ -1764,9 +1771,9 @@ _PHONE_HTML = """<!doctype html>
     .pick-pw { display:flex; align-items:center; gap:5px; }
     .pick-pw input { flex:1; min-width:0; }
 
-    /* Bottom 5-Tab Bar */
+    /* Bottom 4-Tab Bar */
     .tabbar {
-      flex:none; display:grid; grid-template-columns:repeat(5,1fr);
+      flex:none; display:grid; grid-template-columns:repeat(4,1fr);
       background:var(--surface); border-top:1px solid var(--border);
       padding:4px 4px max(6px,env(safe-area-inset-bottom)); z-index:20;
     }
@@ -1806,41 +1813,185 @@ _PHONE_HTML = """<!doctype html>
 
   <!-- Zero-Scroll Single-Screen Tab Panes -->
   <div class="panes">
-    <!-- TAB 1: DRIVE -->
-    <section class="pane active" id="tab-drive">
-      <div class="card">
+    <!-- TAB 1: CAR (1/3 Camera + 2/3 Audi RS7 Animation & Controls) -->
+    <section class="pane active" id="tab-car">
+      <div class="card" style="padding:6px 8px;">
         <div class="row">
-          <button class="hero grow" onclick="callBeeToMe()">CALL BEE TO ME</button>
-          <button class="sm bt" id="btBtnTop" onclick="quickConnAction()">Connect BT</button>
+          <button class="hero grow" style="padding:6px 9px;font-size:11.5px;" onclick="callBeeToMe()">CALL BEE TO ME</button>
+          <button class="xs bt" id="btBtnTop" onclick="quickConnAction()">Connect BT</button>
         </div>
-        <div class="bar rssi" style="margin-top:5px;"><i id="rssiBar"></i></div>
-        <div class="row" style="margin-top:3px;justify-content:space-between;">
-          <span class="muted ell grow" id="homingSub">Ready. Tap Connect BT for Wi-Fi-free control.</span>
+        <div class="bar rssi" style="margin-top:4px;"><i id="rssiBar"></i></div>
+        <div class="row" style="margin-top:2px;justify-content:space-between;">
+          <span class="muted ell grow" id="homingSub" style="font-size:9.5px;">Ready. Tap Connect BT for Wi-Fi-free control.</span>
           <span class="label" id="rssiVal" style="flex:none;">--</span>
         </div>
       </div>
 
-      <div class="card grow-card">
-        <div class="card-h">
-          <h2>Camera</h2><span class="sub">YOLO</span>
-          <div class="r">
-            <button class="xs" onclick="sendCmd('camera_transform',{rotate_step:90})">90°</button>
-            <button class="xs" onclick="sendCmd('camera_transform',{toggle_flip_h:true})">Mirror</button>
-            <button class="xs" onclick="sendCmd('snapshot',{})">Snap</button>
+      <div class="car-split">
+        <!-- Top 1/3: Live Camera -->
+        <div class="card car-split-cam" style="padding:6px 8px;">
+          <div class="card-h" style="margin-bottom:4px;">
+            <h2>Camera</h2><span class="sub">YOLO</span>
+            <div class="r">
+              <button class="xs" onclick="sendCmd('camera_transform',{rotate_step:90})">90°</button>
+              <button class="xs" onclick="sendCmd('camera_transform',{toggle_flip_h:true})">Mirror</button>
+              <button class="xs" onclick="sendCmd('snapshot',{})">Snap</button>
+            </div>
+          </div>
+          <div class="cam nosignal" id="camWrap">
+            <img id="camImg" alt="Live camera" />
+            <div class="empty"><div><b>Waiting for camera...</b>Tap 90° or switch tabs if paused</div></div>
+            <div class="hud top">
+              <span class="tag live" id="camLive">WAIT</span>
+              <span class="tag spacer" id="camRotPill">--°</span>
+            </div>
+            <div class="hud bot"><div class="det" id="detGrid"></div></div>
           </div>
         </div>
-        <div class="cam nosignal" id="camWrap">
-          <img id="camImg" alt="Live camera" />
-          <div class="empty"><div><b>Waiting for camera...</b>Tap 90° or switch tabs if paused</div></div>
-          <div class="hud top">
-            <span class="tag live" id="camLive">WAIT</span>
-            <span class="tag spacer" id="camRotPill">--°</span>
+
+        <!-- Bottom 2/3: Interactive Audi RS7 Animation + Joystick -->
+        <div class="card car-split-anim" style="padding:6px 8px;">
+          <div class="card-h" style="margin-bottom:4px;gap:5px;">
+            <h2>1:18 Audi RS7</h2>
+            <span class="chip" id="cvSpeed" style="padding:1px 6px;font-size:9px;">0%</span>
+            <span class="chip" id="cvSteer" style="padding:1px 6px;font-size:9px;">Straight</span>
+            <span class="chip" id="cvGear" style="padding:1px 6px;font-size:9px;">Park</span>
+            <span class="sub r ell" id="carCaption">Top view</span>
           </div>
-          <div class="hud bot"><div class="det" id="detGrid"></div></div>
+          <div class="carview" id="carView">
+            <svg viewBox="0 0 260 300" aria-label="Live top view of the car">
+              <defs>
+                <linearGradient id="bodyGrad" x1="0" x2="1">
+                  <stop offset="0" stop-color="#1d2a44"/><stop offset="0.5" stop-color="#2f4a7a"/><stop offset="1" stop-color="#1d2a44"/>
+                </linearGradient>
+                <linearGradient id="glassGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#9cc3ff" stop-opacity="0.55"/><stop offset="1" stop-color="#2a3b5c" stop-opacity="0.9"/>
+                </linearGradient>
+                <radialGradient id="beamGrad" cx="0.5" cy="1" r="1">
+                  <stop offset="0" stop-color="#fff6c8" stop-opacity="0.55"/><stop offset="1" stop-color="#fff6c8" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <rect x="0" y="0" width="260" height="300" fill="#0d1016"/>
+              <rect x="22" y="0" width="216" height="300" fill="#151922"/>
+              <line x1="22" y1="0" x2="22" y2="300" stroke="#3a4252" stroke-width="2"/>
+              <line x1="238" y1="0" x2="238" y2="300" stroke="#3a4252" stroke-width="2"/>
+              <line class="dash" x1="40" y1="-40" x2="40" y2="340" stroke="#5c6476" stroke-width="3" stroke-dasharray="18 16"/>
+              <line class="dash" x1="220" y1="-40" x2="220" y2="340" stroke="#5c6476" stroke-width="3" stroke-dasharray="18 16"/>
+              <g id="speedLines" opacity="0" stroke="#8ab4ff" stroke-width="2" stroke-linecap="round">
+                <line class="streak" x1="58" y1="0" x2="58" y2="40"/><line class="streak" x1="66" y1="0" x2="66" y2="26"/>
+                <line class="streak" x1="194" y1="0" x2="194" y2="36"/><line class="streak" x1="202" y1="0" x2="202" y2="22"/>
+              </g>
+              <g id="carBody">
+                <polygon id="beamL" points="98,52 72,0 116,0" fill="url(#beamGrad)" opacity="0"/>
+                <polygon id="beamR" points="162,52 144,0 188,0" fill="url(#beamGrad)" opacity="0"/>
+                <!-- 6 Always-Visible Transparent ToF Cones (4 corners + front center + rear center) -->
+                <polygon id="tofBeamFL" class="tof-cone" points="85,56 44,26 68,12" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+                <polygon id="tofBeam"   class="tof-cone" points="130,44 108,6 152,6" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+                <polygon id="tofBeamFR" class="tof-cone" points="175,56 192,12 216,26" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+                <polygon id="tofBeamRL" class="tof-cone" points="86,254 46,276 66,294" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+                <polygon id="tofBeamRC" class="tof-cone" points="130,265 108,298 152,298" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+                <polygon id="tofBeamRR" class="tof-cone" points="174,254 194,294 214,276" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
+                <text id="tofLabel" x="130" y="14" text-anchor="middle" class="svgtxt">--</text>
+                <g class="wheel front" id="wFL" style="transform-origin:73px 95px"><rect x="64" y="75" width="18" height="40" rx="5"/><line x1="66" y1="86" x2="80" y2="86"/><line x1="66" y1="95" x2="80" y2="95"/><line x1="66" y1="104" x2="80" y2="104"/></g>
+                <g class="wheel front" id="wFR" style="transform-origin:187px 95px"><rect x="178" y="75" width="18" height="40" rx="5"/><line x1="180" y1="86" x2="194" y2="86"/><line x1="180" y1="95" x2="194" y2="95"/><line x1="180" y1="104" x2="194" y2="104"/></g>
+                <g class="wheel"><rect x="64" y="199" width="18" height="40" rx="5"/></g>
+                <g class="wheel"><rect x="178" y="199" width="18" height="40" rx="5"/></g>
+                <ellipse cx="101" cy="266" rx="9" ry="4" fill="#181c24" stroke="#64748b" stroke-width="1.2"/>
+                <ellipse cx="159" cy="266" rx="9" ry="4" fill="#181c24" stroke="#64748b" stroke-width="1.2"/>
+                <path d="M96 263 L164 263 L158 267 L102 267 Z" fill="#0b0e14" stroke="#334155" stroke-width="0.8"/>
+                <path id="bodyShell" d="M 102 45 C 118 41, 142 41, 158 45 C 171 48, 179 58, 181 74 L 183 84 C 185 95, 185 106, 181 114 L 180 182 C 185 194, 185 210, 181 224 C 179 246, 172 259, 158 263 C 142 266, 118 266, 102 263 C 88 259, 81 246, 79 224 C 75 210, 75 194, 80 182 L 79 114 C 75 106, 75 95, 77 84 L 79 74 C 81 58, 89 48, 102 45 Z" fill="url(#bodyGrad)" stroke="#5b9bff" stroke-width="1.6"/>
+                <path d="M 105 46 L 155 46 L 148 56 L 112 56 Z" fill="#070a10" stroke="#3b4a66" stroke-width="0.9"/>
+                <path d="M 88 53 L 103 52 L 101 60 L 85 59 Z" fill="#090d14"/>
+                <path d="M 172 53 L 157 52 L 159 60 L 175 59 Z" fill="#090d14"/>
+                <path d="M 103 62 L 113 108 M 157 62 L 147 108" stroke="#7eb3ff" stroke-opacity="0.32" stroke-width="1.1" fill="none"/>
+                <g stroke="#cbd5e1" stroke-width="0.9" fill="none" opacity="0.85">
+                  <circle cx="122.5" cy="59" r="2.2"/><circle cx="127.5" cy="59" r="2.2"/>
+                  <circle cx="132.5" cy="59" r="2.2"/><circle cx="137.5" cy="59" r="2.2"/>
+                </g>
+                <path d="M 94 110 C 118 103, 142 103, 166 110 L 157 142 C 138 139, 122 139, 103 142 Z" fill="url(#glassGrad)" stroke="#4f74a8" stroke-width="0.8"/>
+                <path d="M 103 144 C 122 141, 138 141, 157 144 L 153 198 C 138 201, 122 201, 107 198 Z" fill="#101828" stroke="#2d4774" stroke-width="1"/>
+                <path d="M 107 200 C 122 203, 138 203, 153 200 L 161 236 C 141 243, 119 243, 99 236 Z" fill="url(#glassGrad)" opacity="0.85"/>
+                <path d="M 80 116 L 70 120 L 72 126 L 81 124 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.8"/>
+                <path d="M 180 116 L 190 120 L 188 126 L 179 124 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.8"/>
+                <rect x="108" y="48" width="44" height="4.5" rx="2.2" fill="#05070a"/>
+                <rect id="scanner" class="scanner" x="108" y="48" width="12" height="4.5" rx="2.2" fill="#ff2a2a"/>
+                <path id="hlL" d="M 86 64 L 106 58 L 104 65 L 87 69 Z" fill="#3a4252"/>
+                <path id="hlR" d="M 174 64 L 154 58 L 156 65 L 173 69 Z" fill="#3a4252"/>
+                <circle id="indFL" cx="84" cy="70" r="2.8" fill="#3a2a10"/><circle id="indFR" cx="176" cy="70" r="2.8" fill="#3a2a10"/>
+                <circle id="indRL" cx="86" cy="249" r="2.8" fill="#3a2a10"/><circle id="indRR" cx="174" cy="249" r="2.8" fill="#3a2a10"/>
+                <rect id="tlBar" x="110" y="255" width="40" height="3" rx="1.5" fill="#7f1d1d"/>
+                <path id="tlL" d="M 88 253 L 112 255 L 110 259 L 89 258 Z" fill="#5a1414"/>
+                <path id="tlR" d="M 172 253 L 148 255 L 150 259 L 171 258 Z" fill="#5a1414"/>
+                <!-- 6 ToF Sensor Chips (4 corners + front center + rear center) -->
+                <circle id="tofDotFC" class="tof-dot" cx="130" cy="44" r="3.4" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+                <circle id="tofDotFL" class="tof-dot" cx="85" cy="56" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+                <circle id="tofDotFR" class="tof-dot" cx="175" cy="56" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+                <circle id="tofDotRL" class="tof-dot" cx="86" cy="254" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+                <circle id="tofDotRR" class="tof-dot" cx="174" cy="254" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+                <circle id="tofDotRC" class="tof-dot" cx="130" cy="265" r="3.4" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
+                <!-- 4 Individual Clickable Doors -->
+                <g id="doorFL" class="car-hit" data-car-hit="door-fl" style="transform-origin:80px 124px">
+                  <rect x="78" y="124" width="4" height="38" rx="2" fill="#6ba1ff"/>
+                  <rect x="60" y="120" width="24" height="44" fill="transparent"/>
+                </g>
+                <g id="doorFR" class="car-hit" data-car-hit="door-fr" style="transform-origin:180px 124px">
+                  <rect x="178" y="124" width="4" height="38" rx="2" fill="#6ba1ff"/>
+                  <rect x="176" y="120" width="24" height="44" fill="transparent"/>
+                </g>
+                <g id="doorRL" class="car-hit" data-car-hit="door-rl" style="transform-origin:80px 168px">
+                  <rect x="78" y="168" width="4" height="34" rx="2" fill="#6ba1ff"/>
+                  <rect x="60" y="166" width="24" height="40" fill="transparent"/>
+                </g>
+                <g id="doorRR" class="car-hit" data-car-hit="door-rr" style="transform-origin:180px 168px">
+                  <rect x="178" y="168" width="4" height="34" rx="2" fill="#6ba1ff"/>
+                  <rect x="176" y="166" width="24" height="40" fill="transparent"/>
+                </g>
+                <!-- Generous Clickable Headlight & Taillight Tap Zones -->
+                <rect class="car-hit" data-car-hit="headlights" x="78" y="50" width="34" height="26" rx="6" fill="transparent"/>
+                <rect class="car-hit" data-car-hit="headlights" x="148" y="50" width="34" height="26" rx="6" fill="transparent"/>
+                <rect class="car-hit" data-car-hit="taillights" x="82" y="244" width="96" height="24" rx="6" fill="transparent"/>
+              </g>
+              <text id="rearTofLabel" x="130" y="279" text-anchor="middle" class="svgtxt"></text>
+              <text id="cliffLabel" x="130" y="294" text-anchor="middle" class="svgtxt">--</text>
+            </svg>
+            <div class="car-side left">
+              <button type="button" class="car-fab" id="carBypassBtn" onclick="toggleCarBypass()">Bypass</button>
+              <button type="button" class="car-fab" id="carCtrBtn" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
+              <button type="button" class="car-fab" id="carHazBtn" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
+            </div>
+            <div class="car-side right">
+              <button type="button" class="car-fab horn" id="carHornBtn" onclick="triggerHorn()">Horn</button>
+              <button type="button" class="car-fab" id="carGlowBtn" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Glow</button>
+              <button type="button" class="car-fab danger" id="carStopBtn" onclick="sendEstop()">Stop</button>
+            </div>
+            <div class="joy-overlay" id="carJoy" aria-label="Proportional drive joystick">
+              <div class="joy-ring" id="joyRing">
+                <div class="joy-cross-h"></div>
+                <div class="joy-cross-v"></div>
+                <div class="joy-vec" id="joyVec"></div>
+                <div class="joy-knob" id="joyKnob"></div>
+              </div>
+              <div class="joy-hud" id="joyHud">Drag to drive</div>
+            </div>
+            <div class="car-banner" id="carBanner"></div>
+          </div>
+          <div class="car-manual-bar" style="margin-top:4px;">
+            <span class="label" style="flex:none;">Speed</span>
+            <input id="carSpeedSlider" class="grow" type="range" min="20" max="100" value="55" oninput="syncSpeedControls(this.value,false)" onchange="syncSpeedControls(this.value,true)" />
+            <b id="carSpeedLbl" class="num" style="flex:none;width:30px;text-align:right;font-size:10.5px;">55%</b>
+            <select id="carMoodSel" onchange="syncMoodControls(this.value,true)" style="padding:3px 6px;font-size:10px;max-width:104px;">
+              <option value="happy">Mood: Happy</option>
+              <option value="curious">Mood: Curious</option>
+              <option value="alert">Mood: Alert</option>
+              <option value="listening">Mood: Listen</option>
+              <option value="speaking">Mood: Speak</option>
+              <option value="sleeping">Mood: Sleep</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" style="padding:5px 7px;">
         <div class="modes-grid">
           <button id="btnIdle" onclick="setMode('idle')">Idle</button>
           <button id="btnManual" onclick="setMode('manual')">Manual</button>
@@ -1853,38 +2004,12 @@ _PHONE_HTML = """<!doctype html>
         </div>
       </div>
 
-      <div class="card">
-        <div class="drive-ctrl">
-          <div class="drive-ctrl-row">
-            <span class="label" style="flex:none;">Speed</span>
-            <input id="speedSlider" class="grow" type="range" min="20" max="100" value="55" oninput="speedLbl.textContent=this.value+'%'" onchange="sendCmd('speed',{percent:Number(this.value)})" />
-            <b id="speedLbl" class="num" style="flex:none;width:30px;text-align:right;font-size:11px;">55%</b>
-            <label class="switch" style="flex:none;"><input id="safetyBypass" type="checkbox" onchange="sendCmd('safety',{bypass:this.checked})" /><span class="track"></span>Bypass ToF</label>
-          </div>
-          <div class="drive-ctrl-row">
-            <button class="xs" onclick="sendCmd('door',{action:'toggle'})">Door</button>
-            <button class="xs" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
-            <button class="xs" onclick="sendCmd('beep',{})">Beep</button>
-            <select id="moodSel" class="grow" onchange="sendCmd('mood',{mood:this.value})" style="padding:4px 6px;font-size:10.5px;">
-              <option value="happy">Mood: Happy</option>
-              <option value="curious">Mood: Curious</option>
-              <option value="alert">Mood: Alert</option>
-              <option value="listening">Mood: Listen</option>
-              <option value="speaking">Mood: Speak</option>
-              <option value="sleeping">Mood: Sleep</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <div class="card" style="padding:6px 7px;">
-        <div class="g6">
-          <button class="xs" id="pHlAuto" onclick="sendCmd('lights',{headlights:'auto'})">Auto</button>
-          <button class="xs" id="pHlLow" onclick="sendCmd('lights',{headlights:'low'})">Low</button>
-          <button class="xs" id="pHlHigh" onclick="sendCmd('lights',{headlights:'high'})">High</button>
-          <button class="xs" id="pHlOff" onclick="sendCmd('lights',{headlights:'off'})">Off</button>
-          <button class="xs" id="pHz" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
-          <button class="xs" id="pUg" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Glow</button>
+      <div class="card" style="padding:5px 7px;">
+        <div class="g4">
+          <div class="stat" style="padding:3px 6px;"><div class="k">Front</div><div class="v sm" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
+          <div class="stat" style="padding:3px 6px;"><div class="k">Cliff</div><div class="v sm" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
+          <div class="stat" style="padding:3px 6px;"><div class="k">Front L/R</div><div class="v sm" id="frontLrMm">--</div></div>
+          <div class="stat" style="padding:3px 6px;"><div class="k">Rear L/R</div><div class="v sm" id="rearLrMm">--</div></div>
         </div>
       </div>
     </section>
@@ -1945,163 +2070,7 @@ _PHONE_HTML = """<!doctype html>
       </div>
     </section>
 
-    <!-- TAB 3: CAR & SENSORS -->
-    <section class="pane" id="tab-car">
-      <div class="card grow-card">
-        <div class="card-h"><h2>1:18 Audi RS7</h2><span class="sub r" id="carCaption">Top view</span></div>
-        <div class="carview" id="carView">
-          <svg viewBox="0 0 260 300" aria-label="Live top view of the car">
-            <defs>
-              <linearGradient id="bodyGrad" x1="0" x2="1">
-                <stop offset="0" stop-color="#1d2a44"/><stop offset="0.5" stop-color="#2f4a7a"/><stop offset="1" stop-color="#1d2a44"/>
-              </linearGradient>
-              <linearGradient id="glassGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#9cc3ff" stop-opacity="0.55"/><stop offset="1" stop-color="#2a3b5c" stop-opacity="0.9"/>
-              </linearGradient>
-              <radialGradient id="beamGrad" cx="0.5" cy="1" r="1">
-                <stop offset="0" stop-color="#fff6c8" stop-opacity="0.55"/><stop offset="1" stop-color="#fff6c8" stop-opacity="0"/>
-              </radialGradient>
-            </defs>
-            <rect x="0" y="0" width="260" height="300" fill="#0d1016"/>
-            <rect x="22" y="0" width="216" height="300" fill="#151922"/>
-            <line x1="22" y1="0" x2="22" y2="300" stroke="#3a4252" stroke-width="2"/>
-            <line x1="238" y1="0" x2="238" y2="300" stroke="#3a4252" stroke-width="2"/>
-            <line class="dash" x1="40" y1="-40" x2="40" y2="340" stroke="#5c6476" stroke-width="3" stroke-dasharray="18 16"/>
-            <line class="dash" x1="220" y1="-40" x2="220" y2="340" stroke="#5c6476" stroke-width="3" stroke-dasharray="18 16"/>
-            <g id="speedLines" opacity="0" stroke="#8ab4ff" stroke-width="2" stroke-linecap="round">
-              <line class="streak" x1="58" y1="0" x2="58" y2="40"/><line class="streak" x1="66" y1="0" x2="66" y2="26"/>
-              <line class="streak" x1="194" y1="0" x2="194" y2="36"/><line class="streak" x1="202" y1="0" x2="202" y2="22"/>
-            </g>
-            <g id="carBody">
-              <polygon id="beamL" points="98,52 72,0 116,0" fill="url(#beamGrad)" opacity="0"/>
-              <polygon id="beamR" points="162,52 144,0 188,0" fill="url(#beamGrad)" opacity="0"/>
-              <!-- 6 Always-Visible Transparent ToF Cones (4 corners + front center + rear center) -->
-              <polygon id="tofBeamFL" class="tof-cone" points="85,56 44,26 68,12" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
-              <polygon id="tofBeam"   class="tof-cone" points="130,44 108,6 152,6" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
-              <polygon id="tofBeamFR" class="tof-cone" points="175,56 192,12 216,26" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
-              <polygon id="tofBeamRL" class="tof-cone" points="86,254 46,276 66,294" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
-              <polygon id="tofBeamRC" class="tof-cone" points="130,265 108,298 152,298" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
-              <polygon id="tofBeamRR" class="tof-cone" points="174,254 194,294 214,276" fill="#22c55e" fill-opacity="0.20" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 2"/>
-              <text id="tofLabel" x="130" y="14" text-anchor="middle" class="svgtxt">--</text>
-              <g class="wheel front" id="wFL" style="transform-origin:73px 95px"><rect x="64" y="75" width="18" height="40" rx="5"/><line x1="66" y1="86" x2="80" y2="86"/><line x1="66" y1="95" x2="80" y2="95"/><line x1="66" y1="104" x2="80" y2="104"/></g>
-              <g class="wheel front" id="wFR" style="transform-origin:187px 95px"><rect x="178" y="75" width="18" height="40" rx="5"/><line x1="180" y1="86" x2="194" y2="86"/><line x1="180" y1="95" x2="194" y2="95"/><line x1="180" y1="104" x2="194" y2="104"/></g>
-              <g class="wheel"><rect x="64" y="199" width="18" height="40" rx="5"/></g>
-              <g class="wheel"><rect x="178" y="199" width="18" height="40" rx="5"/></g>
-              <ellipse cx="101" cy="266" rx="9" ry="4" fill="#181c24" stroke="#64748b" stroke-width="1.2"/>
-              <ellipse cx="159" cy="266" rx="9" ry="4" fill="#181c24" stroke="#64748b" stroke-width="1.2"/>
-              <path d="M96 263 L164 263 L158 267 L102 267 Z" fill="#0b0e14" stroke="#334155" stroke-width="0.8"/>
-              <path id="bodyShell" d="M 102 45 C 118 41, 142 41, 158 45 C 171 48, 179 58, 181 74 L 183 84 C 185 95, 185 106, 181 114 L 180 182 C 185 194, 185 210, 181 224 C 179 246, 172 259, 158 263 C 142 266, 118 266, 102 263 C 88 259, 81 246, 79 224 C 75 210, 75 194, 80 182 L 79 114 C 75 106, 75 95, 77 84 L 79 74 C 81 58, 89 48, 102 45 Z" fill="url(#bodyGrad)" stroke="#5b9bff" stroke-width="1.6"/>
-              <path d="M 105 46 L 155 46 L 148 56 L 112 56 Z" fill="#070a10" stroke="#3b4a66" stroke-width="0.9"/>
-              <path d="M 88 53 L 103 52 L 101 60 L 85 59 Z" fill="#090d14"/>
-              <path d="M 172 53 L 157 52 L 159 60 L 175 59 Z" fill="#090d14"/>
-              <path d="M 103 62 L 113 108 M 157 62 L 147 108" stroke="#7eb3ff" stroke-opacity="0.32" stroke-width="1.1" fill="none"/>
-              <g stroke="#cbd5e1" stroke-width="0.9" fill="none" opacity="0.85">
-                <circle cx="122.5" cy="59" r="2.2"/><circle cx="127.5" cy="59" r="2.2"/>
-                <circle cx="132.5" cy="59" r="2.2"/><circle cx="137.5" cy="59" r="2.2"/>
-              </g>
-              <path d="M 94 110 C 118 103, 142 103, 166 110 L 157 142 C 138 139, 122 139, 103 142 Z" fill="url(#glassGrad)" stroke="#4f74a8" stroke-width="0.8"/>
-              <path d="M 103 144 C 122 141, 138 141, 157 144 L 153 198 C 138 201, 122 201, 107 198 Z" fill="#101828" stroke="#2d4774" stroke-width="1"/>
-              <path d="M 107 200 C 122 203, 138 203, 153 200 L 161 236 C 141 243, 119 243, 99 236 Z" fill="url(#glassGrad)" opacity="0.85"/>
-              <path d="M 80 116 L 70 120 L 72 126 L 81 124 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.8"/>
-              <path d="M 180 116 L 190 120 L 188 126 L 179 124 Z" fill="#1e293b" stroke="#64748b" stroke-width="0.8"/>
-              <rect x="108" y="48" width="44" height="4.5" rx="2.2" fill="#05070a"/>
-              <rect id="scanner" class="scanner" x="108" y="48" width="12" height="4.5" rx="2.2" fill="#ff2a2a"/>
-              <path id="hlL" d="M 86 64 L 106 58 L 104 65 L 87 69 Z" fill="#3a4252"/>
-              <path id="hlR" d="M 174 64 L 154 58 L 156 65 L 173 69 Z" fill="#3a4252"/>
-              <circle id="indFL" cx="84" cy="70" r="2.8" fill="#3a2a10"/><circle id="indFR" cx="176" cy="70" r="2.8" fill="#3a2a10"/>
-              <circle id="indRL" cx="86" cy="249" r="2.8" fill="#3a2a10"/><circle id="indRR" cx="174" cy="249" r="2.8" fill="#3a2a10"/>
-              <rect id="tlBar" x="110" y="255" width="40" height="3" rx="1.5" fill="#7f1d1d"/>
-              <path id="tlL" d="M 88 253 L 112 255 L 110 259 L 89 258 Z" fill="#5a1414"/>
-              <path id="tlR" d="M 172 253 L 148 255 L 150 259 L 171 258 Z" fill="#5a1414"/>
-              <!-- 6 ToF Sensor Chips (4 corners + front center + rear center) -->
-              <circle id="tofDotFC" class="tof-dot" cx="130" cy="44" r="3.4" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
-              <circle id="tofDotFL" class="tof-dot" cx="85" cy="56" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
-              <circle id="tofDotFR" class="tof-dot" cx="175" cy="56" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
-              <circle id="tofDotRL" class="tof-dot" cx="86" cy="254" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
-              <circle id="tofDotRR" class="tof-dot" cx="174" cy="254" r="3.2" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
-              <circle id="tofDotRC" class="tof-dot" cx="130" cy="265" r="3.4" fill="#22d3ee" stroke="#070b12" stroke-width="1"/>
-              <!-- 4 Individual Clickable Doors -->
-              <g id="doorFL" class="car-hit" data-car-hit="door-fl" style="transform-origin:80px 124px">
-                <rect x="78" y="124" width="4" height="38" rx="2" fill="#6ba1ff"/>
-                <rect x="60" y="120" width="24" height="44" fill="transparent"/>
-              </g>
-              <g id="doorFR" class="car-hit" data-car-hit="door-fr" style="transform-origin:180px 124px">
-                <rect x="178" y="124" width="4" height="38" rx="2" fill="#6ba1ff"/>
-                <rect x="176" y="120" width="24" height="44" fill="transparent"/>
-              </g>
-              <g id="doorRL" class="car-hit" data-car-hit="door-rl" style="transform-origin:80px 168px">
-                <rect x="78" y="168" width="4" height="34" rx="2" fill="#6ba1ff"/>
-                <rect x="60" y="166" width="24" height="40" fill="transparent"/>
-              </g>
-              <g id="doorRR" class="car-hit" data-car-hit="door-rr" style="transform-origin:180px 168px">
-                <rect x="178" y="168" width="4" height="34" rx="2" fill="#6ba1ff"/>
-                <rect x="176" y="166" width="24" height="40" fill="transparent"/>
-              </g>
-              <!-- Generous Clickable Headlight & Taillight Tap Zones -->
-              <rect class="car-hit" data-car-hit="headlights" x="78" y="50" width="34" height="26" rx="6" fill="transparent"/>
-              <rect class="car-hit" data-car-hit="headlights" x="148" y="50" width="34" height="26" rx="6" fill="transparent"/>
-              <rect class="car-hit" data-car-hit="taillights" x="82" y="244" width="96" height="24" rx="6" fill="transparent"/>
-            </g>
-            <text id="rearTofLabel" x="130" y="279" text-anchor="middle" class="svgtxt"></text>
-            <text id="cliffLabel" x="130" y="294" text-anchor="middle" class="svgtxt">--</text>
-          </svg>
-          <div class="car-side left">
-            <button type="button" class="car-fab" id="carBypassBtn" onclick="toggleCarBypass()">Bypass</button>
-            <button type="button" class="car-fab" id="carCtrBtn" onclick="sendCmd('jog',{throttle:0,steer:0,hold_ms:300})">Ctr</button>
-            <button type="button" class="car-fab" id="carHazBtn" onclick="sendCmd('lights',{hazard:!lastLights.hazard})">Haz</button>
-          </div>
-          <div class="car-side right">
-            <button type="button" class="car-fab horn" id="carHornBtn" onclick="triggerHorn()">Horn</button>
-            <button type="button" class="car-fab" id="carGlowBtn" onclick="sendCmd('lights',{underglow:lastLights.underglow==='on'?'off':'on'})">Glow</button>
-            <button type="button" class="car-fab danger" id="carStopBtn" onclick="sendEstop()">Stop</button>
-          </div>
-          <div class="joy-overlay" id="carJoy" aria-label="Proportional drive joystick">
-            <div class="joy-ring" id="joyRing">
-              <div class="joy-cross-h"></div>
-              <div class="joy-cross-v"></div>
-              <div class="joy-vec" id="joyVec"></div>
-              <div class="joy-knob" id="joyKnob"></div>
-            </div>
-            <div class="joy-hud" id="joyHud">Drag to drive</div>
-          </div>
-          <div class="car-banner" id="carBanner"></div>
-        </div>
-        <div class="car-manual-bar">
-          <span class="label" style="flex:none;">Speed</span>
-          <input id="carSpeedSlider" class="grow" type="range" min="20" max="100" value="55" oninput="syncSpeedControls(this.value,false)" onchange="syncSpeedControls(this.value,true)" />
-          <b id="carSpeedLbl" class="num" style="flex:none;width:30px;text-align:right;font-size:11px;">55%</b>
-          <select id="carMoodSel" onchange="syncMoodControls(this.value,true)" style="padding:3px 6px;font-size:10px;max-width:110px;">
-            <option value="happy">Mood: Happy</option>
-            <option value="curious">Mood: Curious</option>
-            <option value="alert">Mood: Alert</option>
-            <option value="listening">Mood: Listen</option>
-            <option value="speaking">Mood: Speak</option>
-            <option value="sleeping">Mood: Sleep</option>
-          </select>
-        </div>
-        <div class="g3" style="margin-top:6px;flex:none;">
-          <div class="stat"><div class="k">Speed</div><div class="v" id="cvSpeed">0%</div></div>
-          <div class="stat"><div class="k">Steering</div><div class="v sm" id="cvSteer">Straight</div></div>
-          <div class="stat"><div class="k">Gear</div><div class="v" id="cvGear">Park</div></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-h"><h2>ToF &amp; Motion Sensors</h2></div>
-        <div class="g4">
-          <div class="stat"><div class="k">Front</div><div class="v sm" id="frontMm">--</div><div class="bar"><i id="frontBar"></i></div></div>
-          <div class="stat"><div class="k">Cliff</div><div class="v sm" id="cliffMm">--</div><div class="bar"><i id="cliffBar"></i></div></div>
-          <div class="stat"><div class="k">Front L/R</div><div class="v sm" id="frontLrMm">--</div></div>
-          <div class="stat"><div class="k">Rear L/R</div><div class="v sm" id="rearLrMm">--</div></div>
-          <div class="stat"><div class="k">Throttle</div><div class="v sm" id="thrVal">--</div></div>
-          <div class="stat"><div class="k">Steer</div><div class="v sm" id="strVal">--</div></div>
-          <div class="stat"><div class="k">Door</div><div class="v sm" id="doorVal">--</div></div>
-          <div class="stat"><div class="k">Mood</div><div class="v sm" id="moodVal">--</div></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: GPS & BLUETOOTH -->
+    <!-- TAB 3: GPS & BLUETOOTH -->
     <section class="pane" id="tab-gps">
       <div class="card grow-card">
         <div class="card-h"><h2>Direct Bluetooth (Bee-Car)</h2></div>
@@ -2185,19 +2154,15 @@ _PHONE_HTML = """<!doctype html>
     </section>
   </div>
 
-  <!-- Fixed 5-Tab Bottom Bar -->
+  <!-- Fixed 4-Tab Bottom Bar -->
   <nav class="tabbar">
-    <button class="tab active" data-tab="tab-drive" onclick="switchTab('tab-drive')">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-4M12 7v1M7 12h1M16 12h1"/></svg>
-      <span>Drive</span>
+    <button class="tab active" data-tab="tab-car" onclick="switchTab('tab-car')">
+      <svg viewBox="0 0 24 24"><path d="M5 17h14M6 12l2-5h8l2 5M5 12h14a1 1 0 0 1 1 1v4H4v-4a1 1 0 0 1 1-1z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>
+      <span>Car</span>
     </button>
     <button class="tab" data-tab="tab-bee" onclick="switchTab('tab-bee')">
       <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <span>Bee</span>
-    </button>
-    <button class="tab" data-tab="tab-car" onclick="switchTab('tab-car')">
-      <svg viewBox="0 0 24 24"><path d="M5 17h14M6 12l2-5h8l2 5M5 12h14a1 1 0 0 1 1 1v4H4v-4a1 1 0 0 1 1-1z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>
-      <span>Car</span>
     </button>
     <button class="tab" data-tab="tab-gps" onclick="switchTab('tab-gps')">
       <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
@@ -2247,7 +2212,8 @@ _PHONE_HTML = """<!doctype html>
   const hasNativeBle = () => !!(window.BeeNativeBle && window.BeeNativeBle.isAvailable && window.BeeNativeBle.isAvailable());
   const modeNames = {idle:'Idle', manual:'Manual', autonomous:'Auto AI', follow:'Follow', come_to_me:'Come', gps_follow:'GPS', sentry:'Sentry'};
 
-  let activeTab = 'tab-drive';
+  let activeTab = 'tab-car';
+  let safetyBypassOn = false;
   let bleDevice = null, bleCmd = null, bleConnected = isBtTunnel, bleConnecting = false, wifiOk = isHttp;
   let wifiFailStreak = 0;
   let connMode = isBtTunnel ? 'bt' : ((hasNativeBle() && window.BeeNativeBle.getConnMode) ? window.BeeNativeBle.getConnMode() : (localStorage.getItem('connMode') || 'wifi'));
@@ -2274,14 +2240,13 @@ _PHONE_HTML = """<!doctype html>
     return `https://${h}:8443`;
   }
 
-  // Tabs & battery-friendly camera pause when leaving Drive tab
+  // Tabs & battery-friendly camera pause when leaving Car tab
   function switchTab(id) {
     activeTab = id;
     document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === id));
     document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
-    if (id !== 'tab-car') stopJog();
-    if (id === 'tab-drive' && wifiOk) reconnectCam(50);
-    else if (id !== 'tab-drive') stopCam();
+    if (id !== 'tab-car') { stopJog(); stopCam(); }
+    else if (isHttp) reconnectCam(50);
   }
 
   const camImg = $('camImg'), camWrap = $('camWrap');
@@ -2297,12 +2262,12 @@ _PHONE_HTML = """<!doctype html>
     camWrap.classList.add('nosignal');
   }
   function startCam(delayMs = 0) {
-    if (activeTab !== 'tab-drive' || document.hidden || !isHttp) return;
+    if (activeTab !== 'tab-car' || document.hidden || !isHttp) return;
     camActive = true;
     clearCamTimers();
     const go = () => {
       camRetryTimer = null;
-      if (!camActive || activeTab !== 'tab-drive' || document.hidden) return;
+      if (!camActive || activeTab !== 'tab-car' || document.hidden) return;
       if (isBtTunnel || camSnapMode) {
         camImg.src = '/snap.jpg?' + (isBtTunnel ? 'bt=1&' : '') + 't=' + Date.now();
         camWatchdog = setTimeout(() => {
@@ -2330,7 +2295,7 @@ _PHONE_HTML = """<!doctype html>
     if (!camActive) return;
     clearCamTimers();
     camWrap.classList.add('nosignal');
-    if (activeTab === 'tab-drive' && !document.hidden) {
+    if (activeTab === 'tab-car' && !document.hidden) {
       if (!isBtTunnel && !camSnapMode) {
         camSnapMode = true;
         startCam(600);
@@ -2343,13 +2308,13 @@ _PHONE_HTML = """<!doctype html>
     if (!camActive) return;
     clearCamTimers();
     camWrap.classList.remove('nosignal');
-    if ((isBtTunnel || camSnapMode) && activeTab === 'tab-drive' && !document.hidden) {
+    if ((isBtTunnel || camSnapMode) && activeTab === 'tab-car' && !document.hidden) {
       camRetryTimer = setTimeout(() => startCam(0), isBtTunnel ? 450 : 180);
     }
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopCam();
-    else if (activeTab === 'tab-drive' && isHttp) reconnectCam(80);
+    else if (activeTab === 'tab-car' && isHttp) reconnectCam(80);
   });
 
   // Explicit Wi-Fi / Bluetooth Connection Mode Switcher
@@ -2871,8 +2836,8 @@ _PHONE_HTML = """<!doctype html>
   let lastJogSendT = 0, lastSentThr = 0, lastSentStr = 0;
   function sendJogStep(force = false) {
     if (!activeJog) return;
-    const maxSpd = Number($('speedSlider').value) / 100.0;
-    const bypass = $('safetyBypass').checked;
+    const maxSpd = Number(($('carSpeedSlider') || $('speedSlider') || {value: 55}).value) / 100.0;
+    const bypass = safetyBypassOn;
     const thr = Math.round(activeJog.t * maxSpd * 1000) / 1000;
     const str = Math.round(activeJog.s * 1000) / 1000;
     lastJogSendT = performance.now();
@@ -2908,7 +2873,7 @@ _PHONE_HTML = """<!doctype html>
     }
     activeJog = {t, s};
 
-    const maxSpdPct = Number($('speedSlider').value);
+    const maxSpdPct = Number(($('carSpeedSlider') || $('speedSlider') || {value: 55}).value);
     const maxSpd = maxSpdPct / 100.0;
     const thrPct = Math.round(Math.abs(t) * maxSpdPct);
     const strPct = Math.round(Math.abs(s) * 100);
@@ -2963,11 +2928,12 @@ _PHONE_HTML = """<!doctype html>
     if (send) sendCmd('speed', {percent: pct});
   }
   function syncBypassControl(checked) {
-    if ($('safetyBypass')) $('safetyBypass').checked = !!checked;
-    if ($('carBypassBtn')) $('carBypassBtn').classList.toggle('on', !!checked);
+    safetyBypassOn = !!checked;
+    if ($('safetyBypass')) $('safetyBypass').checked = safetyBypassOn;
+    if ($('carBypassBtn')) $('carBypassBtn').classList.toggle('on', safetyBypassOn);
   }
   function toggleCarBypass() {
-    const next = !$('safetyBypass').checked;
+    const next = !safetyBypassOn;
     syncBypassControl(next);
     sendCmd('safety', {bypass: next});
   }
@@ -3068,12 +3034,12 @@ _PHONE_HTML = """<!doctype html>
   function applyLights(lt) {
     if (!lt) return;
     lastLights = lt;
-    $('pHlAuto').classList.toggle('on', lt.headlights === 'auto');
-    $('pHlLow').classList.toggle('on', lt.headlights === 'low');
-    $('pHlHigh').classList.toggle('on', lt.headlights === 'high');
-    $('pHlOff').classList.toggle('on', lt.headlights === 'off');
-    $('pHz').classList.toggle('on', !!lt.hazard);
-    $('pUg').classList.toggle('on', lt.underglow === 'on');
+    if ($('pHlAuto')) $('pHlAuto').classList.toggle('on', lt.headlights === 'auto');
+    if ($('pHlLow')) $('pHlLow').classList.toggle('on', lt.headlights === 'low');
+    if ($('pHlHigh')) $('pHlHigh').classList.toggle('on', lt.headlights === 'high');
+    if ($('pHlOff')) $('pHlOff').classList.toggle('on', lt.headlights === 'off');
+    if ($('pHz')) $('pHz').classList.toggle('on', !!lt.hazard);
+    if ($('pUg')) $('pUg').classList.toggle('on', lt.underglow === 'on');
     if ($('carHazBtn')) $('carHazBtn').classList.toggle('on', !!lt.hazard);
     if ($('carGlowBtn')) $('carGlowBtn').classList.toggle('on', lt.underglow === 'on');
   }
@@ -3635,8 +3601,8 @@ _PHONE_HTML = """<!doctype html>
       }
       if (!wifiOk || wasDisconnected) {
         wifiOk = true; wasDisconnected = false;
-        if (activeTab === 'tab-drive' && !document.hidden) reconnectCam(100);
-      } else if (activeTab === 'tab-drive' && !document.hidden && !camActive) {
+        if (activeTab === 'tab-car' && !document.hidden) reconnectCam(100);
+      } else if (activeTab === 'tab-car' && !document.hidden && !camActive) {
         reconnectCam(100);
       }
       updateConnBadge();
@@ -3700,10 +3666,10 @@ _PHONE_HTML = """<!doctype html>
       $('cliffBar').style.width = d.cliff_mm != null ? Math.min(100, d.cliff_mm / 300 * 100) + '%' : '0%';
       $('frontLrMm').textContent = (d.front_left_mm != null || d.front_right_mm != null) ? `${fmtMm(d.front_left_mm)} / ${fmtMm(d.front_right_mm)}` : 'N/A';
       $('rearLrMm').textContent = (d.rear_left_mm != null || d.rear_right_mm != null) ? `${fmtMm(d.rear_left_mm)} / ${fmtMm(d.rear_right_mm)}` : 'N/A';
-      $('thrVal').textContent = d.throttle != null ? Math.round(d.throttle * 100) + '%' : '0%';
-      $('strVal').textContent = d.steer != null ? Math.round(d.steer * 100) + '%' : '0%';
-      $('doorVal').textContent = d.door_open ? 'Open' : 'Closed';
-      $('moodVal').textContent = d.mood ? d.mood.charAt(0).toUpperCase() + d.mood.slice(1).replace('_', ' ') : '--';
+      if ($('thrVal')) $('thrVal').textContent = d.throttle != null ? Math.round(d.throttle * 100) + '%' : '0%';
+      if ($('strVal')) $('strVal').textContent = d.steer != null ? Math.round(d.steer * 100) + '%' : '0%';
+      if ($('doorVal')) $('doorVal').textContent = d.door_open ? 'Open' : 'Closed';
+      if ($('moodVal')) $('moodVal').textContent = d.mood ? d.mood.charAt(0).toUpperCase() + d.mood.slice(1).replace('_', ' ') : '--';
       updateCar(d);
 
       const g = d.gps || {};
@@ -3766,7 +3732,7 @@ _PHONE_HTML = """<!doctype html>
   updateConnBadge();
   if (phoneSpeakerOn && isHttp) audioLoop();
   if (isHttp) {
-    if (activeTab === 'tab-drive' && !document.hidden) reconnectCam(0);
+    if (activeTab === 'tab-car' && !document.hidden) reconnectCam(0);
     setTimeout(startPhoneMicAuto, 350);
     refresh();
     setInterval(refresh, isBtTunnel ? 850 : 650);

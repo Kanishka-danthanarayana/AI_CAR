@@ -166,7 +166,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     stream_src = (repo_root / "car" / "vision" / "stream.py").read_text(encoding="utf-8")
     for token in (
-        "tab-drive", "tab-bee", "tab-car", "tab-gps", "tab-sys",
+        "tab-bee", "tab-car", "tab-gps", "tab-sys",
         "CALL BEE TO ME", "BeeNativeBle", "webMusicAudio", "togglePhoneMic",
         "togglePhoneSpeaker", "bodyShell", "tofBeamFL", "/download/BeeCar.apk",
         "def do_HEAD", '"/apk"', "_read_apk_info", "triggerAppUpdate", "onNativeUpdateState",
@@ -226,6 +226,20 @@ def main() -> None:
     for token in ("phoneSpeaker') !== '0'", "laptopSpeaker') !== '0'", "startPhoneMicAuto", "startLaptopMic(true)"):
         assert token in stream_src, f"Missing {token} in car/vision/stream.py"
     assert "onRequestPermissionsResult" in main_java and "onNativeMicPermissionGranted" in main_java
+
+    # 13. v1.16 Car tab 1/3 camera + 2/3 animation merge (Drive tab removed)
+    assert "tab-drive" not in phone_html, "Drive tab should be removed from _PHONE_HTML"
+    for token in (
+        'pane active" id="tab-car"',
+        "activeTab = 'tab-car'",
+        "car-split-cam",
+        "flex:1 1 0",
+        "car-split-anim",
+        "flex:2 1 0",
+        "repeat(4,1fr)",
+        "safetyBypassOn",
+    ):
+        assert token in phone_html, f"Missing {token} in _PHONE_HTML"
 
     print("All homing tests passed!")
 
