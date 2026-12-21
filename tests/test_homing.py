@@ -114,7 +114,7 @@ def main() -> None:
     import threading as _thr
     from http.server import BaseHTTPRequestHandler as _H, HTTPServer as _S
     from car.nav.ble_gatt import (
-        FRAME_CLOSE, FRAME_DATA, FRAME_HEADER, FRAME_OPEN, FRAME_PING, FRAME_PONG,
+        FRAME_CLOSE, FRAME_DATA, FRAME_EOF, FRAME_HEADER, FRAME_OPEN, FRAME_PING, FRAME_PONG,
         _RfcommMuxSession, pack_frame, recv_exact,
     )
 
@@ -140,9 +140,10 @@ def main() -> None:
         bt_client.sendall(pack_frame(FRAME_PING, 0))
         ft, sid, ln = FRAME_HEADER.unpack(recv_exact(bt_client, FRAME_HEADER.size))
         assert ft == FRAME_PONG and ln == 0
-        # HTTP GET round-trip over stream 7
+        # HTTP GET round-trip over stream 7 with FRAME_EOF half-close before response finishes
         bt_client.sendall(pack_frame(FRAME_OPEN, 7))
         bt_client.sendall(pack_frame(FRAME_DATA, 7, b"GET /hello HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))
+        bt_client.sendall(pack_frame(FRAME_EOF, 7))
         got = bytearray()
         while True:
             hdr = recv_exact(bt_client, FRAME_HEADER.size)
@@ -210,6 +211,16 @@ def main() -> None:
     ):
         assert token in wiring_html, f"Missing {token} in docs/wiring_diagram.html"
     assert "min-width: 1380px" not in wiring_html, "Legacy fixed min-width should be removed from wiring_diagram.html"
+
+    # 11. v1.14 connection & camera reliability regression checks
+    for token in ("get_snapshot", '"/snap.jpg"', "subjectAltName", "onNativeWifiState", "camSnapMode", "reconnectCam(0)"):
+        assert token in stream_src, f"Missing {token} in car/vision/stream.py"
+    bt_java = (repo_root / "android_app" / "src" / "com" / "bee" / "car" / "BtTunnel.java").read_text(encoding="utf-8")
+    for token in ("FRAME_EOF", "pendingSocket", "isHealthy", "getLocalPort"):
+        assert token in bt_java, f"Missing {token} in BtTunnel.java"
+    for token in ("isPiHttpAlive", "findWifiNetwork", "onNativeWifiState", "startNativeGps", "activeBtPort"):
+        assert token in main_java, f"Missing {token} in MainActivity.java"
+    assert "https://\" + finalHost" not in main_java and "https://\" + clean" not in main_java, "MainActivity should load HTTP_PORT for WebView"
 
     print("All homing tests passed!")
 

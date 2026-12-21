@@ -30,6 +30,7 @@ FRAME_DATA = 2
 FRAME_CLOSE = 3
 FRAME_PING = 4
 FRAME_PONG = 5
+FRAME_EOF = 6
 MAX_FRAME_LEN = 256 * 1024
 
 _DEV_MAC_RE = re.compile(r"dev_([0-9A-Fa-f]{2}(?:_[0-9A-Fa-f]{2}){5})$")
@@ -60,7 +61,7 @@ def recv_exact(sock: socket.socket, n: int) -> Optional[bytes]:
         except BlockingIOError:
             time.sleep(0.005)
             continue
-        except OSError:
+        except (socket.timeout, OSError):
             return None
         if not chunk:
             return None
@@ -86,7 +87,7 @@ class _RfcommMuxSession:
         self._bt = bt_sock
         try:
             self._bt.setblocking(True)
-            self._bt.settimeout(None)
+            self._bt.settimeout(25.0)
         except OSError:
             pass
         self._target_host = target_host
@@ -190,9 +191,19 @@ class _RfcommMuxSession:
                         tcp = self._streams.get(sid)
                     if tcp is not None:
                         try:
+                            tcp.settimeout(3.0)
                             tcp.sendall(payload)
-                        except OSError:
+                            tcp.settimeout(None)
+                        except (socket.timeout, OSError):
                             self._close_stream(sid, notify_peer=True, expected=tcp)
+                elif ftype == FRAME_EOF:
+                    with self._streams_lock:
+                        tcp = self._streams.get(sid)
+                    if tcp is not None:
+                        try:
+                            tcp.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
                 elif ftype == FRAME_CLOSE:
                     self._close_stream(sid, notify_peer=False)
                 elif ftype == FRAME_PING:
@@ -673,7 +684,7 @@ class BeeBleGattServer:
                 "Role": "server",
                 "RequireAuthentication": dbus.Boolean(False),
                 "RequireAuthorization": dbus.Boolean(False),
-                "AutoConnect": dbus.Boolean(True),
+                "AutoConnect": dbus.Boolean(False),
                 "Channel": dbus.UInt16(BEE_SPP_CHANNEL),
             },
             reply_handler=_on_spp_ok,

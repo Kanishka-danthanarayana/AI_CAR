@@ -14,9 +14,16 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
@@ -49,13 +56,17 @@ import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -73,7 +84,6 @@ public class MainActivity extends Activity {
     private static final int HTTP_PORT = 8080;
     private static final int HTTPS_PORT = 8443;
     private static final String OFFLINE_URL = "file:///android_asset/phone.html";
-    private static final String BT_TUNNEL_URL = "http://127.0.0.1:" + BtTunnel.LOCAL_PORT + "/phone";
     private static final int REQ_PERMS = 1001;
 
     private WebView webView;
@@ -83,9 +93,18 @@ public class MainActivity extends Activity {
     private volatile String savedBtMac = "";
     private volatile String connMode = "wifi";
     private volatile boolean offlineFallbackShown = false;
+    private volatile boolean destroyed = false;
+    private ConnectivityManager.NetworkCallback wifiCallback;
+    private Runnable wifiRetryTask;
+
+    // Native Android GPS listener (works on http:// and BT tunnel without HTTPS geolocation)
+    private LocationManager locationManager;
+    private LocationListener gpsListener;
 
     // Pure Classic Bluetooth RFCOMM HTTP tunnel (no BLE scan — avoids UWE5622 LE+ACL collision!)
     private BtTunnel btTunnel;
+    private volatile int activeBtPort = 0;
+    private volatile String activeBtBaseUrl = "";
     private volatile String connectedBtMac = "";
     private BluetoothAdapter discoveryAdapter;
     private BroadcastReceiver discoveryReceiver;
@@ -174,21 +193,30 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request != null && request.isForMainFrame() && !offlineFallbackShown) {
-                    offlineFallbackShown = true;
-                    view.loadUrl(getOfflineUrl());
+                if (request != null && request.isForMainFrame()) {
+                    if ("bt".equals(connMode) && btTunnel != null && btTunnel.isConnected()) {
+                        return;
+                    }
+                    if (!offlineFallbackShown) {
+                        offlineFallbackShown = true;
+                        view.loadUrl(getOfflineUrl());
+                    }
+                    if ("wifi".equals(connMode)) {
+                        scheduleWifiRetry();
+                    }
                 }
             }
         });
 
         setContentView(webView);
         requestAppPermissions();
+        registerWifiNetworkCallback();
         if ("bt".equals(connMode)) {
             offlineFallbackShown = true;
             webView.loadUrl(getOfflineUrl());
             if (savedBtMac != null && !savedBtMac.isEmpty()) {
                 mainHandler.postDelayed(() -> {
-                    if ("bt".equals(connMode)) connectBtTunnel();
+                    if ("bt".equals(connMode) && !destroyed) connectBtTunnel();
                 }, 350);
             }
         } else {
@@ -197,11 +225,114 @@ public class MainActivity extends Activity {
     }
 
     private String activeHttpOrigin() {
-        if ("bt".equals(connMode) && btTunnel != null && btTunnel.isConnected()) {
-            return "http://127.0.0.1:" + BtTunnel.LOCAL_PORT;
+        if ("bt".equals(connMode) && btTunnel != null && btTunnel.isConnected() && activeBtPort > 0) {
+            return "http://127.0.0.1:" + activeBtPort;
         }
         String host = (currentHost != null && !currentHost.isEmpty()) ? currentHost : DEFAULT_PI_HOST;
         return "http://" + host + ":" + HTTP_PORT;
+    }
+
+    private void emitWifiState(String state, String msg) {
+        String js = "window.onNativeWifiState&&window.onNativeWifiState("
+                + JSONObject.quote(state) + "," + JSONObject.quote(msg != null ? msg : "") + ");";
+        mainHandler.post(() -> {
+            if (webView != null && !destroyed) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private Network findWifiNetwork() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return n;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void bindWifiProcessNetwork(Network net) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null && net != null) cm.bindProcessToNetwork(net);
+        } catch (Exception ignored) {}
+    }
+
+    private void unbindProcessNetwork() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.bindProcessToNetwork(null);
+        } catch (Exception ignored) {}
+    }
+
+    private void registerWifiNetworkCallback() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            NetworkRequest req = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            wifiCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    mainHandler.post(() -> {
+                        if (!destroyed && "wifi".equals(connMode) && offlineFallbackShown) {
+                            discoverAndLoad();
+                        }
+                    });
+                }
+            };
+            cm.registerNetworkCallback(req, wifiCallback);
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterWifiNetworkCallback() {
+        if (wifiCallback == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.unregisterNetworkCallback(wifiCallback);
+        } catch (Exception ignored) {}
+        wifiCallback = null;
+    }
+
+    private void cancelWifiRetry() {
+        if (wifiRetryTask != null) {
+            mainHandler.removeCallbacks(wifiRetryTask);
+            wifiRetryTask = null;
+        }
+    }
+
+    private void scheduleWifiRetry() {
+        cancelWifiRetry();
+        if (destroyed || !"wifi".equals(connMode)) return;
+        wifiRetryTask = () -> {
+            wifiRetryTask = null;
+            if (!destroyed && "wifi".equals(connMode) && offlineFallbackShown) {
+                discoverAndLoad();
+            }
+        };
+        mainHandler.postDelayed(wifiRetryTask, 6000);
+    }
+
+    private boolean isPiHttpAlive(String host, Network wifiNet, int timeoutMs) {
+        if (host == null || host.trim().isEmpty()) return false;
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL("http://" + host.trim() + ":" + HTTP_PORT + "/api/status");
+            conn = (wifiNet != null) ? (HttpURLConnection) wifiNet.openConnection(url)
+                    : (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestMethod("GET");
+            return conn.getResponseCode() == 200;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private boolean isLocalPiHost(String host) {
@@ -253,21 +384,50 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String udpDiscoverHost() {
+    private String udpDiscoverHost(Network wifiNet) {
         try (DatagramSocket sock = new DatagramSocket()) {
+            if (wifiNet != null) {
+                try { wifiNet.bindSocket(sock); } catch (Exception ignored) {}
+            }
             sock.setBroadcast(true);
-            sock.setSoTimeout(1200);
+            sock.setSoTimeout(900);
+            Set<String> targets = new LinkedHashSet<>();
+            try {
+                Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+                while (ifaces != null && ifaces.hasMoreElements()) {
+                    NetworkInterface ni = ifaces.nextElement();
+                    if (!ni.isUp() || ni.isLoopback()) continue;
+                    for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                        InetAddress bcast = ia.getBroadcast();
+                        if (bcast != null) targets.add(bcast.getHostAddress());
+                    }
+                }
+            } catch (Exception ignored) {}
+            targets.add("255.255.255.255");
+
             byte[] req = "CAR_AGENT_DISCOVER".getBytes(StandardCharsets.UTF_8);
-            sock.send(new DatagramPacket(req, req.length, InetAddress.getByName("255.255.255.255"), DISCOVER_PORT));
             byte[] buf = new byte[1024];
-            DatagramPacket in = new DatagramPacket(buf, buf.length);
-            sock.receive(in);
-            JSONObject obj = new JSONObject(new String(in.getData(), 0, in.getLength(), StandardCharsets.UTF_8));
-            String ip = obj.optString("ip", "").trim();
-            return !ip.isEmpty() ? ip : in.getAddress().getHostAddress();
-        } catch (Exception ignored) {
-            return null;
-        }
+            for (int round = 0; round < 2; round++) {
+                for (String t : targets) {
+                    try {
+                        sock.send(new DatagramPacket(req, req.length, InetAddress.getByName(t), DISCOVER_PORT));
+                    } catch (Exception ignored) {}
+                }
+                long deadline = System.currentTimeMillis() + 900L;
+                while (System.currentTimeMillis() < deadline) {
+                    try {
+                        DatagramPacket in = new DatagramPacket(buf, buf.length);
+                        sock.receive(in);
+                        JSONObject obj = new JSONObject(new String(in.getData(), 0, in.getLength(), StandardCharsets.UTF_8));
+                        String ip = obj.optString("ip", "").trim();
+                        return !ip.isEmpty() ? ip : in.getAddress().getHostAddress();
+                    } catch (java.net.SocketTimeoutException ignored) {
+                        break;
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private String getOfflineUrl() {
@@ -305,33 +465,44 @@ public class MainActivity extends Activity {
     }
 
     private void discoverAndLoad() {
+        cancelWifiRetry();
         new Thread(() -> {
+            Network wifiNet = findWifiNetwork();
             String found = null;
             String saved = prefs.getString(KEY_PI_HOST, DEFAULT_PI_HOST);
-            if (isPortOpen(saved, HTTPS_PORT, 500)) found = saved;
+            if (isPiHttpAlive(saved, wifiNet, 1800)) found = saved;
             if (found == null) {
-                String udpIp = udpDiscoverHost();
-                if (udpIp != null && isPortOpen(udpIp, HTTPS_PORT, 1000)) found = udpIp;
+                String udpIp = udpDiscoverHost(wifiNet);
+                if (udpIp != null && isPiHttpAlive(udpIp, wifiNet, 1800)) found = udpIp;
             }
             if (found == null) {
                 try {
-                    if (InetAddress.getByName(MDNS_HOST) != null && isPortOpen(MDNS_HOST, HTTPS_PORT, 1000)) {
+                    if (isPiHttpAlive(MDNS_HOST, wifiNet, 1800)) {
                         found = MDNS_HOST;
                     }
                 } catch (Exception ignored) {}
             }
             final String finalHost = found;
+            final Network finalNet = wifiNet;
             mainHandler.post(() -> {
-                if (!"wifi".equals(connMode)) return;
+                if (destroyed || !"wifi".equals(connMode)) return;
                 if (finalHost != null) {
+                    cancelWifiRetry();
+                    if (finalNet != null) bindWifiProcessNetwork(finalNet);
                     offlineFallbackShown = false;
                     currentHost = finalHost;
                     prefs.edit().putString(KEY_PI_HOST, finalHost).apply();
-                    webView.loadUrl("https://" + finalHost + ":" + HTTPS_PORT + "/phone");
+                    emitWifiState("connected", "Connected to Bee-Car on Wi-Fi (" + finalHost + ").");
+                    webView.loadUrl("http://" + finalHost + ":" + HTTP_PORT + "/phone?t=" + System.currentTimeMillis());
                     cacheOfflinePhoneUi(finalHost);
                 } else {
-                    offlineFallbackShown = true;
-                    webView.loadUrl(getOfflineUrl());
+                    unbindProcessNetwork();
+                    if (!offlineFallbackShown) {
+                        offlineFallbackShown = true;
+                        webView.loadUrl(getOfflineUrl());
+                    }
+                    emitWifiState("unreachable", "Wi-Fi car not found yet. Retrying automatically (or tap BT)...");
+                    scheduleWifiRetry();
                 }
             });
         }, "pi-discover").start();
@@ -370,6 +541,8 @@ public class MainActivity extends Activity {
         stopBtScan();
         stopBtDeviceScanInternal();
         connectedBtMac = "";
+        activeBtPort = 0;
+        activeBtBaseUrl = "";
         BtTunnel t = btTunnel;
         btTunnel = null;
         if (t != null) t.close();
@@ -630,37 +803,47 @@ public class MainActivity extends Activity {
             savedBtMac = mac;
             prefs.edit().putString(KEY_BT_MAC, mac).apply();
         }
+        final BtTunnel[] holder = new BtTunnel[1];
         final BtTunnel tunnel = new BtTunnel(new BtTunnel.Listener() {
             @Override
             public void onState(String state, String msg) {
+                if (btTunnel != holder[0]) return;
                 emitBleState(state, msg);
             }
 
             @Override
-            public void onConnected(String deviceName, String connectedMac) {
+            public void onConnected(String deviceName, String connectedMac, int localPort) {
+                if (btTunnel != holder[0]) return;
                 btRetries = 0;
+                activeBtPort = localPort;
+                activeBtBaseUrl = "http://127.0.0.1:" + localPort + "/phone";
                 MainActivity.this.connectedBtMac = connectedMac != null ? connectedMac.toUpperCase(Locale.US) : "";
                 mainHandler.post(() -> {
-                    if (!"bt".equals(connMode)) return;
+                    if (destroyed || btTunnel != holder[0] || !"bt".equals(connMode)) return;
+                    unbindProcessNetwork();
+                    cancelWifiRetry();
                     offlineFallbackShown = false;
                     emitBleState("connected", "Bluetooth tunnel connected to " + deviceName + "!");
                     String cur = webView != null ? webView.getUrl() : null;
-                    if (cur == null || !cur.startsWith(BT_TUNNEL_URL)) {
-                        webView.loadUrl(BT_TUNNEL_URL + "?t=" + System.currentTimeMillis());
+                    if (cur == null || !cur.startsWith(activeBtBaseUrl)) {
+                        webView.loadUrl(activeBtBaseUrl + "?t=" + System.currentTimeMillis());
                     }
                 });
             }
 
             @Override
             public void onDisconnected(String reason) {
+                if (btTunnel != holder[0]) return;
+                activeBtPort = 0;
+                activeBtBaseUrl = "";
                 MainActivity.this.connectedBtMac = "";
                 mainHandler.post(() -> {
-                    if (!"bt".equals(connMode)) return;
+                    if (destroyed || btTunnel != holder[0] || !"bt".equals(connMode)) return;
                     if (btRetries < 2) {
                         btRetries++;
                         emitBleState("connecting", "Reconnecting Bluetooth (" + btRetries + "/2)...");
                         mainHandler.postDelayed(() -> {
-                            if ("bt".equals(connMode) && (btTunnel == null || !btTunnel.isConnected())) {
+                            if (!destroyed && "bt".equals(connMode) && (btTunnel == null || !btTunnel.isHealthy())) {
                                 connectBtTunnel();
                             }
                         }, 800);
@@ -671,6 +854,7 @@ public class MainActivity extends Activity {
                 });
             }
         });
+        holder[0] = tunnel;
         btTunnel = tunnel;
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
@@ -970,11 +1154,51 @@ public class MainActivity extends Activity {
         }, "apk-update").start();
     }
 
+    @SuppressLint("MissingPermission")
+    private void startNativeGpsInternal() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERMS);
+            return;
+        }
+        stopNativeGpsInternal();
+        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (locationManager == null) return;
+        gpsListener = new LocationListener() {
+            @Override
+            public void onLocationChanged(Location loc) {
+                if (loc == null || destroyed) return;
+                String js = String.format(
+                        Locale.US,
+                        "window.onNativeGps&&window.onNativeGps(%.7f,%.7f,%.1f);",
+                        loc.getLatitude(), loc.getLongitude(), loc.getAccuracy()
+                );
+                mainHandler.post(() -> {
+                    if (webView != null && !destroyed) webView.evaluateJavascript(js, null);
+                });
+            }
+        };
+        try {
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 1.0f, gpsListener, Looper.getMainLooper());
+            }
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 2.0f, gpsListener, Looper.getMainLooper());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void stopNativeGpsInternal() {
+        if (locationManager != null && gpsListener != null) {
+            try { locationManager.removeUpdates(gpsListener); } catch (Exception ignored) {}
+        }
+        gpsListener = null;
+    }
+
     public class BleBridge {
         @JavascriptInterface public boolean isAvailable() { return true; }
         @JavascriptInterface public String getPiHost() { return currentHost != null ? currentHost : DEFAULT_PI_HOST; }
         @JavascriptInterface public String getConnMode() { return connMode; }
-        @JavascriptInterface public boolean isBtTunnelActive() { return btTunnel != null && btTunnel.isConnected(); }
+        @JavascriptInterface public boolean isBtTunnelActive() { return btTunnel != null && btTunnel.isHealthy(); }
 
         @JavascriptInterface
         public void saveBtMac(String mac) {
@@ -995,16 +1219,19 @@ public class MainActivity extends Activity {
                 stopMicInternal();
                 btRetries = 0;
                 if ("bt".equals(next)) {
-                    // Keep warm RFCOMM tunnel alive across Wi-Fi <-> BT switches for instant switching!
-                    if (btTunnel != null && btTunnel.isConnected()) {
+                    cancelWifiRetry();
+                    // Only reuse existing RFCOMM tunnel if it is actively healthy!
+                    if (btTunnel != null && btTunnel.isHealthy() && activeBtPort > 0) {
+                        unbindProcessNetwork();
                         offlineFallbackShown = false;
                         emitBleState("connected", "Bluetooth tunnel ready.");
-                        webView.loadUrl(BT_TUNNEL_URL + "?t=" + System.currentTimeMillis());
+                        String base = "http://127.0.0.1:" + activeBtPort + "/phone";
+                        webView.loadUrl(base + "?t=" + System.currentTimeMillis());
                     } else {
                         connectBtTunnel();
                     }
                 } else {
-                    // Keep btTunnel warm in background instead of tearing down ACL on every Wi-Fi switch
+                    // Keep btTunnel warm in background while discovering Wi-Fi
                     discoverAndLoad();
                 }
             });
@@ -1045,12 +1272,15 @@ public class MainActivity extends Activity {
                 connMode = "bt";
                 btRetries = 0;
                 prefs.edit().putString(KEY_BT_MAC, cleanMac).putString(KEY_CONN_MODE, "bt").apply();
-                if (btTunnel != null && btTunnel.isConnected() && cleanMac.equals(connectedBtMac)) {
+                if (btTunnel != null && btTunnel.isHealthy() && activeBtPort > 0 && cleanMac.equals(connectedBtMac)) {
+                    unbindProcessNetwork();
+                    cancelWifiRetry();
                     offlineFallbackShown = false;
                     emitBleState("connected", "Bluetooth tunnel connected to " + label + "!");
+                    String base = "http://127.0.0.1:" + activeBtPort + "/phone";
                     String cur = webView != null ? webView.getUrl() : null;
-                    if (cur == null || !cur.startsWith(BT_TUNNEL_URL)) {
-                        webView.loadUrl(BT_TUNNEL_URL + "?t=" + System.currentTimeMillis());
+                    if (cur == null || !cur.startsWith(base)) {
+                        webView.loadUrl(base + "?t=" + System.currentTimeMillis());
                     }
                     return;
                 }
@@ -1068,17 +1298,39 @@ public class MainActivity extends Activity {
         public void switchToWifiHost(String host) {
             if (host == null || host.trim().isEmpty()) return;
             final String clean = host.trim();
-            currentHost = clean;
-            connMode = "wifi";
-            prefs.edit().putString(KEY_PI_HOST, clean).putString(KEY_CONN_MODE, "wifi").apply();
-            mainHandler.post(() -> {
-                stopMicInternal();
-                stopBtDeviceScanInternal();
-                // Keep btTunnel warm in background to avoid UWE5622 ACL teardown issues.
-                offlineFallbackShown = false;
-                webView.loadUrl("https://" + clean + ":" + HTTPS_PORT + "/phone");
-                cacheOfflinePhoneUi(clean);
-            });
+            emitWifiState("checking", "Checking Wi-Fi connection to " + clean + "...");
+            new Thread(() -> {
+                Network wifiNet = findWifiNetwork();
+                boolean ok = false;
+                for (int i = 0; i < 3; i++) {
+                    if (isPiHttpAlive(clean, wifiNet, 1200)) {
+                        ok = true;
+                        break;
+                    }
+                    try { Thread.sleep(350); } catch (InterruptedException ignored) { break; }
+                }
+                final boolean reachable = ok;
+                final Network finalNet = wifiNet;
+                mainHandler.post(() -> {
+                    if (destroyed) return;
+                    if (!reachable) {
+                        emitWifiState("unreachable",
+                                "Phone can't reach " + clean + " yet. Connect phone to that Wi-Fi first, then tap Use This Wi-Fi.");
+                        return;
+                    }
+                    stopMicInternal();
+                    stopBtDeviceScanInternal();
+                    cancelWifiRetry();
+                    currentHost = clean;
+                    connMode = "wifi";
+                    prefs.edit().putString(KEY_PI_HOST, clean).putString(KEY_CONN_MODE, "wifi").apply();
+                    if (finalNet != null) bindWifiProcessNetwork(finalNet);
+                    offlineFallbackShown = false;
+                    emitWifiState("connected", "Connected to " + clean + " over Wi-Fi!");
+                    webView.loadUrl("http://" + clean + ":" + HTTP_PORT + "/phone?t=" + System.currentTimeMillis());
+                    cacheOfflinePhoneUi(clean);
+                });
+            }, "wifi-switch").start();
         }
 
         @JavascriptInterface
@@ -1093,17 +1345,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setPiHost(String host) {
-            if (host == null || host.trim().isEmpty()) return;
-            final String clean = host.trim();
-            currentHost = clean;
-            prefs.edit().putString(KEY_PI_HOST, clean).apply();
-            connMode = "wifi";
-            prefs.edit().putString(KEY_CONN_MODE, "wifi").apply();
-            mainHandler.post(() -> {
-                closeBtTunnel();
-                offlineFallbackShown = false;
-                webView.loadUrl("https://" + clean + ":" + HTTPS_PORT + "/phone");
-            });
+            switchToWifiHost(host);
+        }
+
+        @JavascriptInterface
+        public void startNativeGps() {
+            mainHandler.post(() -> startNativeGpsInternal());
+        }
+
+        @JavascriptInterface
+        public void stopNativeGps() {
+            mainHandler.post(() -> stopNativeGpsInternal());
         }
 
         @JavascriptInterface
@@ -1164,6 +1416,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
+        cancelWifiRetry();
+        unregisterWifiNetworkCallback();
+        stopNativeGpsInternal();
         stopMicInternal();
         closeBtTunnel();
         if (webView != null) {

@@ -1810,7 +1810,7 @@ _PHONE_HTML = """<!doctype html>
         </div>
         <div class="cam nosignal" id="camWrap">
           <img id="camImg" alt="Live camera" />
-          <div class="empty"><div><b>No camera signal</b> · Same Wi-Fi needed for video</div></div>
+          <div class="empty"><div><b>Waiting for camera...</b>Tap 90° or switch tabs if paused</div></div>
           <div class="hud top">
             <span class="tag live" id="camLive">WAIT</span>
             <span class="tag spacer" id="camRotPill">--°</span>
@@ -2264,24 +2264,71 @@ _PHONE_HTML = """<!doctype html>
   }
 
   const camImg = $('camImg'), camWrap = $('camWrap');
-  let camRetryTimer = null;
-  function stopCam() {
+  let camRetryTimer = null, camWatchdog = null, camActive = false, camSnapMode = false;
+  function clearCamTimers() {
     if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; }
+    if (camWatchdog) { clearTimeout(camWatchdog); camWatchdog = null; }
+  }
+  function stopCam() {
+    camActive = false;
+    clearCamTimers();
     camImg.removeAttribute('src');
     camWrap.classList.add('nosignal');
   }
-  function reconnectCam(delayMs = 0) {
+  function startCam(delayMs = 0) {
     if (activeTab !== 'tab-drive' || document.hidden || !isHttp) return;
-    if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; }
-    const q = isBtTunnel ? '?bt=1&t=' : '?t=';
-    const go = () => { camRetryTimer = null; camImg.src = '/stream.mjpg' + q + Date.now(); };
+    camActive = true;
+    clearCamTimers();
+    const go = () => {
+      camRetryTimer = null;
+      if (!camActive || activeTab !== 'tab-drive' || document.hidden) return;
+      if (isBtTunnel || camSnapMode) {
+        camImg.src = '/snap.jpg?' + (isBtTunnel ? 'bt=1&' : '') + 't=' + Date.now();
+        camWatchdog = setTimeout(() => {
+          camWatchdog = null;
+          if (camActive && !document.hidden) startCam(300);
+        }, isBtTunnel ? 5000 : 3500);
+      } else {
+        camImg.src = '/stream.mjpg?t=' + Date.now();
+        camWatchdog = setTimeout(() => {
+          camWatchdog = null;
+          if (camActive && !document.hidden) {
+            camSnapMode = true;
+            startCam(50);
+          }
+        }, 4500);
+      }
+    };
     if (delayMs > 0) camRetryTimer = setTimeout(go, delayMs); else go();
   }
-  camImg.addEventListener('error', () => { camWrap.classList.add('nosignal'); if (activeTab === 'tab-drive' && wifiOk) reconnectCam(2200); });
-  camImg.addEventListener('load', () => { camWrap.classList.remove('nosignal'); if (camRetryTimer) { clearTimeout(camRetryTimer); camRetryTimer = null; } });
+  function reconnectCam(delayMs = 0) {
+    if (!isBtTunnel) camSnapMode = false;
+    startCam(delayMs);
+  }
+  camImg.addEventListener('error', () => {
+    if (!camActive) return;
+    clearCamTimers();
+    camWrap.classList.add('nosignal');
+    if (activeTab === 'tab-drive' && !document.hidden) {
+      if (!isBtTunnel && !camSnapMode) {
+        camSnapMode = true;
+        startCam(600);
+      } else {
+        startCam(1500);
+      }
+    }
+  });
+  camImg.addEventListener('load', () => {
+    if (!camActive) return;
+    clearCamTimers();
+    camWrap.classList.remove('nosignal');
+    if ((isBtTunnel || camSnapMode) && activeTab === 'tab-drive' && !document.hidden) {
+      camRetryTimer = setTimeout(() => startCam(0), isBtTunnel ? 450 : 180);
+    }
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopCam();
-    else if (activeTab === 'tab-drive' && wifiOk) reconnectCam(80);
+    else if (activeTab === 'tab-drive' && isHttp) reconnectCam(80);
   });
 
   // Explicit Wi-Fi / Bluetooth Connection Mode Switcher
@@ -2624,14 +2671,26 @@ _PHONE_HTML = """<!doctype html>
     }
     submitWifiConnect(ssid, pw);
   }
+  window.onNativeWifiState = (state, msg) => {
+    if (msg) $('homingSub').textContent = msg;
+    const wm = $('wifiModal');
+    if (wm && wm.classList.contains('open')) {
+      const tone = state === 'connected' ? 'ok' : ((state === 'unreachable' || state === 'error') ? 'err' : '');
+      setWifiPickStatus(msg || '', tone);
+      if (state === 'connected') closeWifiPicker();
+    }
+    updateConnBadge();
+  };
+
   function switchPhoneToWifiHost(ip) {
-    closeWifiPicker();
-    connMode = 'wifi';
-    localStorage.setItem('connMode', 'wifi');
     if (hasNativeBle() && window.BeeNativeBle.switchToWifiHost) {
+      setWifiPickStatus(`Checking Wi-Fi connection to ${ip}...`, '');
       window.BeeNativeBle.switchToWifiHost(ip);
     } else {
-      location.href = `https://${ip}:8443/phone`;
+      closeWifiPicker();
+      connMode = 'wifi';
+      localStorage.setItem('connMode', 'wifi');
+      location.href = `http://${ip}:8080/phone`;
     }
   }
   async function submitWifiConnect(ssid, password) {
@@ -3022,7 +3081,26 @@ _PHONE_HTML = """<!doctype html>
   }
 
   // GPS & Classic BT Pairing
+  let nativeGpsOn = false;
+  window.onNativeGps = (lat, lon, acc) => {
+    lastLat = Number(lat); lastLon = Number(lon);
+    $('gpsBtn').classList.add('on'); $('gpsBtn').textContent = 'GPS On';
+    sendCmd('target_gps', {lat: lastLat, lon: lastLon, accuracy_m: Number(acc) || 5});
+  };
   function toggleGps() {
+    if (hasNativeBle() && window.BeeNativeBle.startNativeGps) {
+      if (nativeGpsOn) {
+        nativeGpsOn = false;
+        try { window.BeeNativeBle.stopNativeGps(); } catch (_) {}
+        $('gpsBtn').classList.remove('on');
+        $('gpsBtn').textContent = 'Share GPS';
+        return;
+      }
+      nativeGpsOn = true;
+      $('gpsBtn').textContent = 'GPS...';
+      try { window.BeeNativeBle.startNativeGps(); } catch (_) { nativeGpsOn = false; $('gpsBtn').textContent = 'GPS Err'; }
+      return;
+    }
     if (gpsWatch !== null) {
       navigator.geolocation.clearWatch(gpsWatch);
       gpsWatch = null;
@@ -3472,7 +3550,7 @@ _PHONE_HTML = """<!doctype html>
   async function refresh() {
     if (refreshBusy || !isHttp) return;
     refreshBusy = true;
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 3500);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), isBtTunnel ? 6000 : 3500);
     try {
       const r = await fetch('/api/status', {cache:'no-store', signal:ctl.signal});
       const d = await r.json();
@@ -3497,6 +3575,8 @@ _PHONE_HTML = """<!doctype html>
       if (!wifiOk || wasDisconnected) {
         wifiOk = true; wasDisconnected = false;
         if (activeTab === 'tab-drive' && !document.hidden) reconnectCam(100);
+      } else if (activeTab === 'tab-drive' && !document.hidden && !camActive) {
+        reconnectCam(100);
       }
       updateConnBadge();
 
@@ -3625,6 +3705,7 @@ _PHONE_HTML = """<!doctype html>
   updateConnBadge();
   if (phoneSpeakerOn && isHttp) audioLoop();
   if (isHttp) {
+    if (activeTab === 'tab-drive' && !document.hidden) reconnectCam(0);
     refresh();
     setInterval(refresh, isBtTunnel ? 850 : 650);
     if ('serviceWorker' in navigator && !hasNativeBle()) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -3673,17 +3754,65 @@ class _JpegBroadcaster:
         self._annotator = frame_annotator
         self._cond = threading.Condition()
         self._jpeg: Optional[bytes] = None
+        self._jpeg_t: float = 0.0
+        self._bt_jpeg: Optional[bytes] = None
+        self._bt_jpeg_t: float = 0.0
         self._seq = 0
         self._clients = 0
         self._running = True
         self._thread: Optional[threading.Thread] = None
         self._placeholder: Optional[bytes] = None
+        self._bt_placeholder: Optional[bytes] = None
 
-    def _encode_placeholder(self) -> bytes:
+    def _encode_placeholder(self, bt_compact: bool = False) -> bytes:
+        if bt_compact:
+            if self._bt_placeholder is None:
+                img = _placeholder_frame()
+                h, w = img.shape[:2]
+                small = cv2.resize(img, (320, max(1, int(h * 320 / w))), interpolation=cv2.INTER_AREA)
+                ok, jpg = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 42])
+                self._bt_placeholder = jpg.tobytes() if ok else b""
+            return self._bt_placeholder
         if self._placeholder is None:
             ok, jpg = cv2.imencode(".jpg", _placeholder_frame(), self._params)
             self._placeholder = jpg.tobytes() if ok else b""
         return self._placeholder
+
+    def get_snapshot(self, bt_compact: bool = False) -> Optional[bytes]:
+        """Return a single JPEG frame (optionally downscaled for low-bandwidth Bluetooth RFCOMM)."""
+        now = time.monotonic()
+        with self._cond:
+            if bt_compact and self._bt_jpeg is not None and (now - self._bt_jpeg_t) < 0.25:
+                return self._bt_jpeg
+            if (not bt_compact) and self._jpeg is not None and (now - self._jpeg_t) < 0.25:
+                return self._jpeg
+        frame = self.camera.get_frame() if self.camera is not None else None
+        if frame is None:
+            data = self._encode_placeholder(bt_compact=bt_compact)
+        else:
+            if self._annotator is not None:
+                try:
+                    frame = self._annotator(frame)
+                except Exception as exc:
+                    print(f"[WARN] Frame annotation failed: {exc}")
+            if bt_compact:
+                h, w = frame.shape[:2]
+                if w > 320:
+                    frame = cv2.resize(frame, (320, max(1, int(h * 320 / w))), interpolation=cv2.INTER_AREA)
+                ok, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 42])
+            else:
+                ok, jpg = cv2.imencode(".jpg", frame, self._params)
+            data = jpg.tobytes() if ok else None
+        if data:
+            ts = time.monotonic()
+            with self._cond:
+                if bt_compact:
+                    self._bt_jpeg = data
+                    self._bt_jpeg_t = ts
+                else:
+                    self._jpeg = data
+                    self._jpeg_t = ts
+        return data
 
     def _loop(self) -> None:
         while True:
@@ -3706,6 +3835,7 @@ class _JpegBroadcaster:
             if data:
                 with self._cond:
                     self._jpeg = data
+                    self._jpeg_t = time.monotonic()
                     self._seq += 1
                     self._cond.notify_all()
             elapsed = time.monotonic() - t0
@@ -3826,8 +3956,21 @@ class CameraStreamServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _send_snapshot(self, query: str = "") -> None:
+                data = parent._broadcaster.get_snapshot(bt_compact=("bt=1" in query))
+                if not data:
+                    self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
             def _stream_mjpeg(self, query: str = "") -> None:
-                min_interval = 0.25 if "bt=1" in query else 0.0
+                bt_mode = "bt=1" in query
+                min_interval = 0.5 if bt_mode else 0.0
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Age", "0")
                 self.send_header("Cache-Control", "no-cache, private")
@@ -3856,6 +3999,10 @@ class CameraStreamServer:
                             if now - last_sent < min_interval:
                                 continue
                             last_sent = now
+                        if bt_mode:
+                            compact = bc.get_snapshot(bt_compact=True)
+                            if compact:
+                                data = compact
                         self.wfile.write(
                             b"--FRAME\r\nContent-Type: image/jpeg\r\n"
                             + f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
@@ -4052,6 +4199,8 @@ class CameraStreamServer:
                         if apk_info is not None:
                             payload["apk"] = apk_info
                         self._send_json(payload)
+                    elif path == "/snap.jpg":
+                        self._send_snapshot(query)
                     elif path == "/stream.mjpg":
                         self._stream_mjpeg(query)
                     elif path == "/audio/next":
@@ -4109,13 +4258,30 @@ class CameraStreamServer:
         cert = _CERT_DIR / "car_cert.pem"
         key = _CERT_DIR / "car_key.pem"
         if shutil.which("openssl"):
-            if not (cert.exists() and key.exists()):
+            need_cert = not (cert.exists() and key.exists())
+            if not need_cert:
+                chk = subprocess.run(
+                    ["openssl", "x509", "-in", str(cert), "-noout", "-text"],
+                    capture_output=True, text=True, check=False,
+                )
+                if "Subject Alternative Name" not in (chk.stdout or ""):
+                    need_cert = True
+            if need_cert:
                 _CERT_DIR.mkdir(parents=True, exist_ok=True)
+                local_ip = "192.168.8.38"
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                        s.connect(("8.8.8.8", 80))
+                        local_ip = s.getsockname()[0]
+                except OSError:
+                    pass
+                san = f"subjectAltName=DNS:orangepizero3w.local,DNS:orangepizero3w,IP:127.0.0.1,IP:{local_ip}"
                 subprocess.run(
                     [
                         "openssl", "req", "-x509", "-newkey", "rsa:2048",
                         "-keyout", str(key), "-out", str(cert),
                         "-days", "365", "-nodes", "-subj", "/CN=orangepizero3w",
+                        "-addext", san,
                     ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
