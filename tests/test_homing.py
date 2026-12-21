@@ -251,6 +251,7 @@ def main() -> None:
     assert ".car-fab.active" in phone_html
     for tok in ("carSplitBar", "car-split-bar", "applyCarSplit"):
         assert tok in phone_html, f"Missing {tok} in _PHONE_HTML"
+    assert "<h2>Camera</h2>" not in phone_html, "Camera header row should be removed from _PHONE_HTML"
 
     print("All homing tests passed!")
 

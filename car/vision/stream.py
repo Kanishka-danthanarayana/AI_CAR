@@ -1840,15 +1840,7 @@ _PHONE_HTML = """<!doctype html>
 
       <div class="car-split" id="carSplit">
         <!-- Top 1/3: Live Camera -->
-        <div class="card car-split-cam" id="carSplitCam" style="padding:6px 8px;">
-          <div class="card-h" style="margin-bottom:4px;">
-            <h2>Camera</h2><span class="sub">YOLO</span>
-            <div class="r">
-              <button class="xs" onclick="sendCmd('camera_transform',{rotate_step:90})">90°</button>
-              <button class="xs" onclick="sendCmd('camera_transform',{toggle_flip_h:true})">Mirror</button>
-              <button class="xs" onclick="sendCmd('snapshot',{})">Snap</button>
-            </div>
-          </div>
+        <div class="card car-split-cam" id="carSplitCam" style="padding:4px;">
           <div class="cam nosignal" id="camWrap">
             <img id="camImg" alt="Live camera" />
             <div class="empty"><div><b>Waiting for camera...</b>Tap 90° or switch tabs if paused</div></div>
