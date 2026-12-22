@@ -8,11 +8,11 @@ os.environ.setdefault('KMP_BLOCKTIME', '0')
 
 import argparse
 import json
-import os
 import queue
 import re
 import select
 import signal
+import subprocess
 import sys
 import termios
 import threading
