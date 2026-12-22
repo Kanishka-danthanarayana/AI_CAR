@@ -3,11 +3,14 @@
 Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 
 > **Safety Rules Before Powering On**
-> 1. **Common Ground:** Connect `GND` of the **2S BMS `P-`**, **5V Buck**, **Mini360 4.2V Buck**, **Orange Pi Zero 3W**, **ESP32-D**, **DRV8833**, **Servos**, **MOSFETs**, and **all sensors** together.
-> 2. **2S BMS Balance Order:** Wire **`B-`** (Cell1−) first, then **`BM`** (Cell1+/Cell2− midpoint), then **`B+`** (Cell2+). Always charge and power through **`P+` / `P-`**, never raw cells.
-> 3. **Switch, Fuse & Bulk Caps:** Put a **≥6A Main Switch + 5A–7.5A Inline Fuse** on `P+` before both bucks and the ADC divider (zero standby drain). Fit **`1000 µF`** (10V/16V) across the **5V rail** and **`470 µF`** across the **4.2V rail**.
+> 1. **Common Ground:** Connect `GND` of the **`HX-2S-JH20` 2S BMS `P-`**, **`XL4015E1` 5.1V Buck**, **`LM2596 HW-411` 5.5V Buck**, **`LM2596 HW-411` 4.0V Buck**, **Orange Pi Zero 3W**, **ESP32-D**, **DRV8833**, **Servos**, **MOSFETs**, and **all sensors** together.
+> 2. **2S BMS Balance Order:** Wire **`B-`** (Cell1−) first, then **`BM`** (Cell1+/Cell2− midpoint), then **`B+`** (Cell2+). Always charge and power through **`P+` / `P-`**, never raw cells. Briefly plug in the USB-C charger for 1 second the first time to wake up BMS output.
+> 3. **Switch, Fuse & Bulk Caps:** Put a **≥6A Main Switch + 5A–7.5A Inline Fuse** on `P+` before all three bucks and the ADC divider (zero standby drain). Fit **`1000 µF`** (10V/16V) across the **5.1V rail** (`XL4015E1`) and **`470 µF`** (10V/16V) across the **5.5V rail** (`LM2596 HW-411 #1`).
 > 4. **Never Double-Power 5V:** Power the Orange Pi via **USB-C 5V IN** OR **Pin 2 + Pin 6 GND**—never both at once.
-> 5. **Verify 4.2V Before Plugging Servos:** Set the Mini360 Buck to **4.2V** with a multimeter before wiring the DRV8833 or GS-1502 servos.
+> 5. **Verify All 3 Buck Voltages Before Plugging Anything In:** Use a multimeter on `OUT+` / `OUT-` before connecting any board or servo:
+>    - **`XL4015E1` → `5.10V`** *(if 2-pot CV/CC board, turn `CC` clockwise to ~3–4A)*
+>    - **`LM2596 HW-411 #1` → `5.50V`** *(DRV8833 `VM` + `SG90/MG90S` steering servo)*
+>    - **`LM2596 HW-411 #2` → `4.00V`** *(`GS-1502` door servo ONLY — **≤4.2V max, NEVER 5V/5.5V!**)*
 > 6. **Battery Divider Check:** `Switched VBAT+` → **`100 kΩ`** → **`GPIO34`** → **`47 kΩ`** → **`GND`** (plus `0.1 µF` ceramic cap `104` across `47 kΩ`). At `8.4V` full charge, `GPIO34` sees **`2.69V`** (safe for 3.3V ADC).
 
 ---
@@ -16,12 +19,13 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 
 ```text
 2S 7.4V LiPo / 2×18650 (2200–3000 mAh, 6.4V Cutoff – 8.4V Full)
-  └── B+ / BM / B- ──► 2S Balance BMS (10A–20A)
-                          ├── P+ / P- ◄──► USB-C 2S 8.4V Charger (IP2326 / TP5100)
+  └── B+ / BM / B- ──► HX-2S-JH20 2S Balance BMS (10A)
+                          ├── P+ / P- ◄──► USB-C 2S 8.4V 1.5A Boost Charger (B+ / B-)
                           └── P+ ──► Main Switch (≥6A) ──► Inline Fuse (5A–7.5A)
-                                        ├──► Fixed 5V Buck (≥3A) + 1000 µF Cap ──► Orange Pi (USB-C 5V IN), ESP32 VIN, MAX98357A, LED 5V
-                                        ├──► Mini360 Buck (4.2V) + 470 µF Cap  ──► DRV8833 VM + Steering Servo (+) + Door Servo (+)
-                                        └──► 100 kΩ / 47 kΩ + 0.1 µF Divider   ──► ESP32-D GPIO34 (ADC1_CH6, ≤2.69V)
+                                        ├──► XL4015E1 Buck (5.10V, 5A) + 1000 µF Cap  ──► Orange Pi (USB-C 5V IN), ESP32 VIN, MAX98357A VIN, Car Lights 5V
+                                        ├──► LM2596 HW-411 #1 (5.50V) + 470 µF Cap    ──► DRV8833 VM (N30 dual-shaft motor) + SG90/MG90S Steering Servo (+)
+                                        ├──► LM2596 HW-411 #2 (4.00V)                 ──► GS-1502 Door Servo (+) ONLY (4.2V max!)
+                                        └──► 100 kΩ / 47 kΩ + 0.1 µF Divider          ──► ESP32-D GPIO34 (ADC1_CH6, ≤2.69V)
 ```
 
 ---
@@ -40,7 +44,7 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 
 ## 3. ESP32-D Real-Time Peripherals
 
-### A. 6× VL53L0X ToF Array via TCA9548A (`0x70`) *(I2C @ 400 kHz)*
+### A. 6× VL53L0X ToF Array via PCA9548 / TCA9548A (`0x70`) *(I2C @ 400 kHz)*
 | Module / Channel | Pin / Address | Notes |
 |---|---|---|
 | TCA9548A `VIN` / `GND` | **3V3** / **GND** | 3.3V only |
@@ -65,13 +69,14 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 | `RES` / `RST` | **GPIO4** | Hardware reset |
 | `BLK` | **GPIO15** | PWM backlight (auto-dims in Eco sleep) |
 
-### C. DRV8833 Motor + 2× GS-1502 Servos
-| Signal | ESP32-D Pin | Notes |
+### C. DRV8833 + N30 Dual-Shaft Motor + SG90/MG90S Steering + GS-1502 Door
+| Signal | ESP32-D Pin | Power Rail & Notes |
 |---|---|---|
-| DRV8833 `IN1` / `IN2` | **GPIO32** / **GPIO33** | 20 kHz LEDC PWM |
+| DRV8833 `IN1` / `IN2` | **GPIO32** / **GPIO33** | 20 kHz LEDC PWM; `VM` from **`LM2596 HW-411 #1` (`5.50V`)** |
 | DRV8833 `EEP` / `nSLEEP` | **GPIO27** | Auto-sleep (`LOW`) when idle |
-| Steering Servo Signal | **GPIO13** | 50 Hz PWM (auto-released at center) |
-| Door Servo Signal | **GPIO14** | 50 Hz PWM (auto-released after move) |
+| N30 Dual-Shaft Worm Motor (`G`) | DRV8833 `OUT1` / `OUT2` | `~190 RPM` @ `5.5–6V`, 3 mm D-shaft couplers to rear wheels |
+| Steering Servo (`SG90` / `MG90S 180°`) | **GPIO13** | 50 Hz PWM, powered from **`LM2596 HW-411 #1` (`5.50V`)**, auto-released at center |
+| Door Servo (`GS-1502` 1.5g Linear) | **GPIO14** | 50 Hz PWM, powered from **`LM2596 HW-411 #2` (`4.00V` ONLY — ≤4.2V max!)**, auto-released after move |
 
 ### D. 3-Channel Car Lights PWM via 3× N-MOSFET Driver *(5 kHz LEDC)*
 | Light Channel | ESP32-D Pin | MOSFET Terminals (`AO3400 / IRLZ44N`) |
@@ -80,12 +85,12 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 | Taillights / Brake | **GPIO25** | `Q2 Gate` ← `GPIO25` (+ `10kΩ` → `GND`), `Drain` ← `TAIL LED−`, `Source` → `GND` |
 | Ambient Underglow | **GPIO26** | `Q3 Gate` ← `GPIO26` (+ `10kΩ` → `GND`), `Drain` ← `GLOW LED−`, `Source` → `GND` |
 
-*(Feed each LED strip `+` from the **5V rail** through a **100–220 Ω** current-limiting series resistor. `GPIO25`/`GPIO26` are free whenever the TCA9548A mux is fitted.)*
+*(Feed each LED strip `+` from the **`XL4015E1` 5.1V rail** through a **100–220 Ω** current-limiting series resistor. `GPIO25`/`GPIO26` are free whenever the TCA9548A mux is fitted.)*
 
 ---
 
 ## 4. Orange Pi Zero 3W Audio, Vision & Wireless Links
-- **I2S0 Audio (`sndi2s0`)**: INMP441 Mic (`Pin 1` 3.3V, `Pin 14` GND + L/R, `Pin 12` SCK, `Pin 35` WS, `Pin 38` SD) & MAX98357A (`Pin 4` 5V, `Pin 14` shared GND, `Pin 12` BCLK, `Pin 35` LRC, `Pin 40` DIN).
-- **1080P USB Camera**: Orange Pi USB-C Host/OTG port via `5.1 kΩ` OTG adapter (`/dev/video0`).
-- **Wi-Fi + Classic Bluetooth RFCOMM (`Bee-Car`)**: Onboard radio handles the PC/phone web app (`:8080`/`:8443`), Classic BT RFCOMM tunnel (`ch22`/`ch23`) for Wi-Fi-free control and Wi-Fi provisioning, plus Come-to-Me BT homing.
+- **I2S0 Audio (`sndi2s0`)**: INMP441 Mic (`Pin 1` 3.3V, `Pin 14` GND + L/R, `Pin 12` SCK, `Pin 35` WS, `Pin 38` SD) & MAX98357A (`Pin 4` 5V, `Pin 14` shared GND, `Pin 12` BCLK, `Pin 35` LRC, `Pin 40` DIN) + `4Ω 3W` cavity speaker.
+- **1080P USB Camera**: Orange Pi USB-C Host/OTG port via `5.1 kΩ` OTG adapter/cable (`/dev/video0`).
+- **Direct Car Wi-Fi (`Bee-Car-WiFi`) + Optional Home Wi-Fi**: Always-on WPA2 car hotspot (`ap0` @ `10.42.0.1`, ch 6) handles the phone app, live camera, joystick, Come-to-Me Wi-Fi RSSI homing, and offline AI with zero Bluetooth needed; optional Home Wi-Fi on `wlan0` adds internet (YouTube music, web search, and 1-click GitHub OTA updates).
 - **Newly Freed Orange Pi Pins**: Pins `3, 5, 11, 13, 15, 19, 22, 23, 24, 29, 31, 32, 33, 36, 37, 39` are completely free!

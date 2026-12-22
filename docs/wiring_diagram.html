@@ -8,7 +8,7 @@
     :root {
       --bg: #070b12; --panel: #0e1522; --card: #131d2e; --border: #23324b;
       --text: #e7eef7; --muted: #8ea1bc; --faint: #5f718d;
-      --p7v4: #f43f5e; --p5v: #ef4444; --p4v2: #eab308; --p3v3: #f97316; --gnd: #64748b;
+      --p7v4: #f43f5e; --p5v: #ef4444; --p5v5: #eab308; --p4v0: #a3e635; --p4v2: #eab308; --p3v3: #f97316; --gnd: #64748b;
       --uart: #14b8a6; --i2c: #06b6d4; --spi: #a855f7; --pwm: #22c55e; --led: #f59e0b;
       --i2s: #ec4899; --adc: #fbbf24; --usb: #3b82f6; --wifi: #818cf8; --act: #cbd5e1;
     }
@@ -184,7 +184,7 @@
   <header>
     <div class="hdr-left">
       <h1>AI Car · Dual-Brain Wiring</h1>
-      <p>2S BMS · Switch/Fuse · Charger · Orange Pi Zero 3W + ESP32-D · 6× ToF · 3-Ch MOSFET Lights</p>
+      <p>HX-2S-JH20 BMS · XL4015E1 (5.1V) · 2× HW-411 (5.5V/4.0V) · Orange Pi Zero 3W + ESP32-D · 6× ToF · 3-Ch MOSFET Lights</p>
     </div>
 
     <div class="view-tabs" id="viewTabs" role="tablist">
@@ -221,8 +221,9 @@
 
     <div class="legend">
       <span class="leg"><i class="sw" style="background:var(--p7v4)"></i>7.4V</span>
-      <span class="leg"><i class="sw" style="background:var(--p5v)"></i>5V</span>
-      <span class="leg"><i class="sw" style="background:var(--p4v2)"></i>4.2V</span>
+      <span class="leg"><i class="sw" style="background:var(--p5v)"></i>5.1V</span>
+      <span class="leg"><i class="sw" style="background:var(--p5v5)"></i>5.5V</span>
+      <span class="leg"><i class="sw" style="background:var(--p4v0)"></i>4.0V</span>
       <span class="leg"><i class="sw" style="background:var(--p3v3)"></i>3.3V</span>
       <span class="leg"><i class="sw" style="background:var(--gnd)"></i>GND</span>
       <span class="leg"><i class="sw" style="background:var(--uart)"></i>UART7</span>
@@ -241,7 +242,7 @@
     <section class="v-pane active" id="view-schematic">
       <div class="info-bar" id="inspector">
         <span><b>Inspector:</b> Hover or click any wire or module box to isolate its exact pinout.</span>
-        <span style="color:var(--muted)"><b>Orange Pi Zero 3W</b> (YOLO · Qwen · Whisper · I2S0 · Wi-Fi/BT) ↔ <code>UART7</code> ↔ <b>ESP32-D</b> (ToF · Motor · Servos · Lights · ST7789 · ADC)</span>
+        <span style="color:var(--muted)"><b>Orange Pi Zero 3W</b> (YOLO · Qwen · Whisper · I2S0 · Bee-Car-WiFi) ↔ <code>UART7</code> ↔ <b>ESP32-D</b> (ToF · N30 · Servos · Lights · ST7789 · ADC)</span>
       </div>
       <div class="svg-stage" data-zoom-stage>
         <div class="zoom-canvas">
@@ -469,15 +470,15 @@
           <text x="593" y="291" text-anchor="middle" fill="#fda4af" font-size="9.5">105 × 36 mm (1500–2200 mAh)</text>
 
           <!-- 2. LEFT SILL POWER CLUSTER (zero-slack LiPo tap) -->
-          <!-- Fixed 5V Buck (MP1584/XL): 22 x 17 mm (66 x 51 px) -->
+          <!-- Fixed 5.1V Buck (XL4015E1): 22 x 17 mm (66 x 51 px) -->
           <rect x="382" y="152" width="66" height="51" rx="5" fill="#350c0c" stroke="#ef4444" stroke-width="1.7"/>
-          <text x="415" y="174" text-anchor="middle" fill="#fecaca" font-size="9.2" font-weight="700">5V Buck</text>
-          <text x="415" y="187" text-anchor="middle" fill="#fca5a5" font-size="8">22×17mm</text>
+          <text x="415" y="174" text-anchor="middle" fill="#fecaca" font-size="8.2" font-weight="700">XL4015 5.1V</text>
+          <text x="415" y="187" text-anchor="middle" fill="#fca5a5" font-size="7.4">Main 5A</text>
 
-          <!-- Mini360 4.2V Buck: 17 x 11 mm (51 x 33 px) -->
+          <!-- LM2596 HW-411 (5.5V + 4.0V Door): 17 x 11 mm scaled footprint -->
           <rect x="462" y="160" width="51" height="33" rx="4" fill="#332608" stroke="#eab308" stroke-width="1.6"/>
-          <text x="487" y="175" text-anchor="middle" fill="#fef08a" font-size="8.2" font-weight="700">4.2V Buck</text>
-          <text x="487" y="186" text-anchor="middle" fill="#fde047" font-size="7.3">17×11mm</text>
+          <text x="487" y="175" text-anchor="middle" fill="#fef08a" font-size="7.1" font-weight="700">HW-411 5.5V</text>
+          <text x="487" y="186" text-anchor="middle" fill="#a3e635" font-size="6.4">+4.0V Door</text>
 
           <!-- LiPo ADC Divider: 14 x 8 mm (42 x 24 px) -->
           <rect x="526" y="164" width="42" height="24" rx="4" fill="#2c1d06" stroke="#fbbf24" stroke-width="1.4"/>
@@ -486,12 +487,12 @@
 
           <!-- 2S Balance BMS + USB-C Charger + Main Switch/Fuse + Bulk Caps + 3-Ch MOSFET -->
           <rect x="576" y="158" width="60" height="36" rx="4" fill="#0d2f1e" stroke="#22c55e" stroke-width="1.5"/>
-          <text x="606" y="175" text-anchor="middle" fill="#bbf7d0" font-size="8.0" font-weight="700">2S BMS</text>
-          <text x="606" y="186" text-anchor="middle" fill="#86efac" font-size="6.6">10–20A</text>
+          <text x="606" y="175" text-anchor="middle" fill="#bbf7d0" font-size="7.0" font-weight="700">HX-2S-JH20</text>
+          <text x="606" y="186" text-anchor="middle" fill="#86efac" font-size="6.4">10A Bal</text>
 
           <rect x="644" y="158" width="54" height="36" rx="4" fill="#172554" stroke="#60a5fa" stroke-width="1.5"/>
-          <text x="671" y="175" text-anchor="middle" fill="#dbeafe" font-size="7.4" font-weight="700">2S Chg</text>
-          <text x="671" y="186" text-anchor="middle" fill="#93c5fd" font-size="6.5">USB-C</text>
+          <text x="671" y="175" text-anchor="middle" fill="#dbeafe" font-size="6.9" font-weight="700">2S 8.4V Chg</text>
+          <text x="671" y="186" text-anchor="middle" fill="#93c5fd" font-size="6.3">USB-C 1.5A</text>
 
           <rect x="706" y="160" width="58" height="32" rx="4" fill="#3b1d0b" stroke="#f97316" stroke-width="1.4"/>
           <text x="735" y="175" text-anchor="middle" fill="#ffedd5" font-size="7.1" font-weight="700">SW+Fuse</text>
@@ -522,20 +523,20 @@
           <text x="227" y="277" text-anchor="middle" fill="#e0f2fe" font-size="8.8" font-weight="700">TCA9548A</text>
           <text x="227" y="290" text-anchor="middle" fill="#67e8f9" font-size="7.6">22×18mm</text>
 
-          <!-- GS-1502 Steering Servo: 21 x 15 mm (63 x 45 px) -->
+          <!-- SG90/MG90S Steering Servo: 21 x 15 mm (63 x 45 px) -->
           <rect x="272" y="257" width="63" height="45" rx="5" fill="#0b2917" stroke="#22c55e" stroke-width="1.7"/>
-          <text x="303" y="277" text-anchor="middle" fill="#dcfce7" font-size="8.6" font-weight="700">Steer Servo</text>
-          <text x="303" y="290" text-anchor="middle" fill="#86efac" font-size="7.5">21×15mm</text>
+          <text x="303" y="277" text-anchor="middle" fill="#dcfce7" font-size="7.8" font-weight="700">SG90/MG90S</text>
+          <text x="303" y="290" text-anchor="middle" fill="#86efac" font-size="7.2">Steer · 5.5V</text>
 
           <!-- 6x GY-530 VL53L0X PCBs: 10.5 x 13 mm (31.5 x 39 px) -->
-          <!-- #1 Front-Center (CH0) -->
+          <!-- #1 Front-Center (CH0 tilted down) -->
           <rect x="142" y="260.5" width="31.5" height="39" rx="3" fill="#083344" stroke="#22d3ee" stroke-width="1.5"/>
-          <text x="158" y="278" text-anchor="middle" fill="#ecfeff" font-size="7.2" font-weight="700">ToF1</text>
+          <text x="158" y="278" text-anchor="middle" fill="#ecfeff" font-size="7.0" font-weight="700">ToF1 ↓</text>
           <text x="158" y="288" text-anchor="middle" fill="#67e8f9" font-size="6.4">CH0</text>
-          <!-- #2 Under-Chin Cliff (CH1) -->
-          <rect x="158" y="308" width="31.5" height="39" rx="3" fill="#082f49" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3,2"/>
-          <text x="174" y="325" text-anchor="middle" fill="#fde68a" font-size="7.2" font-weight="700">Cliff</text>
-          <text x="174" y="335" text-anchor="middle" fill="#fbbf24" font-size="6.4">CH1</text>
+          <!-- #2 Rear-Center (CH1 tilted down) -->
+          <rect x="938" y="260.5" width="31.5" height="39" rx="3" fill="#082f49" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3,2"/>
+          <text x="954" y="278" text-anchor="middle" fill="#fde68a" font-size="6.5" font-weight="700">Rear-C↓</text>
+          <text x="954" y="288" text-anchor="middle" fill="#fbbf24" font-size="6.2">CH1</text>
           <!-- #3 Front-Left (CH2) -->
           <g transform="translate(164,152) rotate(28)">
             <rect x="-15.7" y="-19.5" width="31.5" height="39" rx="3" fill="#083344" stroke="#22d3ee" stroke-width="1.5"/>
@@ -567,9 +568,9 @@
           <text x="751" y="226" text-anchor="middle" fill="#dcfce7" font-size="8.2" font-weight="700">DRV8833</text>
           <text x="751" y="238" text-anchor="middle" fill="#86efac" font-size="7.2">18×15mm</text>
 
-          <!-- 614 Coreless Motor: 14 x 6 mm (42 x 18 px) -->
-          <rect x="758" y="271" width="42" height="18" rx="3" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
-          <text x="779" y="283" text-anchor="middle" fill="#f8fafc" font-size="7.2" font-weight="700">614 14×6</text>
+          <!-- N30 Dual-Shaft Worm Gear Motor -->
+          <rect x="758" y="271" width="46" height="18" rx="3" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.5"/>
+          <text x="781" y="283" text-anchor="middle" fill="#f8fafc" font-size="6.8" font-weight="700">N30 Dual</text>
 
           <!-- MAX98357A Amp: 18 x 17 mm (54 x 51 px) -->
           <rect x="792" y="174" width="54" height="51" rx="4" fill="#3a0d27" stroke="#ec4899" stroke-width="1.6"/>
@@ -663,13 +664,13 @@
     <section class="v-pane" id="view-safety">
       <div class="safety-grid">
         <div class="warn-grid">
-          <div class="warn"><b>1. Common Ground Mandatory:</b> Tie <code>GND</code> of the 2S BMS <code>P-</code>, 5V Buck, Mini360 4.2V Buck, Orange Pi Zero 3W, ESP32-D, DRV8833, Servos, MOSFETs, Lights, ST7789, ToF, and Audio together.</div>
+          <div class="warn"><b>1. Common Ground Mandatory:</b> Tie <code>GND</code> of the <b>HX-2S-JH20</b> 2S BMS <code>P-</code>, <b>XL4015E1</b> (5.1V), both <b>LM2596 HW-411</b> bucks (5.5V &amp; 4.0V), Orange Pi Zero 3W, ESP32-D, DRV8833, Servos, MOSFETs, Lights, ST7789, ToF, and Audio together.</div>
           <div class="warn"><b>2. 2S BMS Balance Order:</b> Wire <b>B-</b> first (Cell1−), then <b>BM</b> (Cell1+/Cell2− junction), then <b>B+</b> (Cell2+). Always draw power &amp; charge through <b>P+ / P-</b>, never raw cells!</div>
-          <div class="warn"><b>3. Main Switch, Fuse &amp; Caps:</b> Place a <b>≥6A Switch + 5A–7.5A Fuse</b> on <code>P+</code> before BOTH bucks and the ADC divider (zero standby drain). Add <b>1000µF</b> on 5V rail &amp; <b>470µF</b> on 4.2V rail.</div>
-          <div class="warn"><b>4. Verify 4.2V &amp; Divider (Max 3.3V):</b> Set Mini360 to <b>4.2V</b> with a multimeter first. Use <b>100 kΩ</b> (SW VBAT+ → <code>GPIO34</code>) and <b>47 kΩ</b> (<code>GPIO34</code> → <code>GND</code>) + <code>0.1 µF</code> cap (max <b>2.69V</b> at 8.4V).</div>
+          <div class="warn"><b>3. Main Switch, Fuse &amp; Caps:</b> Place a <b>≥6A Switch + 5A–7.5A Fuse</b> on <code>P+</code> before ALL three bucks and the ADC divider (zero standby drain). Add <b>1000µF</b> on 5.1V rail (<code>XL4015E1</code>) &amp; <b>470µF</b> on 5.5V rail (<code>HW-411 #1</code>).</div>
+          <div class="warn"><b>4. Verify All 3 Bucks &amp; Divider (Max 3.3V):</b> Set with a multimeter first: <b>XL4015E1 → 5.10V</b> (<code>CC ≥3A</code>), <b>HW-411 #1 → 5.50V</b> (DRV8833 + Steering), <b>HW-411 #2 → 4.00V</b> (GS-1502 Door ONLY, ≤4.2V!). Use <b>100 kΩ / 47 kΩ + 0.1 µF</b> on <code>GPIO34</code> (max <b>2.69V</b> at 8.4V).</div>
           <div class="tip"><b>5. Never Double-Power 5V &amp; Enable UART7:</b> Power Pi via <b>USB-C 5V IN</b> OR <b>Pin 2</b>—never both. Keep <code>uart7</code> enabled in <code>/boot/orangepiEnv.txt</code> (921600 baud).</div>
           <div class="tip"><b>6. TCA9548A Frees Light PWM Pins:</b> Using TCA9548A (<code>0x70</code>) for all 6× VL53L0X (<code>CH0–CH5</code>) frees <code>GPIO25</code> (Taillights/Brake) and <code>GPIO26</code> (Underglow) alongside <code>GPIO19</code> (Headlights).</div>
-          <div class="tip"><b>7. Bluetooth &amp; Wi-Fi Provisioning:</b> Orange Pi advertises Classic BT RFCOMM as <b>Bee-Car</b> (ch22/ch23). Connect from the phone app via <b>BT</b> first to pick Wi-Fi without IP guessing.</div>
+          <div class="tip"><b>7. Direct Car Wi-Fi (Zero Bluetooth):</b> Orange Pi broadcasts <b>Bee-Car-WiFi</b> (<code>ap0</code> @ <code>10.42.0.1</code>) for phone app, camera, joystick &amp; Come-to-Me RSSI homing. Optional Home Wi-Fi on <code>wlan0</code> adds internet &amp; OTA updates.</div>
           <div class="tip"><b>8. 3× N-MOSFET LED Driver:</b> Drive lights via <b>AO3400 / IRLZ44N</b> low-side MOSFETs: <code>Gate ← GPIO + 10kΩ→GND</code>, <code>Drain ← LED−</code>, <code>Source → GND</code>, <code>5V → Series R (100–220Ω) → LED+</code>.</div>
         </div>
 
@@ -747,7 +748,7 @@
 
 <script>
 const COLORS = {
-  "7.4V": "#f43f5e", "5V": "#ef4444", "4.2V": "#eab308", "3.3V": "#f97316", "GND": "#64748b",
+  "7.4V": "#f43f5e", "5V": "#ef4444", "5.5V": "#eab308", "4.0V": "#a3e635", "4.2V": "#eab308", "3.3V": "#f97316", "GND": "#64748b",
   "UART": "#14b8a6", "I2C": "#06b6d4", "SPI": "#a855f7", "PWM": "#22c55e", "LED": "#f59e0b",
   "I2S": "#ec4899", "ADC": "#fbbf24", "USB": "#3b82f6", "WIFI": "#818cf8", "ACT": "#cbd5e1"
 };
@@ -796,7 +797,7 @@ const OPI_PINS = [
 ];
 
 const ESP_PINS_TABLE = [
-  { gpio:"VIN (5V)", bus:"5V",   to:"5V Buck OUT+ (powers ESP32 3.3V reg)" },
+  { gpio:"VIN (5V)", bus:"5V",   to:"XL4015E1 5.1V OUT+ (powers ESP32 3.3V reg)" },
   { gpio:"GND",      bus:"GND",  to:"Common GND (Pi Pin 20 + Bucks + Sensors)" },
   { gpio:"3V3",      bus:"3.3V", to:"ST7789 VCC + TCA9548A & VL53L0X Array" },
   { gpio:"GPIO16 (RX2)", bus:"UART", to:"Orange Pi Pin 16 (PL2 / UART7 TX)" },
@@ -816,30 +817,30 @@ const ESP_PINS_TABLE = [
   { gpio:"GPIO32 (PWM)",  bus:"PWM",  to:"DRV8833 IN1 (20 kHz Forward)" },
   { gpio:"GPIO33 (PWM)",  bus:"PWM",  to:"DRV8833 IN2 (20 kHz Reverse)" },
   { gpio:"GPIO27",        bus:"PWM",  to:"DRV8833 EEP / nSLEEP (Auto-Sleep)" },
-  { gpio:"GPIO13 (PWM)",  bus:"PWM",  to:"GS-1502 Steering Servo Signal (50 Hz)" },
-  { gpio:"GPIO14 (PWM)",  bus:"PWM",  to:"GS-1502 Door Servo Signal (50 Hz)" }
+  { gpio:"GPIO13 (PWM)",  bus:"PWM",  to:"SG90 / MG90S Steering Servo Signal (50 Hz)" },
+  { gpio:"GPIO14 (PWM)",  bus:"PWM",  to:"GS-1502 Door Servo Signal (50 Hz, 4.0V rail)" }
 ];
 
 const MODULES = [
-  // Top Power, Protection & Charging Chain (left -> right: 5V Buck | SW+Fuse | 2S BMS | 2S Cells | Charger | 4.2V Buck)
-  { id:"buck5", cat:"power", x:24, y:16, w:235, h:155, color:COLORS["5V"], title:"Fixed 5V Buck (≥3A) + 1000µF", sub:"MP1584 / XL4015 · Bulk cap on 5V",
+  // Top Power, Protection & Charging Chain (left -> right: XL4015E1 5.1V | SW+Fuse | HX-2S-JH20 BMS | 2S Cells | Charger | HW-411 5.5V)
+  { id:"buck5", cat:"power", x:24, y:16, w:235, h:155, color:COLORS["5V"], title:"XL4015E1 5.1V Buck (5A) + 1000µF", sub:"Set 5.10V w/ multimeter · CC ≥3A",
     pins:[ {id:"in_p", label:"IN+", side:"right"}, {id:"in_m", label:"IN-", side:"right"},
-           {id:"out_p", label:"OUT +5V", side:"bottom"}, {id:"out_m", label:"OUT GND", side:"bottom"} ] },
+           {id:"out_p", label:"OUT +5.1V", side:"bottom"}, {id:"out_m", label:"OUT GND", side:"bottom"} ] },
   { id:"sw_fuse", cat:"power", x:315, y:16, w:220, h:145, color:COLORS["7.4V"], title:"Main Switch + 5A–7.5A Fuse", sub:"≥6A rocker · inline mini-blade fuse",
     pins:[ {id:"in_p", label:"IN P+", side:"right"}, {id:"in_m", label:"IN P-", side:"right"},
            {id:"out_p", label:"SW VBAT+", side:"left"}, {id:"out_m", label:"GND OUT", side:"left"},
            {id:"div_p", label:"SW+ (to Buck/Div)", side:"bottom"}, {id:"div_m", label:"GND (to Div)", side:"bottom"} ] },
-  { id:"bms", cat:"power", x:590, y:16, w:235, h:165, color:COLORS["PWM"], title:"2S Balance BMS (10–20A)", sub:"Over-chg / dischg / short protection",
+  { id:"bms", cat:"power", x:590, y:16, w:235, h:165, color:COLORS["PWM"], title:"HX-2S-JH20 BMS (10A Balanced)", sub:"B-/BM/B+ · Over-chg/dischg/short",
     pins:[ {id:"pp", label:"P+ (OUT/CHG)", side:"left"}, {id:"pm", label:"P- (OUT/CHG)", side:"left"},
            {id:"bp", label:"B+ (8.4V)", side:"right"}, {id:"bm", label:"BM (4.2V Mid)", side:"right"}, {id:"bn", label:"B- (0V)", side:"right"},
            {id:"cp", label:"P+ (CHG+)", side:"bottom"}, {id:"cm", label:"P- (CHG-)", side:"bottom"} ] },
   { id:"cells", cat:"power", x:880, y:16, w:225, h:145, color:COLORS["7.4V"], title:"2S 7.4V LiPo / 2×18650", sub:"2200–3000 mAh · 6.4V–8.4V",
     pins:[ {id:"bp", label:"B+ (Cell2+)", side:"left"}, {id:"bm", label:"BM (Mid)", side:"left"}, {id:"bn", label:"B- (Cell1-)", side:"left"} ] },
-  { id:"charger", cat:"power", x:1160, y:16, w:235, h:145, color:COLORS["USB"], title:"USB-C 2S Charger (8.4V)", sub:"IP2326 / TP5100 · In-car charging",
-    pins:[ {id:"cp", label:"BAT+ (8.4V)", side:"left"}, {id:"cm", label:"BAT- (GND)", side:"left"} ] },
-  { id:"buck42", cat:"power", x:1450, y:16, w:280, h:155, color:COLORS["4.2V"], title:"Mini360 Buck (4.2V) + 470µF", sub:"Set 4.2V w/ multimeter · bulk cap",
+  { id:"charger", cat:"power", x:1160, y:16, w:235, h:145, color:COLORS["USB"], title:"USB-C 2S Charger (8.4V 1.5A)", sub:"Type-C Boost · B+/B- to BMS P+/P-",
+    pins:[ {id:"cp", label:"B+ (8.4V)", side:"left"}, {id:"cm", label:"B- (GND)", side:"left"} ] },
+  { id:"buck55", cat:"power", x:1450, y:16, w:280, h:155, color:COLORS["5.5V"], title:"LM2596 HW-411 (5.5V) + 470µF", sub:"Set 5.50V · DRV8833 + Steering",
     pins:[ {id:"in_p", label:"IN+ (SW VBAT+)", side:"left"}, {id:"in_m", label:"IN- (GND)", side:"left"},
-           {id:"out_p", label:"OUT +4.2V", side:"bottom"}, {id:"out_m", label:"OUT GND", side:"bottom"} ] },
+           {id:"out_p", label:"OUT +5.5V", side:"bottom"}, {id:"out_m", label:"OUT GND", side:"bottom"} ] },
 
   { id:"divider", cat:"power", x:812, y:198, w:235, h:108, color:COLORS["ADC"], title:"LiPo Divider (100k / 47k)", sub:"+ 0.1µF (104) cap -> max 2.69V",
     pins:[ {id:"bat", label:"SW VBAT+ (100k)", side:"left"}, {id:"gnd", label:"GND (47k)", side:"left"},
@@ -857,23 +858,26 @@ const MODULES = [
            {id:"bclk", label:"BCLK (to Mic)", side:"right"}, {id:"lrc", label:"LRC", side:"right"}, {id:"din", label:"DIN", side:"right"} ] },
   { id:"speaker", cat:"i2s", x:14, y:620, w:112, h:96, color:COLORS["ACT"], title:"Speaker", sub:"4Ω 3W",
     pins:[ {id:"p", label:"+", side:"right"}, {id:"m", label:"-", side:"right"} ] },
-  { id:"wifi_grp", cat:"vision", x:42, y:945, w:255, h:132, color:COLORS["WIFI"], title:"Wi-Fi & Bluetooth Links", sub:"PC · Phone App (Wi-Fi/BT) · Homing",
-    pins:[ {id:"pc", label:"PC App (:8080 / :8765)", side:"right"}, {id:"phone", label:"Phone App (HTTP :8080 + BT)", side:"right"},
-           {id:"ai", label:"Come-to-Me BT / Web / Music", side:"right"} ] },
+  { id:"wifi_grp", cat:"vision", x:42, y:945, w:255, h:132, color:COLORS["WIFI"], title:"Direct Car Wi-Fi & Home Wi-Fi", sub:"Zero Bluetooth · Bee-Car-WiFi AP",
+    pins:[ {id:"pc", label:"PC App (:8080 / :8765)", side:"right"}, {id:"phone", label:"Phone App (10.42.0.1:8080)", side:"right"},
+           {id:"ai", label:"Home Wi-Fi (Music / Web / OTA)", side:"right"} ] },
 
-  // Right-Top: 4.2V Actuators directly below Mini360 + aligned with ESP32 upper-right PWM
-  { id:"drv8833", cat:"motion", x:1138, y:248, w:255, h:182, color:COLORS["PWM"], title:"DRV8833 Motor Driver", sub:"4.2V VM · Auto nSLEEP",
+  // Right-Top: 5.5V Actuators directly below HW-411 (5.5V) + 4.0V buck for GS-1502 door servo
+  { id:"drv8833", cat:"motion", x:1138, y:248, w:255, h:182, color:COLORS["PWM"], title:"DRV8833 Motor Driver", sub:"5.5V VM · Auto nSLEEP",
     pins:[ {id:"in1", label:"IN1 (GPIO32)", side:"left"}, {id:"in2", label:"IN2 (GPIO33)", side:"left"}, {id:"slp", label:"EEP/SLP (GPIO27)", side:"left"},
-           {id:"vm", label:"VCC/VM (4.2V)", side:"right"}, {id:"gnd", label:"GND", side:"right"},
+           {id:"vm", label:"VCC/VM (5.5V)", side:"right"}, {id:"gnd", label:"GND", side:"right"},
            {id:"out1", label:"OUT1", side:"right"}, {id:"out2", label:"OUT2", side:"right"} ] },
-  { id:"motor", cat:"motion", x:1455, y:318, w:220, h:96, color:COLORS["ACT"], title:"614 Coreless Motor", sub:"Swap OUT1/2 if inverted",
+  { id:"motor", cat:"motion", x:1455, y:318, w:220, h:96, color:COLORS["ACT"], title:"N30 Dual-Shaft Motor (G)", sub:"6V ~190RPM · Worm · 3mm Couplers",
     pins:[ {id:"m1", label:"M+", side:"left"}, {id:"m2", label:"M-", side:"left"} ] },
-  { id:"steer_srv", cat:"motion", x:1138, y:448, w:255, h:96, color:COLORS["PWM"], title:"GS-1502 Steering Servo", sub:"50 Hz · Auto-Release Idle",
+  { id:"buck40", cat:"power", x:1455, y:432, w:265, h:112, color:COLORS["4.0V"], title:"LM2596 HW-411 (4.0V Door)", sub:"Set 4.00V · GS-1502 ONLY (≤4.2V)",
+    pins:[ {id:"out_p", label:"OUT +4.0V", side:"left"}, {id:"out_m", label:"OUT GND", side:"left"},
+           {id:"in_p", label:"IN+ (7.4V)", side:"right"}, {id:"in_m", label:"IN- (GND)", side:"right"} ] },
+  { id:"steer_srv", cat:"motion", x:1138, y:448, w:255, h:96, color:COLORS["PWM"], title:"SG90 / MG90S Steering Servo", sub:"180° · 5.5V · 50 Hz Auto-Release",
     pins:[ {id:"sig", label:"SIG (GPIO13)", side:"left"},
-           {id:"v", label:"+ 4.2V", side:"right"}, {id:"g", label:"- GND", side:"right"} ] },
-  { id:"door_srv", cat:"motion", x:1138, y:556, w:255, h:96, color:COLORS["PWM"], title:"GS-1502 Door Servo", sub:"50 Hz · Auto-Release Idle",
+           {id:"v", label:"+ 5.5V", side:"right"}, {id:"g", label:"- GND", side:"right"} ] },
+  { id:"door_srv", cat:"motion", x:1138, y:556, w:255, h:96, color:COLORS["PWM"], title:"GS-1502 Door Servo (≤4.2V)", sub:"1.5g Linear · 4.0V ONLY · 50 Hz",
     pins:[ {id:"sig", label:"SIG (GPIO14)", side:"left"},
-           {id:"v", label:"+ 4.2V", side:"right"}, {id:"g", label:"- GND", side:"right"} ] },
+           {id:"v", label:"+ 4.0V", side:"right"}, {id:"g", label:"- GND", side:"right"} ] },
 
   // Right-Mid: 3.3V Display & TCA9548A -> 6-Sensor VL53L0X Array
   { id:"st7789", cat:"display", x:1138, y:668, w:265, h:196, color:COLORS["SPI"], title:"1.3\" ST7789 IPS (VSPI)", sub:"240×240 · ESP32 Auto-Dim BLK",
@@ -881,7 +885,7 @@ const MODULES = [
            {id:"cs", label:"CS (GPIO5)", side:"left"}, {id:"dc", label:"DC (GPIO2)", side:"left"},
            {id:"rst", label:"RES/RST (GPIO4)", side:"left"}, {id:"blk", label:"BLK PWM (GPIO15)", side:"left"},
            {id:"vcc", label:"VCC (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"} ] },
-  { id:"tca9548", cat:"tof", x:1138, y:878, w:265, h:205, color:COLORS["I2C"], title:"TCA9548A I2C Mux (0x70)", sub:"All 6 VL53L0X at 0x29 · 0 extra XSHUT",
+  { id:"tca9548", cat:"tof", x:1138, y:878, w:265, h:205, color:COLORS["I2C"], title:"PCA9548 / TCA9548A Mux (0x70)", sub:"All 6 VL53L0X at 0x29 · 0 extra XSHUT",
     pins:[ {id:"vcc", label:"VIN (3.3V)", side:"left"}, {id:"gnd", label:"GND", side:"left"},
            {id:"sda", label:"SDA (GPIO21)", side:"left"}, {id:"scl", label:"SCL (GPIO22)", side:"left"},
            {id:"vcc_out", label:"3.3V Out", side:"right"}, {id:"gnd_out", label:"GND Out", side:"right"},
@@ -916,31 +920,33 @@ const CONNECTIONS = [
   { cat:"power", type:"4.2V", from:"cells.bm", to:"bms.bm", fromTxt:"2S Pack BM (Mid)", toTxt:"2S BMS BM", note:"Balance midpoint (3.2–4.2V)" },
   { cat:"power", type:"GND",  from:"cells.bn", to:"bms.bn", fromTxt:"2S Pack B- (Cell1-)", toTxt:"2S BMS B-", note:"Connect FIRST when wiring BMS" },
 
-  { cat:"power", type:"7.4V", from:"bms.cp", to:"charger.cp", fromTxt:"2S BMS P+", toTxt:"USB-C 2S Charger BAT+ (8.4V)", note:"Charges safely through BMS" },
-  { cat:"power", type:"GND",  from:"bms.cm", to:"charger.cm", fromTxt:"2S BMS P-", toTxt:"USB-C 2S Charger BAT- (GND)", note:"Charger negative via BMS P-" },
+  { cat:"power", type:"7.4V", from:"bms.cp", to:"charger.cp", fromTxt:"HX-2S-JH20 P+", toTxt:"USB-C 2S Charger B+ (8.4V)", note:"Charges safely through BMS (1.5A boost)" },
+  { cat:"power", type:"GND",  from:"bms.cm", to:"charger.cm", fromTxt:"HX-2S-JH20 P-", toTxt:"USB-C 2S Charger B- (GND)", note:"Charger negative via BMS P-" },
 
-  { cat:"power", type:"7.4V", from:"bms.pp", to:"sw_fuse.in_p", fromTxt:"2S BMS P+", toTxt:"Switch + Fuse IN P+", note:"Protected battery positive" },
-  { cat:"power", type:"GND",  from:"bms.pm", to:"sw_fuse.in_m", fromTxt:"2S BMS P-", toTxt:"Switch + Fuse IN P-", note:"Protected battery ground" },
+  { cat:"power", type:"7.4V", from:"bms.pp", to:"sw_fuse.in_p", fromTxt:"HX-2S-JH20 P+", toTxt:"Switch + Fuse IN P+", note:"Protected battery positive" },
+  { cat:"power", type:"GND",  from:"bms.pm", to:"sw_fuse.in_m", fromTxt:"HX-2S-JH20 P-", toTxt:"Switch + Fuse IN P-", note:"Protected battery ground" },
 
-  { cat:"power", type:"7.4V", from:"sw_fuse.out_p", to:"buck5.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"5V Buck IN+", note:"Main switched 7.4V feed to 5V buck" },
-  { cat:"power", type:"GND",  from:"sw_fuse.out_m", to:"buck5.in_m", fromTxt:"BMS P- GND", toTxt:"5V Buck IN-", note:"Common power ground" },
-  { cat:"power", type:"7.4V", from:"sw_fuse.div_p", to:"buck42.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"Mini360 4.2V IN+", note:"Main switched 7.4V feed to 4.2V buck" },
-  { cat:"power", type:"GND",  from:"sw_fuse.div_m", to:"buck42.in_m", fromTxt:"BMS P- GND", toTxt:"Mini360 4.2V IN-", note:"Common ground to 4.2V buck" },
+  { cat:"power", type:"7.4V", from:"sw_fuse.out_p", to:"buck5.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"XL4015E1 IN+", note:"Main switched 7.4V feed to 5.1V buck" },
+  { cat:"power", type:"GND",  from:"sw_fuse.out_m", to:"buck5.in_m", fromTxt:"BMS P- GND", toTxt:"XL4015E1 IN-", note:"Common power ground" },
+  { cat:"power", type:"7.4V", from:"sw_fuse.div_p", to:"buck55.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"HW-411 (5.5V) IN+", note:"Switched 7.4V feed to 5.5V motor/steering buck" },
+  { cat:"power", type:"GND",  from:"sw_fuse.div_m", to:"buck55.in_m", fromTxt:"BMS P- GND", toTxt:"HW-411 (5.5V) IN-", note:"Common ground to 5.5V buck" },
+  { cat:"power", type:"7.4V", from:"buck55.in_p",   to:"buck40.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"HW-411 (4.0V) IN+", note:"Switched 7.4V tap to 4.0V door buck" },
+  { cat:"power", type:"GND",  from:"buck55.in_m",   to:"buck40.in_m", fromTxt:"Common GND", toTxt:"HW-411 (4.0V) IN-", note:"Common ground tap to 4.0V door buck" },
   { cat:"power", type:"7.4V", from:"sw_fuse.div_p", to:"divider.bat", fromTxt:"Switched VBAT+ (after Switch)", toTxt:"Divider 100kΩ Input", note:"Zero standby drain when switch OFF" },
   { cat:"power", type:"GND",  from:"sw_fuse.div_m", to:"divider.gnd", fromTxt:"Common GND", toTxt:"Divider 47kΩ + 0.1µF GND", note:"47kΩ + 104 ceramic cap to GND" },
   { cat:"power", type:"ADC",  from:"divider.adc", to:"esp.gpio34", fromTxt:"Divider Midpoint (≤2.69V)", toTxt:"ESP32-D GPIO34 (ADC1_CH6)", note:"Safe 3.3V ADC battery voltage read" },
 
-  { cat:"power", type:"5V",   from:"buck5.out_p", to:"opi.usbc_pwr", fromTxt:"5V Buck OUT+ (+1000µF)", toTxt:"Orange Pi USB-C 5V IN", note:"1000µF cap stops Pi brownout reboots" },
-  { cat:"power", type:"GND",  from:"buck5.out_m", to:"opi.pin6", fromTxt:"5V Buck GND", toTxt:"Orange Pi Pin 6 (GND)", note:"Common power ground" },
-  { cat:"power", type:"5V",   from:"buck5.out_p", to:"esp.vin", fromTxt:"5V Buck OUT+ (+1000µF)", toTxt:"ESP32-D VIN (5V)", note:"Powers ESP32-D + 3.3V LDO" },
-  { cat:"power", type:"GND",  from:"buck5.out_m", to:"esp.gnd", fromTxt:"5V Buck GND", toTxt:"ESP32-D GND", note:"Common ground to ESP32-D" },
+  { cat:"power", type:"5V",   from:"buck5.out_p", to:"opi.usbc_pwr", fromTxt:"XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"Orange Pi USB-C 5V IN", note:"1000µF cap stops Pi brownout reboots" },
+  { cat:"power", type:"GND",  from:"buck5.out_m", to:"opi.pin6", fromTxt:"XL4015E1 GND", toTxt:"Orange Pi Pin 6 (GND)", note:"Common power ground" },
+  { cat:"power", type:"5V",   from:"buck5.out_p", to:"esp.vin", fromTxt:"XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"ESP32-D VIN (5V)", note:"Powers ESP32-D + 3.3V LDO" },
+  { cat:"power", type:"GND",  from:"buck5.out_m", to:"esp.gnd", fromTxt:"XL4015E1 GND", toTxt:"ESP32-D GND", note:"Common ground to ESP32-D" },
 
-  { cat:"power", type:"4.2V", from:"buck42.out_p", to:"drv8833.vm", fromTxt:"Mini360 4.2V OUT+ (+470µF)", toTxt:"DRV8833 VCC/VM", note:"470µF cap absorbs motor/servo spikes" },
-  { cat:"power", type:"4.2V", from:"drv8833.vm",   to:"steer_srv.v", fromTxt:"DRV8833 4.2V", toTxt:"Steering Servo +", note:"4.2V daisy-chain to steering servo" },
-  { cat:"power", type:"4.2V", from:"steer_srv.v",  to:"door_srv.v",  fromTxt:"Steering Servo +", toTxt:"Door Servo +", note:"4.2V daisy-chain to door servo" },
-  { cat:"power", type:"GND",  from:"buck42.out_m", to:"drv8833.gnd", fromTxt:"Mini360 GND", toTxt:"DRV8833 GND", note:"4.2V GND return trunk" },
-  { cat:"power", type:"GND",  from:"drv8833.gnd",  to:"steer_srv.g", fromTxt:"DRV8833 GND", toTxt:"Steering Servo -", note:"GND daisy-chain to steering servo" },
-  { cat:"power", type:"GND",  from:"steer_srv.g",  to:"door_srv.g",  fromTxt:"Steering Servo -", toTxt:"Door Servo -", note:"GND daisy-chain to door servo" },
+  { cat:"power", type:"5.5V", from:"buck55.out_p", to:"drv8833.vm", fromTxt:"HW-411 5.5V OUT+ (+470µF)", toTxt:"DRV8833 VCC/VM", note:"470µF cap absorbs N30 motor/servo spikes" },
+  { cat:"power", type:"5.5V", from:"drv8833.vm",   to:"steer_srv.v", fromTxt:"DRV8833 5.5V", toTxt:"SG90/MG90S Steering +", note:"5.5V daisy-chain to steering servo" },
+  { cat:"power", type:"GND",  from:"buck55.out_m", to:"drv8833.gnd", fromTxt:"HW-411 5.5V GND", toTxt:"DRV8833 GND", note:"5.5V GND return trunk" },
+  { cat:"power", type:"GND",  from:"drv8833.gnd",  to:"steer_srv.g", fromTxt:"DRV8833 GND", toTxt:"SG90/MG90S Steering -", note:"GND daisy-chain to steering servo" },
+  { cat:"power", type:"4.0V", from:"buck40.out_p", to:"door_srv.v", fromTxt:"HW-411 4.0V OUT+", toTxt:"GS-1502 Door Servo +", note:"Dedicated 4.0V feed — NEVER exceed 4.2V!" },
+  { cat:"power", type:"GND",  from:"buck40.out_m", to:"door_srv.g", fromTxt:"HW-411 4.0V GND", toTxt:"GS-1502 Door Servo -", note:"Door servo ground return" },
 
   // UART7 Bridge (straight horizontal 3-wire link)
   { cat:"link", type:"UART", from:"opi.pin16", to:"esp.gpio16", fromTxt:"Orange Pi Pin 16 (PL2 / UART7 TX)", toTxt:"ESP32-D GPIO16 (RX2)", note:"Pi -> ESP32 commands @ 921600 baud (enable uart7)" },
@@ -988,10 +994,10 @@ const CONNECTIONS = [
   { cat:"motion", type:"PWM", from:"esp.gpio32",  to:"drv8833.in1",   fromTxt:"ESP32-D GPIO32", toTxt:"DRV8833 IN1", note:"20 kHz Forward PWM" },
   { cat:"motion", type:"PWM", from:"esp.gpio33",  to:"drv8833.in2",   fromTxt:"ESP32-D GPIO33", toTxt:"DRV8833 IN2", note:"20 kHz Reverse PWM" },
   { cat:"motion", type:"PWM", from:"esp.gpio27",  to:"drv8833.slp",   fromTxt:"ESP32-D GPIO27", toTxt:"DRV8833 EEP/nSLEEP", note:"HIGH=run, LOW=auto-sleep" },
-  { cat:"motion", type:"ACT", from:"drv8833.out1", to:"motor.m1",     fromTxt:"DRV8833 OUT1", toTxt:"614 Motor +", note:"Direct motor drive output" },
-  { cat:"motion", type:"ACT", from:"drv8833.out2", to:"motor.m2",     fromTxt:"DRV8833 OUT2", toTxt:"614 Motor -", note:"Direct motor drive output" },
-  { cat:"motion", type:"PWM", from:"esp.gpio13",  to:"steer_srv.sig", fromTxt:"ESP32-D GPIO13", toTxt:"Steering Servo Signal", note:"50 Hz PWM, auto-releases at center" },
-  { cat:"motion", type:"PWM", from:"esp.gpio14",  to:"door_srv.sig",  fromTxt:"ESP32-D GPIO14", toTxt:"Door Servo Signal", note:"50 Hz PWM, auto-releases after move" },
+  { cat:"motion", type:"ACT", from:"drv8833.out1", to:"motor.m1",     fromTxt:"DRV8833 OUT1", toTxt:"N30 Motor +", note:"Dual-shaft worm gear motor (3mm couplers)" },
+  { cat:"motion", type:"ACT", from:"drv8833.out2", to:"motor.m2",     fromTxt:"DRV8833 OUT2", toTxt:"N30 Motor -", note:"Swap OUT1/2 if forward/reverse inverted" },
+  { cat:"motion", type:"PWM", from:"esp.gpio13",  to:"steer_srv.sig", fromTxt:"ESP32-D GPIO13", toTxt:"SG90/MG90S Steering Signal", note:"50 Hz PWM, 5.5V rail, auto-releases at center" },
+  { cat:"motion", type:"PWM", from:"esp.gpio14",  to:"door_srv.sig",  fromTxt:"ESP32-D GPIO14", toTxt:"GS-1502 Door Signal", note:"50 Hz PWM, 4.0V rail ONLY, auto-releases after move" },
 
   // I2S0 Audio
   { cat:"i2s", type:"3.3V", from:"mic.vdd",  to:"opi.pin1",  fromTxt:"INMP441 VDD", toTxt:"Orange Pi Pin 1 (3.3V)", note:"3.3V only" },
@@ -1012,7 +1018,7 @@ const CONNECTIONS = [
   { cat:"lights", type:"LED",  from:"esp.gpio19",     to:"mosfet_drv.g1",   fromTxt:"ESP32-D GPIO19 (PWM)", toTxt:"MOSFET Q1 Gate (10kΩ->GND)", note:"Headlights PWM 5 kHz (Low/High/Auto/Hazard)" },
   { cat:"lights", type:"LED",  from:"esp.gpio25",     to:"mosfet_drv.g2",   fromTxt:"ESP32-D GPIO25 (PWM)", toTxt:"MOSFET Q2 Gate (10kΩ->GND)", note:"Taillights & Brake PWM (TCA9548A frees GPIO25)" },
   { cat:"lights", type:"LED",  from:"esp.gpio26",     to:"mosfet_drv.g3",   fromTxt:"ESP32-D GPIO26 (PWM)", toTxt:"MOSFET Q3 Gate (10kΩ->GND)", note:"Ambient Underglow PWM (TCA9548A frees GPIO26)" },
-  { cat:"lights", type:"5V",   from:"buck5.out_p",    to:"mosfet_drv.v5",   fromTxt:"5V Buck OUT+ (+1000µF)", toTxt:"MOSFET Driver 5V + Series R", note:"5V rail -> 100–220Ω resistors -> LED+" },
+  { cat:"lights", type:"5V",   from:"buck5.out_p",    to:"mosfet_drv.v5",   fromTxt:"XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"MOSFET Driver 5V + Series R", note:"5.1V rail -> 100–220Ω resistors -> LED+" },
   { cat:"lights", type:"GND",  from:"tca9548.gnd",    to:"mosfet_drv.gnd",  fromTxt:"Common GND",           toTxt:"MOSFET Q1–Q3 Sources (GND)", note:"Low-side return ground" },
   { cat:"lights", type:"LED",  from:"mosfet_drv.d1",  to:"lights.head",     fromTxt:"Q1 Drain + 5V/R",      toTxt:"Headlights LED (+/-)",       note:"Front white matrix headlights" },
   { cat:"lights", type:"LED",  from:"mosfet_drv.d2",  to:"lights.tail",     fromTxt:"Q2 Drain + 5V/R",      toTxt:"Taillights / Brake LED (+/-)", note:"Rear red full-width lightbar" },
@@ -1021,8 +1027,8 @@ const CONNECTIONS = [
   // Vision & Wi-Fi / Bluetooth Links
   { cat:"vision", type:"USB",  from:"camera.usb",     to:"opi.usbc_data", fromTxt:"1080P USB Camera", toTxt:"Orange Pi USB-C Host/OTG", note:"Use 5.1kΩ OTG adapter -> /dev/video0" },
   { cat:"vision", type:"WIFI", from:"wifi_grp.pc",    to:"opi.wifi",      fromTxt:"Windows PC App", toTxt:"Orange Pi Wi-Fi (:8080 / :8765)", note:"MJPEG stream, battery %, power profile & chat" },
-  { cat:"vision", type:"WIFI", from:"wifi_grp.phone", to:"opi.wifi",      fromTxt:"Phone App (Wi-Fi/BT)", toTxt:"Orange Pi HTTP :8080 + BT RFCOMM (Bee-Car)", note:"Full mobile UI, camera, joystick & wideband mic" },
-  { cat:"vision", type:"WIFI", from:"wifi_grp.ai",    to:"opi.wifi",      fromTxt:"BT Homing / Web / Music", toTxt:"Orange Pi Onboard Wi-Fi / BT", note:"Come-to-Me RSSI homing, yt-dlp music & web search" }
+  { cat:"vision", type:"WIFI", from:"wifi_grp.phone", to:"opi.wifi",      fromTxt:"Phone App (Bee-Car-WiFi)", toTxt:"Orange Pi AP ap0 (10.42.0.1:8080)", note:"Zero Bluetooth · camera, joystick & Come-to-Me Wi-Fi RSSI" },
+  { cat:"vision", type:"WIFI", from:"wifi_grp.ai",    to:"opi.wifi",      fromTxt:"Optional Home Wi-Fi (wlan0)", toTxt:"Orange Pi Onboard Wi-Fi", note:"Simultaneous internet for yt-dlp music, web search & OTA" }
 ];
 
 const svg = document.getElementById("schematic");
@@ -1061,8 +1067,8 @@ function buildOrangePi() {
   pinCoords["opi.usbc_pwr"] = { x: X + 218, y: Y + 52, side: "top", info: "Orange Pi USB-C 5V IN" };
 
   el("rect", { x: X + 62, y: Y + 772, width: 170, height: 26, rx: 6, fill: "#1d223d", stroke: "#818cf8" }, g);
-  el("text", { x: X + 147, y: Y + 789, "text-anchor": "middle", fill: "#c7d2fe", "font-size": 10.5, "font-weight": 700 }, g).textContent = "Wi-Fi / BT (Bee-Car)";
-  pinCoords["opi.wifi"] = { x: X + 62, y: Y + 785, side: "left", info: "Orange Pi Onboard Wi-Fi & Classic BT RFCOMM" };
+  el("text", { x: X + 147, y: Y + 789, "text-anchor": "middle", fill: "#c7d2fe", "font-size": 10.2, "font-weight": 700 }, g).textContent = "Bee-Car-WiFi (ap0)";
+  pinCoords["opi.wifi"] = { x: X + 62, y: Y + 785, side: "left", info: "Orange Pi Bee-Car-WiFi AP (10.42.0.1) + Home Wi-Fi (wlan0)" };
 
   const startY = Y + 102, rowH = 33.5;
   const colL = X + 104, colR = X + 190;
@@ -1173,22 +1179,27 @@ function drawComponentArt(m, g) {
     el("rect", { x: cx + 4, y: cy - 22, width: 28, height: 26, rx: 3, fill: "rgba(251,146,60,0.28)", stroke: "#fb923c", "stroke-width": 1 }, art);
     el("path", { d: `M ${cx+11} ${cy-2} L ${cx+11} ${cy-14} L ${cx+18} ${cy-8} L ${cx+25} ${cy-14} L ${cx+25} ${cy-2}`, fill: "none", stroke: "#fde68a", "stroke-width": 1.6 }, art);
     el("text", { x: cx + 18, y: cy + 13, "text-anchor": "middle", fill: "#fdba74", "font-size": 6.4, "font-weight": 700 }, art).textContent = "5-7.5A";
-  } else if (id === "buck5" || id === "buck42") {
+  } else if (id === "buck5" || id === "buck55" || id === "buck40") {
     const is5 = id === "buck5";
-    el("rect", { x: cx - 50, y: cy - 24, width: 64, height: 42, rx: 4, fill: is5 ? "#14532d" : "#065f46", stroke: is5 ? "#86efac" : "#fde047", "stroke-width": 1 }, art);
-    el("rect", { x: cx - 42, y: cy - 14, width: 20, height: 20, rx: 2, fill: "#334155" }, art);
-    el("text", { x: cx - 32, y: cy - 1, "text-anchor": "middle", fill: "#e2e8f0", "font-size": 6.3, "font-weight": 700 }, art).textContent = "4R7";
-    if (is5) {
-      el("rect", { x: cx - 14, y: cy - 12, width: 18, height: 14, rx: 2, fill: "#0f172a" }, art);
+    const is40 = id === "buck40";
+    const strokeCol = is5 ? "#86efac" : (is40 ? "#bef264" : "#fde047");
+    const chipTxt = is5 ? "XL4015" : "HW-411";
+    el("rect", { x: cx - 50, y: cy - 22, width: 64, height: 40, rx: 4, fill: is5 ? "#14532d" : (is40 ? "#1a2e05" : "#065f46"), stroke: strokeCol, "stroke-width": 1 }, art);
+    el("rect", { x: cx - 42, y: cy - 13, width: 28, height: 19, rx: 2, fill: "#334155" }, art);
+    el("text", { x: cx - 28, y: cy - 1, "text-anchor": "middle", fill: "#e2e8f0", "font-size": 5.8, "font-weight": 700 }, art).textContent = chipTxt;
+    el("rect", { x: cx - 10, y: cy - 12, width: 14, height: 14, rx: 2, fill: "#2563eb", stroke: "#93c5fd", "stroke-width": 0.7 }, art);
+    el("circle", { cx: cx - 3, cy: cy - 5, r: 3, fill: "#facc15" }, art);
+    // Bulk electrolytic capacitor icon or 4.0V label
+    if (is40) {
+      el("rect", { x: cx + 22, y: cy - 18, width: 32, height: 32, rx: 4, fill: "#1a2e05", stroke: "#a3e635", "stroke-width": 1 }, art);
+      el("text", { x: cx + 38, y: cy - 1, "text-anchor": "middle", fill: "#d9f99d", "font-size": 6.4, "font-weight": 700 }, art).textContent = "4.0V";
+      el("text", { x: cx + 38, y: cy + 8, "text-anchor": "middle", fill: "#bef264", "font-size": 5.2 }, art).textContent = "DOOR";
     } else {
-      el("rect", { x: cx - 16, y: cy - 16, width: 16, height: 16, rx: 2, fill: "#94a3b8" }, art);
-      el("line", { x1: cx - 12, y1: cy - 8, x2: cx - 4, y2: cy - 8, stroke: "#0f172a", "stroke-width": 1.2 }, art);
+      el("rect", { x: cx + 22, y: cy - 22, width: 24, height: 38, rx: 4, fill: "#1e1b4b", stroke: "#c4b5fd", "stroke-width": 1 }, art);
+      el("rect", { x: cx + 40, y: cy - 22, width: 6, height: 38, rx: 1, fill: "#cbd5e1", opacity: 0.7 }, art);
+      el("text", { x: cx + 31, y: cy - 2, "text-anchor": "middle", fill: "#e9d5ff", "font-size": 5.8, "font-weight": 700 }, art).textContent = is5 ? "1000" : "470";
+      el("text", { x: cx + 31, y: cy + 6, "text-anchor": "middle", fill: "#c4b5fd", "font-size": 5.6 }, art).textContent = "µF";
     }
-    // Bulk electrolytic capacitor icon
-    el("rect", { x: cx + 22, y: cy - 22, width: 24, height: 38, rx: 4, fill: "#1e1b4b", stroke: "#c4b5fd", "stroke-width": 1 }, art);
-    el("rect", { x: cx + 40, y: cy - 22, width: 6, height: 38, rx: 1, fill: "#cbd5e1", opacity: 0.7 }, art);
-    el("text", { x: cx + 31, y: cy - 2, "text-anchor": "middle", fill: "#e9d5ff", "font-size": 5.8, "font-weight": 700 }, art).textContent = is5 ? "1000" : "470";
-    el("text", { x: cx + 31, y: cy + 6, "text-anchor": "middle", fill: "#c4b5fd", "font-size": 5.6 }, art).textContent = "µF";
   } else if (id === "divider") {
     el("rect", { x: cx - 6, y: cy - 20, width: 32, height: 10, rx: 3, fill: "#d6b98c", stroke: "#78350f", "stroke-width": 0.7 }, art);
     el("line", { x1: cx + 2, y1: cy - 20, x2: cx + 2, y2: cy - 10, stroke: "#78350f", "stroke-width": 2 }, art);
@@ -1225,7 +1236,7 @@ function drawComponentArt(m, g) {
   } else if (id === "motor") {
     el("rect", { x: cx - 12, y: cy - 14, width: 64, height: 28, rx: 8, fill: "#94a3b8", stroke: "#e2e8f0", "stroke-width": 1 }, art);
     el("rect", { x: cx + 52, y: cy - 4, width: 18, height: 8, rx: 2, fill: "#cbd5e1" }, art);
-    el("text", { x: cx + 20, y: cy + 3, "text-anchor": "middle", fill: "#0f172a", "font-size": 7.5, "font-weight": 700 }, art).textContent = "614 DC";
+    el("text", { x: cx + 20, y: cy + 3, "text-anchor": "middle", fill: "#0f172a", "font-size": 7.5, "font-weight": 700 }, art).textContent = "N30 6V";
   } else if (id === "steer_srv" || id === "door_srv") {
     el("rect", { x: cx - 20, y: cy - 14, width: 46, height: 28, rx: 3, fill: "#1e3a5f", stroke: "#4ade80", "stroke-width": 1 }, art);
     el("circle", { cx: cx + 16, cy: cy, r: 8, fill: "#0f172a", stroke: "#cbd5e1", "stroke-width": 1 }, art);
