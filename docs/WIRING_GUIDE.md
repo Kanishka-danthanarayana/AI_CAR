@@ -3,14 +3,15 @@
 Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 
 > **Safety Rules Before Powering On**
-> 1. **Common Ground:** Connect `GND` of the **`HX-2S-JH20` 2S BMS `P-`**, **`XL4015E1` 5.1V Buck**, **`LM2596 HW-411` 5.5V Buck**, **`LM2596 HW-411` 4.0V Buck**, **Orange Pi Zero 3W**, **ESP32-D**, **DRV8833**, **Servos**, **MOSFETs**, and **all sensors** together.
+> 1. **Common Ground:** Connect `GND` of the **`HX-2S-JH20` 2S BMS `P-`**, **`HW-411 (XL4015E1)` 5.1V Buck**, **`Mini360 #1` 5.5V Buck**, **`Mini360 #2` 4.0V Buck**, **Orange Pi Zero 3W**, **ESP32-D**, **DRV8833**, **Servos**, **MOSFETs**, and **all sensors** together.
 > 2. **2S BMS Balance Order:** Wire **`B-`** (Cell1−) first, then **`BM`** (Cell1+/Cell2− midpoint), then **`B+`** (Cell2+). Always charge and power through **`P+` / `P-`**, never raw cells. Briefly plug in the USB-C charger for 1 second the first time to wake up BMS output.
-> 3. **Switch, Fuse & Bulk Caps:** Put a **≥6A Main Switch + 5A–7.5A Inline Fuse** on `P+` before all three bucks and the ADC divider (zero standby drain). Fit **`1000 µF`** (10V/16V) across the **5.1V rail** (`XL4015E1`) and **`470 µF`** (10V/16V) across the **5.5V rail** (`LM2596 HW-411 #1`).
+> 3. **Switch, Fuse & Bulk Caps:** Put a **≥6A Main Switch + 5A–7.5A Inline Fuse** on `P+` before all three bucks and the ADC divider (zero standby drain). Fit **`1000 µF`** (10V/16V) across the **5.1V rail** (`HW-411 XL4015E1`) and **`470 µF`** (10V/16V) across the **5.5V rail** (`Mini360 #1`).
 > 4. **Never Double-Power 5V:** Power the Orange Pi via **USB-C 5V IN** OR **Pin 2 + Pin 6 GND**—never both at once.
 > 5. **Verify All 3 Buck Voltages Before Plugging Anything In:** Use a multimeter on `OUT+` / `OUT-` before connecting any board or servo:
->    - **`XL4015E1` → `5.10V`** *(if 2-pot CV/CC board, turn `CC` clockwise to ~3–4A)*
->    - **`LM2596 HW-411 #1` → `5.50V`** *(DRV8833 `VM` + `SG90/MG90S` steering servo)*
->    - **`LM2596 HW-411 #2` → `4.00V`** *(`GS-1502` door servo ONLY — **≤4.2V max, NEVER 5V/5.5V!**)*
+>    - **`HW-411 (XL4015E1)` → `5.10V`** *(if 2-pot CV/CC board, turn `CC` clockwise to ~3–4A)*
+>    - **`Mini360 #1` → `5.50V`** *(DRV8833 `VM` + `SG90/MG90S` steering servo; 1.8A cont / 3A peak)*
+>    - **`Mini360 #2` → `4.00V`** *(`GS-1502` door servo ONLY — **≤4.2V max, NEVER 5V/5.5V!**)*
+>    - *Tip: The Mini360's tiny trimmer screw is very sensitive (~270° total turn) — adjust gently with a multimeter, then lock it with a tiny drop of hot glue or nail polish.*
 > 6. **Battery Divider Check:** `Switched VBAT+` → **`100 kΩ`** → **`GPIO34`** → **`47 kΩ`** → **`GND`** (plus `0.1 µF` ceramic cap `104` across `47 kΩ`). At `8.4V` full charge, `GPIO34` sees **`2.69V`** (safe for 3.3V ADC).
 
 ---
@@ -22,9 +23,9 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
   └── B+ / BM / B- ──► HX-2S-JH20 2S Balance BMS (10A)
                           ├── P+ / P- ◄──► USB-C 2S 8.4V 1.5A Boost Charger (B+ / B-)
                           └── P+ ──► Main Switch (≥6A) ──► Inline Fuse (5A–7.5A)
-                                        ├──► XL4015E1 Buck (5.10V, 5A) + 1000 µF Cap  ──► Orange Pi (USB-C 5V IN), ESP32 VIN, MAX98357A VIN, Car Lights 5V
-                                        ├──► LM2596 HW-411 #1 (5.50V) + 470 µF Cap    ──► DRV8833 VM (N30 dual-shaft motor) + SG90/MG90S Steering Servo (+)
-                                        ├──► LM2596 HW-411 #2 (4.00V)                 ──► GS-1502 Door Servo (+) ONLY (4.2V max!)
+                                        ├──► HW-411 (XL4015E1, 5.10V, 5A) + 1000 µF  ──► Orange Pi (USB-C 5V IN), ESP32 VIN, MAX98357A VIN, Car Lights 5V
+                                        ├──► Mini360 #1 (5.50V) + 470 µF Cap         ──► DRV8833 VM (N30 dual-shaft motor) + SG90/MG90S Steering Servo (+)
+                                        ├──► Mini360 #2 (4.00V)                      ──► GS-1502 Door Servo (+) ONLY (4.2V max!)
                                         └──► 100 kΩ / 47 kΩ + 0.1 µF Divider          ──► ESP32-D GPIO34 (ADC1_CH6, ≤2.69V)
 ```
 
@@ -72,11 +73,11 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 ### C. DRV8833 + N30 Dual-Shaft Motor + SG90/MG90S Steering + GS-1502 Door
 | Signal | ESP32-D Pin | Power Rail & Notes |
 |---|---|---|
-| DRV8833 `IN1` / `IN2` | **GPIO32** / **GPIO33** | 20 kHz LEDC PWM; `VM` from **`LM2596 HW-411 #1` (`5.50V`)** |
+| DRV8833 `IN1` / `IN2` | **GPIO32** / **GPIO33** | 20 kHz LEDC PWM; `VM` from **`Mini360 #1` (`5.50V`)** |
 | DRV8833 `EEP` / `nSLEEP` | **GPIO27** | Auto-sleep (`LOW`) when idle |
 | N30 Dual-Shaft Worm Motor (`G`) | DRV8833 `OUT1` / `OUT2` | `~190 RPM` @ `5.5–6V`, 3 mm D-shaft couplers to rear wheels |
-| Steering Servo (`SG90` / `MG90S 180°`) | **GPIO13** | 50 Hz PWM, powered from **`LM2596 HW-411 #1` (`5.50V`)**, auto-released at center |
-| Door Servo (`GS-1502` 1.5g Linear) | **GPIO14** | 50 Hz PWM, powered from **`LM2596 HW-411 #2` (`4.00V` ONLY — ≤4.2V max!)**, auto-released after move |
+| Steering Servo (`SG90` / `MG90S 180°`) | **GPIO13** | 50 Hz PWM, powered from **`Mini360 #1` (`5.50V`)**, auto-released at center |
+| Door Servo (`GS-1502` 1.5g Linear) | **GPIO14** | 50 Hz PWM, powered from **`Mini360 #2` (`4.00V` ONLY — ≤4.2V max!)**, auto-released after move |
 
 ### D. 3-Channel Car Lights PWM via 3× N-MOSFET Driver *(5 kHz LEDC)*
 | Light Channel | ESP32-D Pin | MOSFET Terminals (`AO3400 / IRLZ44N`) |
@@ -85,7 +86,7 @@ Interactive schematic: open `docs/wiring_diagram.html` in any browser.
 | Taillights / Brake | **GPIO25** | `Q2 Gate` ← `GPIO25` (+ `10kΩ` → `GND`), `Drain` ← `TAIL LED−`, `Source` → `GND` |
 | Ambient Underglow | **GPIO26** | `Q3 Gate` ← `GPIO26` (+ `10kΩ` → `GND`), `Drain` ← `GLOW LED−`, `Source` → `GND` |
 
-*(Feed each LED strip `+` from the **`XL4015E1` 5.1V rail** through a **100–220 Ω** current-limiting series resistor. `GPIO25`/`GPIO26` are free whenever the TCA9548A mux is fitted.)*
+*(Feed each LED strip `+` from the **`HW-411 XL4015E1` 5.1V rail** through a **100–220 Ω** current-limiting series resistor. `GPIO25`/`GPIO26` are free whenever the TCA9548A mux is fitted.)*
 
 ---
 

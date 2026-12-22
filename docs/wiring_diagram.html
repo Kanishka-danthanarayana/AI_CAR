@@ -184,7 +184,7 @@
   <header>
     <div class="hdr-left">
       <h1>AI Car · Dual-Brain Wiring</h1>
-      <p>HX-2S-JH20 BMS · XL4015E1 (5.1V) · 2× HW-411 (5.5V/4.0V) · Orange Pi Zero 3W + ESP32-D · 6× ToF · 3-Ch MOSFET Lights</p>
+      <p>HX-2S-JH20 BMS · HW-411 XL4015E1 (5.1V) · 2× Mini360 (5.5V/4.0V) · Orange Pi Zero 3W + ESP32-D · 6× ToF · 3-Ch MOSFET Lights</p>
     </div>
 
     <div class="view-tabs" id="viewTabs" role="tablist">
@@ -470,14 +470,14 @@
           <text x="593" y="291" text-anchor="middle" fill="#fda4af" font-size="9.5">105 × 36 mm (1500–2200 mAh)</text>
 
           <!-- 2. LEFT SILL POWER CLUSTER (zero-slack LiPo tap) -->
-          <!-- Fixed 5.1V Buck (XL4015E1): 22 x 17 mm (66 x 51 px) -->
+          <!-- Fixed 5.1V Buck (HW-411 XL4015E1): main 5A rail -->
           <rect x="382" y="152" width="66" height="51" rx="5" fill="#350c0c" stroke="#ef4444" stroke-width="1.7"/>
-          <text x="415" y="174" text-anchor="middle" fill="#fecaca" font-size="8.2" font-weight="700">XL4015 5.1V</text>
-          <text x="415" y="187" text-anchor="middle" fill="#fca5a5" font-size="7.4">Main 5A</text>
+          <text x="415" y="174" text-anchor="middle" fill="#fecaca" font-size="8.0" font-weight="700">HW-411 5.1V</text>
+          <text x="415" y="187" text-anchor="middle" fill="#fca5a5" font-size="7.2">XL4015E1</text>
 
-          <!-- LM2596 HW-411 (5.5V + 4.0V Door): 17 x 11 mm scaled footprint -->
+          <!-- 2x Mini360 Bucks (5.5V + 4.0V Door): 17 x 11 mm -->
           <rect x="462" y="160" width="51" height="33" rx="4" fill="#332608" stroke="#eab308" stroke-width="1.6"/>
-          <text x="487" y="175" text-anchor="middle" fill="#fef08a" font-size="7.1" font-weight="700">HW-411 5.5V</text>
+          <text x="487" y="175" text-anchor="middle" fill="#fef08a" font-size="7.0" font-weight="700">Mini360 5.5V</text>
           <text x="487" y="186" text-anchor="middle" fill="#a3e635" font-size="6.4">+4.0V Door</text>
 
           <!-- LiPo ADC Divider: 14 x 8 mm (42 x 24 px) -->
@@ -664,10 +664,10 @@
     <section class="v-pane" id="view-safety">
       <div class="safety-grid">
         <div class="warn-grid">
-          <div class="warn"><b>1. Common Ground Mandatory:</b> Tie <code>GND</code> of the <b>HX-2S-JH20</b> 2S BMS <code>P-</code>, <b>XL4015E1</b> (5.1V), both <b>LM2596 HW-411</b> bucks (5.5V &amp; 4.0V), Orange Pi Zero 3W, ESP32-D, DRV8833, Servos, MOSFETs, Lights, ST7789, ToF, and Audio together.</div>
+          <div class="warn"><b>1. Common Ground Mandatory:</b> Tie <code>GND</code> of the <b>HX-2S-JH20</b> 2S BMS <code>P-</code>, <b>HW-411 (XL4015E1, 5.10V)</b>, <b>Mini360 #1 (5.50V)</b>, <b>Mini360 #2 (4.00V)</b>, Orange Pi Zero 3W, ESP32-D, DRV8833, Servos, MOSFETs, Lights, ST7789, ToF, and Audio together.</div>
           <div class="warn"><b>2. 2S BMS Balance Order:</b> Wire <b>B-</b> first (Cell1−), then <b>BM</b> (Cell1+/Cell2− junction), then <b>B+</b> (Cell2+). Always draw power &amp; charge through <b>P+ / P-</b>, never raw cells!</div>
-          <div class="warn"><b>3. Main Switch, Fuse &amp; Caps:</b> Place a <b>≥6A Switch + 5A–7.5A Fuse</b> on <code>P+</code> before ALL three bucks and the ADC divider (zero standby drain). Add <b>1000µF</b> on 5.1V rail (<code>XL4015E1</code>) &amp; <b>470µF</b> on 5.5V rail (<code>HW-411 #1</code>).</div>
-          <div class="warn"><b>4. Verify All 3 Bucks &amp; Divider (Max 3.3V):</b> Set with a multimeter first: <b>XL4015E1 → 5.10V</b> (<code>CC ≥3A</code>), <b>HW-411 #1 → 5.50V</b> (DRV8833 + Steering), <b>HW-411 #2 → 4.00V</b> (GS-1502 Door ONLY, ≤4.2V!). Use <b>100 kΩ / 47 kΩ + 0.1 µF</b> on <code>GPIO34</code> (max <b>2.69V</b> at 8.4V).</div>
+          <div class="warn"><b>3. Main Switch, Fuse &amp; Caps:</b> Place a <b>≥6A Switch + 5A–7.5A Fuse</b> on <code>P+</code> before ALL three bucks and the ADC divider (zero standby drain). Add <b>1000µF</b> on 5.1V rail (<code>HW-411 XL4015E1</code>) &amp; <b>470µF</b> on 5.5V rail (<code>Mini360 #1</code>).</div>
+          <div class="warn"><b>4. Verify All 3 Bucks &amp; Divider (Max 3.3V):</b> Set w/ multimeter first: <b>HW-411 (XL4015E1) → 5.10V</b> (<code>CC ≥3A</code>), <b>Mini360 #1 → 5.50V</b> (DRV8833 + Steering), <b>Mini360 #2 → 4.00V</b> (GS-1502 Door ONLY, ≤4.2V!). <i>Mini360 trimmer is very sensitive (~270°) — lock with glue/nail polish.</i> Divider: <b>100 kΩ / 47 kΩ + 0.1 µF</b> → <code>GPIO34</code> (max <b>2.69V</b>).</div>
           <div class="tip"><b>5. Never Double-Power 5V &amp; Enable UART7:</b> Power Pi via <b>USB-C 5V IN</b> OR <b>Pin 2</b>—never both. Keep <code>uart7</code> enabled in <code>/boot/orangepiEnv.txt</code> (921600 baud).</div>
           <div class="tip"><b>6. TCA9548A Frees Light PWM Pins:</b> Using TCA9548A (<code>0x70</code>) for all 6× VL53L0X (<code>CH0–CH5</code>) frees <code>GPIO25</code> (Taillights/Brake) and <code>GPIO26</code> (Underglow) alongside <code>GPIO19</code> (Headlights).</div>
           <div class="tip"><b>7. Direct Car Wi-Fi (Zero Bluetooth):</b> Orange Pi broadcasts <b>Bee-Car-WiFi</b> (<code>ap0</code> @ <code>10.42.0.1</code>) for phone app, camera, joystick &amp; Come-to-Me RSSI homing. Optional Home Wi-Fi on <code>wlan0</code> adds internet &amp; OTA updates.</div>
@@ -797,7 +797,7 @@ const OPI_PINS = [
 ];
 
 const ESP_PINS_TABLE = [
-  { gpio:"VIN (5V)", bus:"5V",   to:"XL4015E1 5.1V OUT+ (powers ESP32 3.3V reg)" },
+  { gpio:"VIN (5V)", bus:"5V",   to:"HW-411 XL4015E1 5.1V OUT+ (powers ESP32 3.3V reg)" },
   { gpio:"GND",      bus:"GND",  to:"Common GND (Pi Pin 20 + Bucks + Sensors)" },
   { gpio:"3V3",      bus:"3.3V", to:"ST7789 VCC + TCA9548A & VL53L0X Array" },
   { gpio:"GPIO16 (RX2)", bus:"UART", to:"Orange Pi Pin 16 (PL2 / UART7 TX)" },
@@ -822,8 +822,8 @@ const ESP_PINS_TABLE = [
 ];
 
 const MODULES = [
-  // Top Power, Protection & Charging Chain (left -> right: XL4015E1 5.1V | SW+Fuse | HX-2S-JH20 BMS | 2S Cells | Charger | HW-411 5.5V)
-  { id:"buck5", cat:"power", x:24, y:16, w:235, h:155, color:COLORS["5V"], title:"XL4015E1 5.1V Buck (5A) + 1000µF", sub:"Set 5.10V w/ multimeter · CC ≥3A",
+  // Top Power, Protection & Charging Chain (left -> right: HW-411 XL4015E1 5.1V | SW+Fuse | HX-2S-JH20 BMS | 2S Cells | Charger | Mini360 #1 5.5V)
+  { id:"buck5", cat:"power", x:24, y:16, w:235, h:155, color:COLORS["5V"], title:"HW-411 XL4015E1 (5.1V) + 1000µF", sub:"Set 5.10V w/ multimeter · Main 5A rail",
     pins:[ {id:"in_p", label:"IN+", side:"right"}, {id:"in_m", label:"IN-", side:"right"},
            {id:"out_p", label:"OUT +5.1V", side:"bottom"}, {id:"out_m", label:"OUT GND", side:"bottom"} ] },
   { id:"sw_fuse", cat:"power", x:315, y:16, w:220, h:145, color:COLORS["7.4V"], title:"Main Switch + 5A–7.5A Fuse", sub:"≥6A rocker · inline mini-blade fuse",
@@ -838,7 +838,7 @@ const MODULES = [
     pins:[ {id:"bp", label:"B+ (Cell2+)", side:"left"}, {id:"bm", label:"BM (Mid)", side:"left"}, {id:"bn", label:"B- (Cell1-)", side:"left"} ] },
   { id:"charger", cat:"power", x:1160, y:16, w:235, h:145, color:COLORS["USB"], title:"USB-C 2S Charger (8.4V 1.5A)", sub:"Type-C Boost · B+/B- to BMS P+/P-",
     pins:[ {id:"cp", label:"B+ (8.4V)", side:"left"}, {id:"cm", label:"B- (GND)", side:"left"} ] },
-  { id:"buck55", cat:"power", x:1450, y:16, w:280, h:155, color:COLORS["5.5V"], title:"LM2596 HW-411 (5.5V) + 470µF", sub:"Set 5.50V · DRV8833 + Steering",
+  { id:"buck55", cat:"power", x:1450, y:16, w:280, h:155, color:COLORS["5.5V"], title:"Mini360 #1 (5.5V) + 470µF", sub:"17×11mm · Set 5.50V · DRV8833 + Steer",
     pins:[ {id:"in_p", label:"IN+ (SW VBAT+)", side:"left"}, {id:"in_m", label:"IN- (GND)", side:"left"},
            {id:"out_p", label:"OUT +5.5V", side:"bottom"}, {id:"out_m", label:"OUT GND", side:"bottom"} ] },
 
@@ -862,14 +862,14 @@ const MODULES = [
     pins:[ {id:"pc", label:"PC App (:8080 / :8765)", side:"right"}, {id:"phone", label:"Phone App (10.42.0.1:8080)", side:"right"},
            {id:"ai", label:"Home Wi-Fi (Music / Web / OTA)", side:"right"} ] },
 
-  // Right-Top: 5.5V Actuators directly below HW-411 (5.5V) + 4.0V buck for GS-1502 door servo
+  // Right-Top: 5.5V Actuators directly below Mini360 #1 (5.5V) + Mini360 #2 (4.0V) for GS-1502 door servo
   { id:"drv8833", cat:"motion", x:1138, y:248, w:255, h:182, color:COLORS["PWM"], title:"DRV8833 Motor Driver", sub:"5.5V VM · Auto nSLEEP",
     pins:[ {id:"in1", label:"IN1 (GPIO32)", side:"left"}, {id:"in2", label:"IN2 (GPIO33)", side:"left"}, {id:"slp", label:"EEP/SLP (GPIO27)", side:"left"},
            {id:"vm", label:"VCC/VM (5.5V)", side:"right"}, {id:"gnd", label:"GND", side:"right"},
            {id:"out1", label:"OUT1", side:"right"}, {id:"out2", label:"OUT2", side:"right"} ] },
   { id:"motor", cat:"motion", x:1455, y:318, w:220, h:96, color:COLORS["ACT"], title:"N30 Dual-Shaft Motor (G)", sub:"6V ~190RPM · Worm · 3mm Couplers",
     pins:[ {id:"m1", label:"M+", side:"left"}, {id:"m2", label:"M-", side:"left"} ] },
-  { id:"buck40", cat:"power", x:1455, y:432, w:265, h:112, color:COLORS["4.0V"], title:"LM2596 HW-411 (4.0V Door)", sub:"Set 4.00V · GS-1502 ONLY (≤4.2V)",
+  { id:"buck40", cat:"power", x:1455, y:432, w:265, h:112, color:COLORS["4.0V"], title:"Mini360 #2 (4.0V Door)", sub:"17×11mm · Set 4.00V · GS-1502 ONLY",
     pins:[ {id:"out_p", label:"OUT +4.0V", side:"left"}, {id:"out_m", label:"OUT GND", side:"left"},
            {id:"in_p", label:"IN+ (7.4V)", side:"right"}, {id:"in_m", label:"IN- (GND)", side:"right"} ] },
   { id:"steer_srv", cat:"motion", x:1138, y:448, w:255, h:96, color:COLORS["PWM"], title:"SG90 / MG90S Steering Servo", sub:"180° · 5.5V · 50 Hz Auto-Release",
@@ -926,27 +926,27 @@ const CONNECTIONS = [
   { cat:"power", type:"7.4V", from:"bms.pp", to:"sw_fuse.in_p", fromTxt:"HX-2S-JH20 P+", toTxt:"Switch + Fuse IN P+", note:"Protected battery positive" },
   { cat:"power", type:"GND",  from:"bms.pm", to:"sw_fuse.in_m", fromTxt:"HX-2S-JH20 P-", toTxt:"Switch + Fuse IN P-", note:"Protected battery ground" },
 
-  { cat:"power", type:"7.4V", from:"sw_fuse.out_p", to:"buck5.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"XL4015E1 IN+", note:"Main switched 7.4V feed to 5.1V buck" },
-  { cat:"power", type:"GND",  from:"sw_fuse.out_m", to:"buck5.in_m", fromTxt:"BMS P- GND", toTxt:"XL4015E1 IN-", note:"Common power ground" },
-  { cat:"power", type:"7.4V", from:"sw_fuse.div_p", to:"buck55.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"HW-411 (5.5V) IN+", note:"Switched 7.4V feed to 5.5V motor/steering buck" },
-  { cat:"power", type:"GND",  from:"sw_fuse.div_m", to:"buck55.in_m", fromTxt:"BMS P- GND", toTxt:"HW-411 (5.5V) IN-", note:"Common ground to 5.5V buck" },
-  { cat:"power", type:"7.4V", from:"buck55.in_p",   to:"buck40.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"HW-411 (4.0V) IN+", note:"Switched 7.4V tap to 4.0V door buck" },
-  { cat:"power", type:"GND",  from:"buck55.in_m",   to:"buck40.in_m", fromTxt:"Common GND", toTxt:"HW-411 (4.0V) IN-", note:"Common ground tap to 4.0V door buck" },
+  { cat:"power", type:"7.4V", from:"sw_fuse.out_p", to:"buck5.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"HW-411 XL4015E1 IN+", note:"Main switched 7.4V feed to 5.1V buck" },
+  { cat:"power", type:"GND",  from:"sw_fuse.out_m", to:"buck5.in_m", fromTxt:"BMS P- GND", toTxt:"HW-411 XL4015E1 IN-", note:"Common power ground" },
+  { cat:"power", type:"7.4V", from:"sw_fuse.div_p", to:"buck55.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"Mini360 #1 (5.5V) IN+", note:"Switched 7.4V feed to 5.5V motor/steering buck" },
+  { cat:"power", type:"GND",  from:"sw_fuse.div_m", to:"buck55.in_m", fromTxt:"BMS P- GND", toTxt:"Mini360 #1 (5.5V) IN-", note:"Common ground to 5.5V buck" },
+  { cat:"power", type:"7.4V", from:"buck55.in_p",   to:"buck40.in_p", fromTxt:"Switched VBAT+ (after Fuse)", toTxt:"Mini360 #2 (4.0V) IN+", note:"Switched 7.4V tap to 4.0V door buck" },
+  { cat:"power", type:"GND",  from:"buck55.in_m",   to:"buck40.in_m", fromTxt:"Common GND", toTxt:"Mini360 #2 (4.0V) IN-", note:"Common ground tap to 4.0V door buck" },
   { cat:"power", type:"7.4V", from:"sw_fuse.div_p", to:"divider.bat", fromTxt:"Switched VBAT+ (after Switch)", toTxt:"Divider 100kΩ Input", note:"Zero standby drain when switch OFF" },
   { cat:"power", type:"GND",  from:"sw_fuse.div_m", to:"divider.gnd", fromTxt:"Common GND", toTxt:"Divider 47kΩ + 0.1µF GND", note:"47kΩ + 104 ceramic cap to GND" },
   { cat:"power", type:"ADC",  from:"divider.adc", to:"esp.gpio34", fromTxt:"Divider Midpoint (≤2.69V)", toTxt:"ESP32-D GPIO34 (ADC1_CH6)", note:"Safe 3.3V ADC battery voltage read" },
 
-  { cat:"power", type:"5V",   from:"buck5.out_p", to:"opi.usbc_pwr", fromTxt:"XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"Orange Pi USB-C 5V IN", note:"1000µF cap stops Pi brownout reboots" },
-  { cat:"power", type:"GND",  from:"buck5.out_m", to:"opi.pin6", fromTxt:"XL4015E1 GND", toTxt:"Orange Pi Pin 6 (GND)", note:"Common power ground" },
-  { cat:"power", type:"5V",   from:"buck5.out_p", to:"esp.vin", fromTxt:"XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"ESP32-D VIN (5V)", note:"Powers ESP32-D + 3.3V LDO" },
-  { cat:"power", type:"GND",  from:"buck5.out_m", to:"esp.gnd", fromTxt:"XL4015E1 GND", toTxt:"ESP32-D GND", note:"Common ground to ESP32-D" },
+  { cat:"power", type:"5V",   from:"buck5.out_p", to:"opi.usbc_pwr", fromTxt:"HW-411 XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"Orange Pi USB-C 5V IN", note:"1000µF cap stops Pi brownout reboots" },
+  { cat:"power", type:"GND",  from:"buck5.out_m", to:"opi.pin6", fromTxt:"HW-411 XL4015E1 GND", toTxt:"Orange Pi Pin 6 (GND)", note:"Common power ground" },
+  { cat:"power", type:"5V",   from:"buck5.out_p", to:"esp.vin", fromTxt:"HW-411 XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"ESP32-D VIN (5V)", note:"Powers ESP32-D + 3.3V LDO" },
+  { cat:"power", type:"GND",  from:"buck5.out_m", to:"esp.gnd", fromTxt:"HW-411 XL4015E1 GND", toTxt:"ESP32-D GND", note:"Common ground to ESP32-D" },
 
-  { cat:"power", type:"5.5V", from:"buck55.out_p", to:"drv8833.vm", fromTxt:"HW-411 5.5V OUT+ (+470µF)", toTxt:"DRV8833 VCC/VM", note:"470µF cap absorbs N30 motor/servo spikes" },
+  { cat:"power", type:"5.5V", from:"buck55.out_p", to:"drv8833.vm", fromTxt:"Mini360 #1 5.5V OUT+ (+470µF)", toTxt:"DRV8833 VCC/VM", note:"470µF cap absorbs N30 motor/servo spikes" },
   { cat:"power", type:"5.5V", from:"drv8833.vm",   to:"steer_srv.v", fromTxt:"DRV8833 5.5V", toTxt:"SG90/MG90S Steering +", note:"5.5V daisy-chain to steering servo" },
-  { cat:"power", type:"GND",  from:"buck55.out_m", to:"drv8833.gnd", fromTxt:"HW-411 5.5V GND", toTxt:"DRV8833 GND", note:"5.5V GND return trunk" },
+  { cat:"power", type:"GND",  from:"buck55.out_m", to:"drv8833.gnd", fromTxt:"Mini360 #1 5.5V GND", toTxt:"DRV8833 GND", note:"5.5V GND return trunk" },
   { cat:"power", type:"GND",  from:"drv8833.gnd",  to:"steer_srv.g", fromTxt:"DRV8833 GND", toTxt:"SG90/MG90S Steering -", note:"GND daisy-chain to steering servo" },
-  { cat:"power", type:"4.0V", from:"buck40.out_p", to:"door_srv.v", fromTxt:"HW-411 4.0V OUT+", toTxt:"GS-1502 Door Servo +", note:"Dedicated 4.0V feed — NEVER exceed 4.2V!" },
-  { cat:"power", type:"GND",  from:"buck40.out_m", to:"door_srv.g", fromTxt:"HW-411 4.0V GND", toTxt:"GS-1502 Door Servo -", note:"Door servo ground return" },
+  { cat:"power", type:"4.0V", from:"buck40.out_p", to:"door_srv.v", fromTxt:"Mini360 #2 4.0V OUT+", toTxt:"GS-1502 Door Servo +", note:"Dedicated 4.0V feed — NEVER exceed 4.2V!" },
+  { cat:"power", type:"GND",  from:"buck40.out_m", to:"door_srv.g", fromTxt:"Mini360 #2 4.0V GND", toTxt:"GS-1502 Door Servo -", note:"Door servo ground return" },
 
   // UART7 Bridge (straight horizontal 3-wire link)
   { cat:"link", type:"UART", from:"opi.pin16", to:"esp.gpio16", fromTxt:"Orange Pi Pin 16 (PL2 / UART7 TX)", toTxt:"ESP32-D GPIO16 (RX2)", note:"Pi -> ESP32 commands @ 921600 baud (enable uart7)" },
@@ -1018,7 +1018,7 @@ const CONNECTIONS = [
   { cat:"lights", type:"LED",  from:"esp.gpio19",     to:"mosfet_drv.g1",   fromTxt:"ESP32-D GPIO19 (PWM)", toTxt:"MOSFET Q1 Gate (10kΩ->GND)", note:"Headlights PWM 5 kHz (Low/High/Auto/Hazard)" },
   { cat:"lights", type:"LED",  from:"esp.gpio25",     to:"mosfet_drv.g2",   fromTxt:"ESP32-D GPIO25 (PWM)", toTxt:"MOSFET Q2 Gate (10kΩ->GND)", note:"Taillights & Brake PWM (TCA9548A frees GPIO25)" },
   { cat:"lights", type:"LED",  from:"esp.gpio26",     to:"mosfet_drv.g3",   fromTxt:"ESP32-D GPIO26 (PWM)", toTxt:"MOSFET Q3 Gate (10kΩ->GND)", note:"Ambient Underglow PWM (TCA9548A frees GPIO26)" },
-  { cat:"lights", type:"5V",   from:"buck5.out_p",    to:"mosfet_drv.v5",   fromTxt:"XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"MOSFET Driver 5V + Series R", note:"5.1V rail -> 100–220Ω resistors -> LED+" },
+  { cat:"lights", type:"5V",   from:"buck5.out_p",    to:"mosfet_drv.v5",   fromTxt:"HW-411 XL4015E1 5.1V OUT+ (+1000µF)", toTxt:"MOSFET Driver 5V + Series R", note:"5.1V rail -> 100–220Ω resistors -> LED+" },
   { cat:"lights", type:"GND",  from:"tca9548.gnd",    to:"mosfet_drv.gnd",  fromTxt:"Common GND",           toTxt:"MOSFET Q1–Q3 Sources (GND)", note:"Low-side return ground" },
   { cat:"lights", type:"LED",  from:"mosfet_drv.d1",  to:"lights.head",     fromTxt:"Q1 Drain + 5V/R",      toTxt:"Headlights LED (+/-)",       note:"Front white matrix headlights" },
   { cat:"lights", type:"LED",  from:"mosfet_drv.d2",  to:"lights.tail",     fromTxt:"Q2 Drain + 5V/R",      toTxt:"Taillights / Brake LED (+/-)", note:"Rear red full-width lightbar" },
@@ -1183,7 +1183,7 @@ function drawComponentArt(m, g) {
     const is5 = id === "buck5";
     const is40 = id === "buck40";
     const strokeCol = is5 ? "#86efac" : (is40 ? "#bef264" : "#fde047");
-    const chipTxt = is5 ? "XL4015" : "HW-411";
+    const chipTxt = is5 ? "XL4015" : "Mini360";
     el("rect", { x: cx - 50, y: cy - 22, width: 64, height: 40, rx: 4, fill: is5 ? "#14532d" : (is40 ? "#1a2e05" : "#065f46"), stroke: strokeCol, "stroke-width": 1 }, art);
     el("rect", { x: cx - 42, y: cy - 13, width: 28, height: 19, rx: 2, fill: "#334155" }, art);
     el("text", { x: cx - 28, y: cy - 1, "text-anchor": "middle", fill: "#e2e8f0", "font-size": 5.8, "font-weight": 700 }, art).textContent = chipTxt;
