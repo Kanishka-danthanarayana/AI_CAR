@@ -322,8 +322,14 @@ def main() -> None:
         "batt_v >= 4.5", "_crit_batt_since",
     ):
         assert token in brain_src, f"Missing {token} in car/brain.py"
-    for token in ("shutdownBtn", "shutdownBee", "otaCarBtn", "triggerCarOta", "pollCarOtaStatus"):
+    for token in (
+        "shutdownBtn", "shutdownBee", "otaCarBtn", "triggerCarOta", "pollCarOtaStatus",
+        "checkCarOta", "clearManualWaypoint", "setPowerProfile", "setAiBrain",
+        "carSwChip", "hwCountChip", "gpsFixChip", "statusStickyUntil",
+    ):
         assert token in phone_html, f"Missing {token} in _PHONE_HTML"
+    for token in ('"ai_reloading"', '"sw_ver"', "Coordinates out of range", 'data.get("clear")'):
+        assert token in brain_src, f"Missing {token} in car/brain.py"
     # Direct unit test of OTA URL builder & token scrubber (POSIX runtime)
     if sys.platform != "win32":
         from pi_agent.car_agent import _build_github_auth_url, _scrub_secret

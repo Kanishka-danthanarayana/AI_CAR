@@ -123,6 +123,7 @@ class AutonomousCar:
         self._last_luma_t: float = 0.0
         self._ai_size: str = self.settings.llm_size
         self._ai_reloading = False
+        self._sw_ver: str = self._read_sw_ver()
         self._target_lat: Optional[float] = None
         self._target_lon: Optional[float] = None
         self._chat_log: deque[dict[str, str]] = deque(maxlen=16)
@@ -470,6 +471,18 @@ class AutonomousCar:
             self.stream_server.start()
             ip = detect_local_ip()
             print(f"PC Control App ready: http://{ip}:{self._stream_port}/ (HTTPS https://{ip}:{self._stream_port + 363}/)")
+
+    def _read_sw_ver(self) -> str:
+        try:
+            repo_root = self.settings.models_dir.parent
+            return subprocess.check_output(
+                ["git", "-c", f"safe.directory={repo_root}", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=3.0,
+            ).strip()
+        except Exception:
+            return ""
 
     def _model_path_for_size(self, size: str) -> Path:
         fast = self.settings.models_dir / "qwen2.5-0.5b-instruct-q4_k_m.gguf"
@@ -1321,11 +1334,18 @@ class AutonomousCar:
             return {"ok": True}
 
         if action == "target_gps":
+            if data.get("clear"):
+                with self._state_lock:
+                    self._target_lat = None
+                    self._target_lon = None
+                return {"ok": True, "cleared": True}
             try:
                 lat = float(data["lat"])
                 lon = float(data["lon"])
             except (KeyError, TypeError, ValueError):
                 return {"ok": False, "error": "lat/lon required"}
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                return {"ok": False, "error": "Coordinates out of range (-90..90, -180..180)"}
             with self._state_lock:
                 self._target_lat = lat
                 self._target_lon = lon
@@ -2023,6 +2043,8 @@ class AutonomousCar:
                         "rssi_dbm": round(ap_rssi, 1) if ap_rssi is not None else None,
                     },
                     "ai_model": self._ai_size,
+                    "ai_reloading": self._ai_reloading,
+                    "sw_ver": self._sw_ver,
                     "drive_speed": drive_speed,
                     "safety_bypass": safety_bypass,
                     "esp32": {

@@ -1578,6 +1578,11 @@ _PHONE_HTML = """<!doctype html>
 
     .row { display:flex; align-items:center; gap:5px; min-width:0; flex:none; }
     .row + .row { margin-top:4px; }
+    .seg-row { display:flex; align-items:center; gap:6px; min-width:0; }
+    .seg-lbl { flex:none; width:38px; font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--faint); }
+    .seg-btns { flex:1; display:grid; gap:4px; min-width:0; }
+    .seg-btns.c2 { grid-template-columns:repeat(2,1fr); }
+    .seg-btns.c3 { grid-template-columns:repeat(3,1fr); }
     .grow { flex:1; min-width:0; }
     .g2 { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
     .g3 { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; }
@@ -2087,81 +2092,123 @@ _PHONE_HTML = """<!doctype html>
     <!-- TAB 3: CAR WI-FI & GPS HOMING -->
     <section class="pane" id="tab-gps">
       <div class="card">
-        <div class="card-h"><h2>Car Wi-Fi &amp; Signal Homing</h2><span class="r chip ok" id="apStateChip">Bee-Car-WiFi</span></div>
+        <div class="card-h">
+          <h2>Car Wi-Fi &amp; Internet</h2>
+          <span class="r chip ok" id="apStateChip">Bee-Car-WiFi</span>
+        </div>
         <div class="g2">
-          <div class="stat"><div class="k">Direct Signal</div><div class="v sm" id="rssiVal">--</div><div class="bar rssi"><i id="rssiBar"></i></div></div>
+          <div class="stat"><div class="k">Car Hotspot</div><div class="v sm num" id="apHostVal">10.42.0.1</div></div>
+          <div class="stat"><div class="k">Direct Signal</div><div class="v sm num" id="rssiVal">--</div><div class="bar rssi"><i id="rssiBar"></i></div></div>
           <div class="stat"><div class="k">Internet Wi-Fi</div><div class="v sm" id="inetWifiInfo">Offline</div></div>
+          <div class="stat"><div class="k">Homing Stage</div><div class="v sm" id="homingStageVal">IDLE</div></div>
         </div>
         <div class="muted ell" id="homingSub" style="margin-top:5px;">Come to Me tracks your phone signal directly over Bee-Car-WiFi.</div>
-        <div class="row" style="margin-top:6px;">
-          <button class="sm primary grow" onclick="openWifiPicker()">Internet Wi-Fi</button>
-          <button class="sm grow" onclick="connectToBee()">Reconnect Bee</button>
+        <div class="g3" style="margin-top:6px;">
+          <button class="sm primary" onclick="openWifiPicker()">Internet Wi-Fi</button>
+          <button class="sm" id="gpsComeBtn" onclick="callBeeToMe()">Come to Me</button>
+          <button class="sm" onclick="connectToBee()">Reconnect</button>
         </div>
       </div>
 
       <div class="card grow-card">
-        <div class="card-h"><h2>GPS Homing</h2><button class="xs r" id="gpsBtn" onclick="toggleGps()">Share GPS</button></div>
-        <div class="g2">
-          <div class="stat"><div class="k">Car fix</div><div class="v sm" id="carGps">--</div></div>
-          <div class="stat"><div class="k">Phone target</div><div class="v sm" id="phoneGps">--</div></div>
-          <div class="stat"><div class="k">Distance</div><div class="v sm" id="gpsDist">--</div></div>
-          <div class="stat"><div class="k">Heading</div><div class="v sm" id="gpsHdg">--</div></div>
+        <div class="card-h">
+          <h2>GPS Homing &amp; Waypoint</h2>
+          <div class="r">
+            <span class="chip" id="gpsFixChip">No Fix</span>
+            <button class="xs" id="gpsBtn" onclick="toggleGps()">Share GPS</button>
+          </div>
         </div>
-        <div class="row" style="margin-top:5px;">
-          <input id="wpLat" type="text" class="grow" placeholder="Latitude" />
-          <input id="wpLon" type="text" class="grow" placeholder="Longitude" />
-          <button class="xs primary" onclick="setManualWaypoint()">Set</button>
+        <div class="g2">
+          <div class="stat"><div class="k">Car Fix</div><div class="v sm num" id="carGps">--</div></div>
+          <div class="stat"><div class="k">Target</div><div class="v sm num" id="phoneGps">--</div></div>
+          <div class="stat"><div class="k">Distance</div><div class="v sm num" id="gpsDist">--</div></div>
+          <div class="stat"><div class="k">Heading</div><div class="v sm num" id="gpsHdg">--</div></div>
+        </div>
+        <div class="label" style="margin-top:7px;">Manual Waypoint</div>
+        <div class="row" style="margin-top:4px;">
+          <input id="wpLat" type="text" class="grow" placeholder="Lat (e.g. 6.9271)" inputmode="decimal" />
+          <input id="wpLon" type="text" class="grow" placeholder="Lon (e.g. 79.8612)" inputmode="decimal" />
+        </div>
+        <div class="g3" style="margin-top:5px;">
+          <button class="sm primary" onclick="setManualWaypoint()">Set Target</button>
+          <button class="sm" onclick="clearManualWaypoint()">Clear</button>
+          <button class="sm ok-btn" id="gpsGoBtn" onclick="setMode('gps_follow')">Go to GPS</button>
+        </div>
+        <div class="muted ell" id="gpsMsg" style="margin-top:5px;">Share phone GPS or enter coordinates to drive outdoors.</div>
+      </div>
+
+      <div class="card" id="nativeHostCard" style="display:none;">
+        <div class="card-h">
+          <h2>Direct Pi Link</h2>
+          <span class="sub r ell" id="nativeHostInfo"></span>
+        </div>
+        <div class="row">
+          <input id="piHostIn" type="text" class="grow" placeholder="10.42.0.1 or orangepizero3w.local" />
+          <button class="xs primary" onclick="setNativeHost()">Save</button>
+          <button class="xs" onclick="rediscoverNativePi()">Home Wi-Fi</button>
         </div>
       </div>
     </section>
 
-    <!-- TAB 5: SYSTEM -->
+    <!-- TAB 4: SYSTEM -->
     <section class="pane" id="tab-sys">
       <div class="card">
-        <div class="card-h"><h2>Orange Pi Health</h2></div>
+        <div class="card-h"><h2>Orange Pi Health</h2><span class="r chip" id="uptimeChip">--</span></div>
         <div class="g3">
-          <div class="stat"><div class="k">CPU</div><div class="v sm" id="cpuPct">--</div><div class="bar"><i id="cpuBar"></i></div></div>
-          <div class="stat"><div class="k">CPU / NPU</div><div class="v sm" id="temps">--</div></div>
-          <div class="stat"><div class="k">Memory</div><div class="v sm" id="ramVal">--</div><div class="bar"><i id="ramBar"></i></div></div>
-          <div class="stat"><div class="k">Disk</div><div class="v sm" id="diskVal">--</div></div>
-          <div class="stat"><div class="k">Wi-Fi</div><div class="v sm" id="wifiVal">--</div></div>
-          <div class="stat"><div class="k">Uptime</div><div class="v sm" id="uptimeVal">--</div></div>
+          <div class="stat"><div class="k">CPU</div><div class="v sm num" id="cpuPct">--</div><div class="bar"><i id="cpuBar"></i></div></div>
+          <div class="stat"><div class="k">CPU / NPU</div><div class="v sm num" id="temps">--</div></div>
+          <div class="stat"><div class="k">Memory</div><div class="v sm num" id="ramVal">--</div><div class="bar"><i id="ramBar"></i></div></div>
+          <div class="stat"><div class="k">Disk</div><div class="v sm num" id="diskVal">--</div></div>
+          <div class="stat"><div class="k">Home Wi-Fi</div><div class="v sm num" id="wifiVal">--</div></div>
+          <div class="stat"><div class="k">Uptime</div><div class="v sm num" id="uptimeVal">--</div></div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-h"><h2>Power &amp; AI Brain</h2><div class="r"><a class="btn xs" href="/wiring" target="_blank">Wiring</a><button class="xs danger" id="shutdownBtn" onclick="shutdownBee()">Shut down</button></div></div>
-        <div class="g3">
-          <button class="xs" id="pwrAuto" onclick="sendCmd('power',{profile:'auto'})">Auto</button>
-          <button class="xs" id="pwrEco" onclick="sendCmd('power',{profile:'eco'})">Eco</button>
-          <button class="xs" id="pwrPerf" onclick="sendCmd('power',{profile:'performance'})">Perf</button>
+        <div class="card-h">
+          <h2>Power &amp; AI Brain</h2>
+          <div class="r">
+            <a class="btn xs" href="/wiring">Wiring</a>
+            <button class="xs danger" id="shutdownBtn" onclick="shutdownBee()">Shut down</button>
+          </div>
         </div>
-        <div class="g2" style="margin-top:4px;">
-          <button class="xs" id="aiSmart" onclick="sendCmd('ai_model',{size:'smart'})">Smart (1.5B)</button>
-          <button class="xs" id="aiFast" onclick="sendCmd('ai_model',{size:'fast'})">Fast (0.5B)</button>
+        <div class="seg-row">
+          <span class="seg-lbl">Power</span>
+          <div class="seg-btns c3">
+            <button class="xs" id="pwrAuto" onclick="setPowerProfile('auto')">Auto</button>
+            <button class="xs" id="pwrEco" onclick="setPowerProfile('eco')">Eco</button>
+            <button class="xs" id="pwrPerf" onclick="setPowerProfile('performance')">Perf</button>
+          </div>
         </div>
+        <div class="seg-row" style="margin-top:5px;">
+          <span class="seg-lbl">Brain</span>
+          <div class="seg-btns c2">
+            <button class="xs" id="aiSmart" onclick="setAiBrain('smart')">Smart (1.5B)</button>
+            <button class="xs" id="aiFast" onclick="setAiBrain('fast')">Fast (0.5B)</button>
+          </div>
+        </div>
+        <div class="muted ell" id="aiBrainStatus" style="margin-top:4px;display:none;"></div>
       </div>
 
       <div class="card" id="appUpdateCard">
-        <div class="card-h"><h2>App Update &amp; Pi Link</h2><span class="r chip" id="appVerChip">Web</span></div>
-        <div class="muted ell" id="updateStatus">Checking app version...</div>
-        <div class="row" style="margin-top:5px;">
-          <button class="sm primary grow" id="updateAppBtn" style="display:none;" onclick="triggerAppUpdate()">Update App</button>
-          <a class="btn sm primary grow" id="apkLink" href="/download/BeeCar.apk">Download APK</a>
-          <button class="sm ok-btn grow" id="otaCarBtn" onclick="triggerCarOta()">Update Car SW</button>
-        </div>
-        <div id="nativeHostCard" style="display:none;margin-top:5px;">
-          <div class="row">
-            <input id="piHostIn" type="text" class="grow" placeholder="Pi IP or orangepizero3w.local" />
-            <button class="xs primary" onclick="setNativeHost()">Save</button>
-            <button class="xs" onclick="rediscoverNativePi()">Scan</button>
+        <div class="card-h">
+          <h2>Software &amp; Updates</h2>
+          <div class="r">
+            <span class="chip" id="appVerChip">Web</span>
+            <span class="chip" id="carSwChip">--</span>
           </div>
-          <div class="muted ell" id="nativeHostInfo" style="margin-top:3px;font-size:9.5px;"></div>
+        </div>
+        <div class="muted ell" id="updateStatus">Checking software status...</div>
+        <div class="g3" style="margin-top:6px;">
+          <button class="sm primary" id="updateAppBtn" style="display:none;" onclick="triggerAppUpdate()">Update App</button>
+          <a class="btn sm primary" id="apkLink" href="/download/BeeCar.apk">Get APK</a>
+          <button class="sm" id="otaCheckBtn" onclick="checkCarOta()">Check OTA</button>
+          <button class="sm ok-btn" id="otaCarBtn" onclick="triggerCarOta()">Update Car</button>
         </div>
       </div>
 
       <div class="card grow-card">
-        <div class="card-h"><h2>Hardware &amp; AI Modules</h2></div>
+        <div class="card-h"><h2>Hardware &amp; AI Modules</h2><span class="r chip" id="hwCountChip">--</span></div>
         <div class="chipset" id="hwGrid" style="flex:1;"></div>
       </div>
     </section>
@@ -2627,8 +2674,27 @@ _PHONE_HTML = """<!doctype html>
   const postApi = (url, body) => fetch(apiBase() + url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})}).then(r=>r.json()).catch(()=>({}));
 
   function setMode(m) { sendCmd('mode', {mode: m}); }
-  function cyclePower() { const o = ['auto','eco','performance']; sendCmd('power', {profile: o[(o.indexOf(curPowerProfile)+1)%o.length]}); }
-  function toggleBrain() { sendCmd('ai_model', {size: curBrain === 'fast' ? 'smart' : 'fast'}); }
+  function cyclePower() { const o = ['auto','eco','performance']; setPowerProfile(o[(o.indexOf(curPowerProfile)+1)%o.length]); }
+  function setPowerProfile(profile) {
+    curPowerProfile = profile;
+    if ($('pwrAuto')) $('pwrAuto').classList.toggle('on', profile === 'auto');
+    if ($('pwrEco')) $('pwrEco').classList.toggle('on', profile === 'eco');
+    if ($('pwrPerf')) $('pwrPerf').classList.toggle('on', profile === 'performance');
+    sendCmd('power', {profile});
+  }
+  async function setAiBrain(size) {
+    const st = $('aiBrainStatus');
+    if (st) { st.style.display = 'block'; st.textContent = `Switching AI brain to ${size === 'fast' ? 'Fast (0.5B)' : 'Smart (1.5B)'}...`; }
+    if ($('aiSmart')) $('aiSmart').disabled = true;
+    if ($('aiFast')) $('aiFast').disabled = true;
+    const res = await sendCmd('ai_model', {size});
+    if (res && res.ok === false && st) {
+      st.textContent = res.message || res.error || 'Could not switch AI brain.';
+      if ($('aiSmart')) $('aiSmart').disabled = false;
+      if ($('aiFast')) $('aiFast').disabled = false;
+    }
+  }
+  function toggleBrain() { setAiBrain(curBrain === 'fast' ? 'smart' : 'fast'); }
   function sendEstop() { stopJog(); sendCmd('estop', {}); }
   function callBeeToMe() {
     const body = {};
@@ -2648,10 +2714,35 @@ _PHONE_HTML = """<!doctype html>
   function speakText() { const el = $('chatText'); if (!el.value.trim()) return; sendCmd('speak', {text:el.value.trim()}); el.value = ''; }
   function playSong() { unlockWebAudio(); const q = $('songText').value.trim(); sendCmd('music', {action:'play', query:q}); }
   function startTutor() { sendCmd('tutor', {topic: $('tutorText').value.trim() || 'English speaking'}); }
-  function setManualWaypoint() {
-    const lat = Number($('wpLat').value), lon = Number($('wpLon').value);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    sendCmd('target_gps', {lat, lon, accuracy_m:1});
+  function setGpsMsg(msg, isErr = false) {
+    const el = $('gpsMsg');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.color = isErr ? '#fca5a5' : 'var(--muted)';
+  }
+  async function setManualWaypoint() {
+    const latRaw = $('wpLat').value.trim(), lonRaw = $('wpLon').value.trim();
+    const lat = Number(latRaw), lon = Number(lonRaw);
+    if (!latRaw || !lonRaw || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+      setGpsMsg('Enter valid numeric Latitude & Longitude.', true);
+      return;
+    }
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      setGpsMsg('Latitude must be -90..90 and Longitude -180..180.', true);
+      return;
+    }
+    const res = await sendCmd('target_gps', {lat, lon, accuracy_m:1});
+    if (res && res.ok) setGpsMsg(`Target saved: ${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+    else setGpsMsg((res && res.error) || 'Failed to save waypoint.', true);
+  }
+  async function clearManualWaypoint() {
+    const res = await sendCmd('target_gps', {clear: true});
+    if (res && res.ok) {
+      $('wpLat').value = '';
+      $('wpLon').value = '';
+      lastLat = null; lastLon = null;
+      setGpsMsg('Target waypoint cleared.');
+    }
   }
 
   // Transparent Proportional Drag Joystick over Audi RS7 View
@@ -3372,8 +3463,12 @@ _PHONE_HTML = """<!doctype html>
     } finally { micSending = false; }
   }
 
-  // Native APK Host Settings & 1-Tap In-App Self-Updater
-  let appVerCode = 0, appVerName = '', updateBusy = false;
+  // Native APK Host Settings, 1-Tap APK Updater & Cloud OTA Updater
+  let appVerCode = 0, appVerName = '', updateBusy = false, statusStickyUntil = 0, shutdownBusy = false;
+  function setUpdateMsg(msg, stickyMs = 0) {
+    if ($('updateStatus')) $('updateStatus').textContent = msg;
+    if (stickyMs > 0) statusStickyUntil = Date.now() + stickyMs;
+  }
   if (hasNativeBle()) {
     $('nativeHostCard').style.display = 'block';
     $('apkLink').style.display = 'none';
@@ -3386,20 +3481,20 @@ _PHONE_HTML = """<!doctype html>
         appVerCode = Number(window.BeeNativeBle.getAppVersionCode()) || 0;
         appVerName = String(window.BeeNativeBle.getAppVersionName() || '');
         $('appVerChip').textContent = appVerName ? `v${appVerName}` : 'APK';
-        $('updateStatus').textContent = `Installed v${appVerName || '?'} · tap Update App to pull latest from Pi.`;
+        setUpdateMsg(`Installed v${appVerName || '?'} · ready for App & Car SW updates.`);
       } catch (_) {}
     } else {
       $('appVerChip').textContent = 'APK (old)';
-      $('updateStatus').textContent = 'Install v1.2 once to enable in-app updates.';
+      setUpdateMsg('Install v2.0 once to enable in-app updates.');
       $('updateAppBtn').style.display = 'none';
       $('apkLink').style.display = 'inline-flex';
     }
   } else {
-    $('updateStatus').textContent = 'Using web UI. Download BeeCar.apk for native Bluetooth, mic & auto-updates.';
+    setUpdateMsg('Web UI active. Download BeeCar.apk for native Car Wi-Fi, mic & updates.');
   }
   window.onNativeUpdateState = (state, msg) => {
     updateBusy = (state === 'downloading');
-    if (msg) $('updateStatus').textContent = msg;
+    if (msg) setUpdateMsg(msg, updateBusy ? 0 : 10000);
     const btn = $('updateAppBtn');
     btn.disabled = updateBusy;
     if (state === 'ready') btn.textContent = 'Install Ready';
@@ -3408,24 +3503,52 @@ _PHONE_HTML = """<!doctype html>
   function triggerAppUpdate() {
     if (updateBusy || !hasNativeBle() || !window.BeeNativeBle.updateApp) return;
     $('updateAppBtn').disabled = true;
-    $('updateStatus').textContent = 'Starting update...';
+    setUpdateMsg('Starting app update...');
     window.BeeNativeBle.updateApp();
   }
   let otaPollTimer = null, otaBusy = false;
   function stopOtaPoll() {
     if (otaPollTimer) { clearInterval(otaPollTimer); otaPollTimer = null; }
   }
+  async function checkCarOta() {
+    if (otaBusy) return;
+    if (!inetConnected) {
+      setUpdateMsg('Connect car to Home Wi-Fi first (tap Internet above).', 8000);
+      openWifiPicker();
+      return;
+    }
+    const btn = $('otaCheckBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+    setUpdateMsg('Checking GitHub for Car SW updates...', 15000);
+    try {
+      const r = await fetch(apiBase() + '/api/ota_check', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+      });
+      const d = await r.json();
+      if (!d.ok) {
+        setUpdateMsg(d.error || 'OTA check failed.', 12000);
+      } else if (d.up_to_date) {
+        setUpdateMsg(`Car SW is up to date (${d.current || 'latest'}).`, 12000);
+      } else {
+        setUpdateMsg(`${d.behind} update${d.behind===1?'':'s'} ready (${d.current} → ${d.remote}) — tap Update Car!`, 20000);
+      }
+    } catch (e) {
+      setUpdateMsg('OTA check failed: ' + (e.message || e), 12000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Check OTA'; }
+    }
+  }
   async function triggerCarOta() {
     if (otaBusy) return;
     if (!inetConnected) {
-      $('updateStatus').textContent = 'Connect car to Home Wi-Fi first (tap Internet above).';
+      setUpdateMsg('Connect car to Home Wi-Fi first (tap Internet above).', 8000);
       openWifiPicker();
       return;
     }
     const btn = $('otaCarBtn');
     otaBusy = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
-    $('updateStatus').textContent = 'Checking GitHub for car updates...';
+    setUpdateMsg('Checking GitHub for car updates...');
     try {
       const r = await fetch(apiBase() + '/api/ota_update', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
@@ -3433,16 +3556,16 @@ _PHONE_HTML = """<!doctype html>
       const d = await r.json();
       if (!d.ok) {
         otaBusy = false;
-        if (btn) { btn.disabled = false; btn.textContent = 'Update Car SW'; }
-        $('updateStatus').textContent = d.error || 'Could not start update.';
+        if (btn) { btn.disabled = false; btn.textContent = 'Update Car'; }
+        setUpdateMsg(d.error || 'Could not start update.', 12000);
         return;
       }
       stopOtaPoll();
       otaPollTimer = setInterval(pollCarOtaStatus, 1500);
     } catch (e) {
       otaBusy = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Update Car SW'; }
-      $('updateStatus').textContent = 'Update request failed: ' + (e.message || e);
+      if (btn) { btn.disabled = false; btn.textContent = 'Update Car'; }
+      setUpdateMsg('Update request failed: ' + (e.message || e), 12000);
     }
   }
   async function pollCarOtaStatus() {
@@ -3454,23 +3577,25 @@ _PHONE_HTML = """<!doctype html>
       if (!d.ok) return;
       const o = d.ota || {};
       const st = o.state || 'idle';
-      if (o.message) $('updateStatus').textContent = o.message;
+      if (o.message) setUpdateMsg(o.message, 12000);
       if (st === 'done' || st === 'up_to_date' || st === 'failed') {
         stopOtaPoll();
         otaBusy = false;
         const btn = $('otaCarBtn');
-        if (btn) { btn.disabled = false; btn.textContent = 'Update Car SW'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'Update Car'; }
         if (st === 'done') setTimeout(() => location.reload(), 1200);
       }
     } catch (_) {
-      $('updateStatus').textContent = 'Restarting Bee with new software...';
+      setUpdateMsg('Restarting Bee with new software...');
     }
   }
   async function shutdownBee() {
+    if (shutdownBusy) return;
     if (!confirm('Shut down Bee safely?\\nWait ~10 seconds before switching power OFF.')) return;
+    shutdownBusy = true;
     const btn = $('shutdownBtn');
     if (btn) { btn.disabled = true; btn.textContent = 'Stopping...'; }
-    $('updateStatus').textContent = 'Shutting down Bee safely...';
+    setUpdateMsg('Shutting down Bee safely...', 30000);
     try {
       await fetch(apiBase() + '/api/pi_shutdown', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
@@ -3505,19 +3630,23 @@ _PHONE_HTML = """<!doctype html>
       if ($('apStateChip')) {
         $('apStateChip').textContent = ap.clients > 0 ? `Bee-Car-WiFi (${ap.clients})` : 'Bee-Car-WiFi';
       }
+      if ($('apHostVal')) $('apHostVal').textContent = ap.ip || '10.42.0.1';
+      if ($('carSwChip')) $('carSwChip').textContent = d.sw_ver ? `SW ${d.sw_ver}` : 'SW --';
       if (d.ui_ver) {
         if (curUiVer && d.ui_ver !== curUiVer) { location.reload(); return; }
         curUiVer = d.ui_ver;
       }
-      if (d.apk && hasNativeBle() && window.BeeNativeBle.updateApp && !updateBusy) {
+      if (d.apk && hasNativeBle() && window.BeeNativeBle.updateApp && !updateBusy && !otaBusy && !shutdownBusy) {
         const newer = Number(d.apk.code || 0) > appVerCode;
         $('sysUpdateDot').classList.toggle('show', newer);
         $('updateAppBtn').classList.toggle('ok-btn', newer);
         $('updateAppBtn').classList.toggle('primary', !newer);
-        $('updateAppBtn').textContent = newer ? `Update to v${d.apk.name}` : `Reinstall v${d.apk.name}`;
+        $('updateAppBtn').textContent = newer ? `Update v${d.apk.name}` : `App v${d.apk.name}`;
         $('appVerChip').dataset.tone = newer ? 'ok' : '';
-        if (newer) $('updateStatus').textContent = `New version v${d.apk.name} available (you have v${appVerName}).`;
-        else $('updateStatus').textContent = `Up to date (v${appVerName || d.apk.name}) · UI syncs automatically.`;
+        if (Date.now() > statusStickyUntil) {
+          if (newer) setUpdateMsg(`New APK v${d.apk.name} available (you have v${appVerName}).`);
+          else setUpdateMsg(`App v${appVerName || d.apk.name} · Car SW ${d.sw_ver || 'ready'}`);
+        }
       }
       if (!wifiOk || wasDisconnected) {
         wifiOk = true; wasDisconnected = false;
@@ -3554,12 +3683,26 @@ _PHONE_HTML = """<!doctype html>
       $('pwrPerf').classList.toggle('on', curPowerProfile === 'performance');
 
       curBrain = d.ai_model || 'smart';
+      const aiBusy = !!d.ai_reloading;
       $('aiSmart').classList.toggle('on', curBrain !== 'fast');
       $('aiFast').classList.toggle('on', curBrain === 'fast');
+      $('aiSmart').disabled = aiBusy;
+      $('aiFast').disabled = aiBusy;
+      if ($('aiBrainStatus')) {
+        if (aiBusy) {
+          $('aiBrainStatus').style.display = 'block';
+          $('aiBrainStatus').textContent = `Loading ${curBrain === 'fast' ? 'Fast (0.5B)' : 'Smart (1.5B)'} AI brain...`;
+        } else {
+          $('aiBrainStatus').style.display = 'none';
+        }
+      }
 
       const hm = d.homing || {};
       const sig = ap.rssi_dbm != null ? ap.rssi_dbm : hm.rssi_dbm;
       applyRssi(sig);
+      if ($('homingStageVal')) $('homingStageVal').textContent = hm.stage || 'IDLE';
+      if ($('gpsComeBtn')) $('gpsComeBtn').classList.toggle('active', d.mode === 'come_to_me');
+      if ($('gpsGoBtn')) $('gpsGoBtn').classList.toggle('active', d.mode === 'gps_follow');
       setHomingSub(d.reason || 'Come to Me tracks your phone signal over Bee-Car-WiFi.');
       applyLights(d.lights);
 
@@ -3592,10 +3735,14 @@ _PHONE_HTML = """<!doctype html>
       updateCar(d);
 
       const g = d.gps || {};
-      $('carGps').textContent = g.car_lat != null ? `${g.car_lat.toFixed(5)}, ${g.car_lon.toFixed(5)} (${g.sats??0})` : (g.has_fix === false ? 'No fix' : '--');
-      $('phoneGps').textContent = g.target_lat != null ? `${g.target_lat.toFixed(5)}, ${g.target_lon.toFixed(5)}` : 'Waiting';
+      $('carGps').textContent = g.car_lat != null ? `${g.car_lat.toFixed(5)}, ${g.car_lon.toFixed(5)}` : (g.has_fix === false ? 'No fix' : '--');
+      $('phoneGps').textContent = g.target_lat != null ? `${g.target_lat.toFixed(5)}, ${g.target_lon.toFixed(5)}` : 'None';
       $('gpsDist').textContent = g.distance_m != null ? `${g.distance_m.toFixed(1)} m @ ${Math.round(g.bearing_deg??0)}°` : '--';
       $('gpsHdg').textContent = g.heading_deg != null ? `${Math.round(g.heading_deg)}°` : '--';
+      if ($('gpsFixChip')) {
+        $('gpsFixChip').textContent = g.has_fix ? `Fix (${g.sats??0} sats)` : 'No Fix';
+        $('gpsFixChip').dataset.tone = g.has_fix ? 'ok' : '';
+      }
 
       const h = d.health || {};
       $('cpuPct').textContent = (h.cpu_percent ?? '--') + '%';
@@ -3607,8 +3754,16 @@ _PHONE_HTML = """<!doctype html>
       $('diskVal').textContent = `${h.disk_used_gb ?? '--'} / ${h.disk_total_gb ?? '--'} GB`;
       const w = h.wifi || {};
       $('wifiVal').textContent = w.rssi_dbm != null ? `${w.rssi_dbm} dBm` : (w.state || '--');
-      $('uptimeVal').textContent = h.uptime_s != null ? fmtUptime(h.uptime_s) : '--';
-      setHtml($('hwGrid'), Object.entries(hw).map(([k, ok]) => `<span class="hw ${ok ? 'on' : 'off'}">${esc(k)}</span>`).join(''));
+      const upTxt = h.uptime_s != null ? fmtUptime(h.uptime_s) : '--';
+      $('uptimeVal').textContent = upTxt;
+      if ($('uptimeChip')) $('uptimeChip').textContent = upTxt;
+      const hwEntries = Object.entries(hw).sort((a, b) => Number(!!b[1]) - Number(!!a[1]));
+      const hwOn = hwEntries.filter(([, ok]) => !!ok).length;
+      if ($('hwCountChip')) {
+        $('hwCountChip').textContent = `${hwOn}/${hwEntries.length} Online`;
+        $('hwCountChip').dataset.tone = hwOn === hwEntries.length ? 'ok' : '';
+      }
+      setHtml($('hwGrid'), hwEntries.map(([k, ok]) => `<span class="hw ${ok ? 'on' : 'off'}">${esc(k)}</span>`).join(''));
 
       const chat = d.chat_log || [];
       if (setHtml($('chatBox'), chat.map(m => `<div class="${m.role==='user'?'msg-u':'msg-a'}"><b>${esc(m.who)}</b>${esc(m.text)}</div>`).join('')))
